@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CorpOS v2.0.0 Termux ARM64 & Node.js 24 CLI.
+ * CorpOS v3.0.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 29 Agents).
  * Commands:
  *   corpos init
  *   corpos status
@@ -9,6 +9,10 @@
  *   corpos approve <approval_id> [note]
  *   corpos reject <approval_id> [note]
  *   corpos meeting [daily|executive] [--provider <name>]
+ *   corpos tick [--provider <name>]
+ *   corpos daemon [--interval-min 30] [--provider <name>]
+ *   corpos crm [list | add "<company>" "<notes>"]
+ *   corpos marketing [list | draft "<campaign>" "<title>"]
  *   corpos audit verify
  *   corpos backup [outputPath]
  *   corpos scan [licenses|secrets] [relPath]
@@ -26,7 +30,9 @@ import {
 } from './src/core/gateway.ts';
 import { CorpOSOrchestrator } from './src/core/orchestrator.ts';
 import { BlackboardMeetingEngine } from './src/core/meetings.ts';
+import { runAutonomousTick } from './src/core/scheduler.ts';
 import { computeOperationalBiReport, runDataQualityAudit } from './src/core/analytics.ts';
+import { CORE_DEPARTMENTS } from './src/core/registry.ts';
 import { verifyAuditChain } from './src/core/security.ts';
 import { createLocalControlServer } from './src/server/localServer.mjs';
 import {
@@ -37,7 +43,7 @@ import {
 const DB_PATH = process.env.CORPOS_DB_PATH || path.resolve('.corpos/corpos.sqlite');
 
 function printHelp() {
-  console.log(`CorpOS v2.0.0 CLI (Termux ARM64 / Node.js 24 LTS)
+  console.log(`CorpOS v3.0.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 29 Agents)
 Usage:
   node cli.mjs init
   node cli.mjs status
@@ -46,6 +52,12 @@ Usage:
   node cli.mjs approve <approval_id> [note]
   node cli.mjs reject <approval_id> [note]
   node cli.mjs meeting [daily|executive] [--provider <name>]
+  node cli.mjs tick [--provider <name>]
+  node cli.mjs daemon [--interval-min 30] [--provider <name>]
+  node cli.mjs crm list
+  node cli.mjs crm add "<company>" "<notes>"
+  node cli.mjs marketing list
+  node cli.mjs marketing draft "<campaign>" "<title>"
   node cli.mjs audit verify
   node cli.mjs backup [output.enc]
   node cli.mjs scan [licenses|secrets] [relativePath]
@@ -66,6 +78,18 @@ function parsePortArg(args) {
     throw new Error(`Invalid --port value: "${args[idx + 1]}"`);
   }
   return 4317;
+}
+
+function parseIntervalMinArg(args) {
+  const idx = args.indexOf('--interval-min');
+  if (idx >= 0 && args[idx + 1]) {
+    const parsed = Number(args[idx + 1]);
+    if (Number.isFinite(parsed) && parsed >= 0.05 && parsed <= 1440) {
+      return parsed;
+    }
+    throw new Error(`Invalid --interval-min value: "${args[idx + 1]}"`);
+  }
+  return 30;
 }
 
 /**
@@ -137,6 +161,25 @@ function formatArtifactPreview(artifact) {
     .join('\n');
 }
 
+async function runCliTick(storage, orchestrator, meetings, forceDue = true) {
+  return runAutonomousTick(orchestrator, meetings, {
+    forceDue,
+    onSecurityScan: () => {
+      const sec = scanWorkspaceSecrets(process.cwd(), '.');
+      return `workspace secrets=${sec.findings.length} (${sec.scannedFiles} files)`;
+    },
+    onEncryptedBackup: () => {
+      const outPath = path.resolve(
+        `.corpos/backups/corpos-auto-${new Date().toISOString().replace(/[:.]/g, '-')}.sqlite.enc`,
+      );
+      const passphrase =
+        process.env.CORPOS_BACKUP_PASSPHRASE || 'corpos-local-termux-default-key';
+      const result = storage.createEncryptedBackup(outPath, passphrase);
+      return `AES-256-GCM backup ${path.basename(result.path)} (${result.bytes}B, sha256:${result.sha256.slice(0, 12)})`;
+    },
+  });
+}
+
 async function main() {
   const rawArgs = process.argv.slice(2);
   const cmd = rawArgs[0];
@@ -158,7 +201,7 @@ async function main() {
   );
 
   const storage = new SqliteStorageAdapter(DB_PATH);
-  let keepOpenForServer = false;
+  let keepOpenForLongRunning = false;
 
   try {
     await storage.init();
@@ -177,12 +220,12 @@ async function main() {
     if (cmd === 'init') {
       const state = storage.getState();
       const pragmas = storage.getPragmas();
-      console.log(`CorpOS v2.0.0 initialized at ${DB_PATH}`);
+      console.log(`CorpOS v3.0.0 initialized at ${DB_PATH}`);
       console.log(
         `SQLite: journal_mode=${pragmas.journal_mode}, foreign_keys=${pragmas.foreign_keys}, busy_timeout=${pragmas.busy_timeout}ms`,
       );
       console.log(
-        `Registry: 7 departments, ${state.agents.length} agents, ${state.mcpTools.length} signed MCP tools, ${state.auditLog.length} audit entries`,
+        `Registry: ${CORE_DEPARTMENTS.length} departments, ${state.agents.length} agents, ${state.mcpTools.length} signed MCP tools, ${state.scheduledJobs.length} scheduled jobs, ${state.auditLog.length} audit entries`,
       );
       console.log(
         `Provider Mode: ${gateway.getPrimaryProvider()}${gateway.isLiveMode() ? ' (live free-tier auto-detected)' : ' (₹0 deterministic offline)'}`,
@@ -196,14 +239,16 @@ async function main() {
       const bi = computeOperationalBiReport(state);
       const dq = runDataQualityAudit(state);
       const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
-      console.log(`=== CorpOS v2.0.0 Status ===`);
+      console.log(`=== CorpOS v3.0.0 Status ===`);
       console.log(`Company:           ${state.company.companyName}`);
       console.log(`Autonomy Level:    L${state.company.autonomyLevel}`);
       console.log(`Kill Switch:       ${state.company.emergencyStopped ? 'ENGAGED (HALTED)' : 'DISENGAGED (NOMINAL)'}`);
       console.log(`Provider Mode:     ${state.company.activeProvider} (${state.company.degradedOfflineMode ? 'Degraded Offline' : gateway.isLiveMode() ? 'Live Free Tier' : '₹0 Local'})`);
-      console.log(`Agents Active:     ${state.agents.filter((a) => a.status === 'ACTIVE').length}/${state.agents.length} (7 departments)`);
+      console.log(`Agents Active:     ${state.agents.filter((a) => a.status === 'ACTIVE').length}/${state.agents.length} (${CORE_DEPARTMENTS.length} departments)`);
       console.log(`Tasks Verified:    ${bi.verifiedTasks}/${bi.totalTasks} (${bi.verificationRatePercent}% verified, ${bi.failureRatePercent}% failed)`);
       console.log(`Tokens Burned:     ${bi.totalTokensBurned} (prompt=${bi.totalPromptTokens}, completion=${bi.totalCompletionTokens})`);
+      console.log(`CRM / Marketing:   ${state.crmLeads.length} lead(s), ${state.contentCalendar.length} content draft(s)`);
+      console.log(`Scheduled Jobs:    ${state.scheduledJobs.filter((j) => j.enabled).length}/${state.scheduledJobs.length} enabled`);
       console.log(`Data Quality:      ${dq.healthy ? 'HEALTHY' : 'ATTENTION'} — ${dq.findings[0]}`);
       console.log(`Pending Approvals: ${pendingApprovals}`);
       console.log(`Audit Chain:       ${chain.valid ? 'VALID' : 'TAMPERED'} (${chain.checkedEntries} entries, head ${chain.headHash.slice(0, 16)}...)`);
@@ -239,6 +284,121 @@ async function main() {
         }
       }
       return;
+    }
+
+    if (cmd === 'tick') {
+      const result = await runCliTick(storage, orchestrator, meetings, true);
+      console.log(`=== CorpOS v3.0.0 Autonomous Tick (${result.ranAt}) ===`);
+      console.log(
+        `Autonomy: L${result.autonomyLevel} | Kill Switch: ${result.haltedByKillSwitch ? 'HALTED' : 'NOMINAL'} | Executed: ${result.executedCount} | Skipped: ${result.skippedCount} | Failed: ${result.failedCount}`,
+      );
+      for (const o of result.outcomes) {
+        console.log(`  - [${o.status}] ${o.name} (${o.jobType}): ${o.summary}`);
+      }
+      return;
+    }
+
+    if (cmd === 'daemon') {
+      const intervalMin = parseIntervalMinArg(positionalArgs);
+      const intervalMs = Math.round(intervalMin * 60_000);
+      keepOpenForLongRunning = true;
+      let stopped = false;
+      let timer = null;
+
+      console.log(`=== CorpOS v3.0.0 Autonomous Daemon ===`);
+      console.log(`Interval: ${intervalMin} min | DB: ${DB_PATH}`);
+      console.log(`Press Ctrl+C to shut down gracefully.`);
+
+      const cycle = async () => {
+        if (stopped) return;
+        const result = await runCliTick(storage, orchestrator, meetings, false);
+        console.log(
+          `[${result.ranAt}] Tick: ran=${result.executedCount}, skipped=${result.skippedCount}, failed=${result.failedCount}${result.haltedByKillSwitch ? ' (HALTED BY KILL SWITCH)' : ''}`,
+        );
+        if (!stopped) {
+          timer = setTimeout(cycle, intervalMs);
+        }
+      };
+
+      const shutdown = () => {
+        stopped = true;
+        if (timer) clearTimeout(timer);
+        console.log('\nShutting down CorpOS Autonomous Daemon...');
+        storage.close();
+        process.exit(0);
+      };
+      process.once('SIGINT', shutdown);
+      process.once('SIGTERM', shutdown);
+
+      await cycle();
+      return;
+    }
+
+    if (cmd === 'crm') {
+      const sub = positionalArgs[0] || 'list';
+      if (sub === 'list') {
+        const leads = storage.getState().crmLeads;
+        if (leads.length === 0) {
+          console.log('No CRM leads recorded.');
+          return;
+        }
+        console.log(`=== Local CRM Pipeline (${leads.length}) ===`);
+        for (const l of leads) {
+          console.log(
+            `  - ${l.leadId} | ${l.companyName} (${l.contactName}) | stage=${l.stage} | score=${l.score}${l.approvalId ? ` | approval=${l.approvalId}` : ''}`,
+          );
+          console.log(`      Notes: ${l.notes}`);
+        }
+        return;
+      }
+      if (sub === 'add') {
+        const companyName = positionalArgs[1];
+        const notes = positionalArgs.slice(2).join(' ').trim();
+        if (!companyName) {
+          console.error('Error: Usage: node cli.mjs crm add "<company>" "<notes>"');
+          process.exit(1);
+        }
+        const lead = await orchestrator.addCrmLead({ companyName, notes });
+        console.log(`CRM Lead created: ${lead.leadId} | ${lead.companyName} (stage=${lead.stage}, score=${lead.score})`);
+        console.log(`Draft Outreach: ${lead.draftOutreach}`);
+        console.log(`Note: External outreach remains paused until owner approves ASI09 EXTERNAL_COMMS ticket.`);
+        return;
+      }
+      console.error('Usage: node cli.mjs crm [list | add "<company>" "<notes>"]');
+      process.exit(1);
+    }
+
+    if (cmd === 'marketing') {
+      const sub = positionalArgs[0] || 'list';
+      if (sub === 'list') {
+        const items = storage.getState().contentCalendar;
+        if (items.length === 0) {
+          console.log('No marketing content drafts recorded.');
+          return;
+        }
+        console.log(`=== Marketing Content Calendar (${items.length}) ===`);
+        for (const item of items) {
+          console.log(
+            `  - ${item.itemId} | [${item.status}] ${item.title} (${item.campaign} / ${item.channel})${item.approvalId ? ` | approval=${item.approvalId}` : ''}`,
+          );
+        }
+        return;
+      }
+      if (sub === 'draft') {
+        const campaign = positionalArgs[1];
+        const title = positionalArgs.slice(2).join(' ').trim();
+        if (!campaign || !title) {
+          console.error('Error: Usage: node cli.mjs marketing draft "<campaign>" "<title>"');
+          process.exit(1);
+        }
+        const item = await orchestrator.addContentDraft({ campaign, title });
+        console.log(`Content Draft created: ${item.itemId} | "${item.title}" (campaign=${item.campaign}, status=${item.status})`);
+        console.log(`SEO Keywords: ${item.seoKeywords}`);
+        console.log(`Note: Publishing remains paused until owner approves ASI09 EXTERNAL_COMMS ticket.`);
+        return;
+      }
+      console.error('Usage: node cli.mjs marketing [list | draft "<campaign>" "<title>"]');
+      process.exit(1);
     }
 
     if (cmd === 'approvals') {
@@ -355,11 +515,12 @@ async function main() {
         host: '127.0.0.1',
       });
       const info = await controlServer.start();
-      keepOpenForServer = true;
-      console.log(`=== CorpOS v2.0.0 Local Control Server ===`);
+      keepOpenForLongRunning = true;
+      console.log(`=== CorpOS v3.0.0 Local Control Server ===`);
       console.log(`Listening:    http://${info.host}:${info.port}`);
       console.log(`Owner Token:  ${info.ownerToken}`);
       console.log(`Provider:     ${gateway.getPrimaryProvider()}`);
+      console.log(`Registry:     ${CORE_DEPARTMENTS.length} departments, ${storage.getState().agents.length} agents`);
       console.log(`CORS Policy:  localhost / 127.0.0.1 / https://praduman-supanekar.github.io`);
       console.log(`SSE Stream:   GET http://${info.host}:${info.port}/api/events/stream`);
       console.log(`Press Ctrl+C to shut down gracefully.`);
@@ -379,7 +540,7 @@ async function main() {
     printHelp();
     process.exit(1);
   } finally {
-    if (!keepOpenForServer) {
+    if (!keepOpenForLongRunning) {
       storage.close();
     }
   }

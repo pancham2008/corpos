@@ -107,12 +107,16 @@ export class BlackboardMeetingEngine {
         ? ['ops-coo', 'eng-cto', 'sec-ciso', 'fin-cfo', 'data-cdo']
         : [
             'ops-coo',
-            'eng-cto',
+            'hr-manager',
             'sec-ciso',
+            'eng-cto',
             'fin-cfo',
+            'mkt-director',
+            'sales-director',
+            'rnd-researcher',
+            'legal-manager',
             'prod-docs',
             'data-cdo',
-            'legal-manager',
           ];
 
     const briefs: MeetingBrief[] = [];
@@ -144,6 +148,9 @@ export class BlackboardMeetingEngine {
           if (lead.id === 'ops-coo') {
             return `Operations throughput nominal: ${snapshot.tasksByStatus.VERIFIED} verified tasks, ${snapshot.tasksByStatus.PROPOSED + snapshot.tasksByStatus.QUEUED} pending pipeline items, ${snapshot.pendingApprovals} awaiting human approval.`;
           }
+          if (lead.id === 'hr-manager') {
+            return `HR & Evaluation tracking ${snapshot.activeAgents}/${snapshot.totalAgents} active specialists across 12 departments; prompt registries and manifests verified.`;
+          }
           if (lead.id === 'eng-cto') {
             return `Engineering pipeline holding deterministic build discipline (${verifiedCount} verified deliverables, ${failedCount} escalated/failed). Independent eng-qa receipts enforced on 100% of patches.`;
           }
@@ -153,13 +160,22 @@ export class BlackboardMeetingEngine {
           if (lead.id === 'fin-cfo') {
             return `Monthly cloud spend strictly ₹0. Remote free-tier token utilization at ${snapshot.quotaUsedPercent}%; ${snapshot.degradedOffline ? 'Degraded Offline Mode active' : 'Local Deterministic Engine nominal'}.`;
           }
+          if (lead.id === 'mkt-director') {
+            return `Marketing Content Calendar holds ${state.contentCalendar.length} campaign item(s); all external publications remain ASI09 owner-gated.`;
+          }
+          if (lead.id === 'sales-director') {
+            return `Local CRM Pipeline tracking ${state.crmLeads.length} lead(s); all external outreach proposals pause for owner approval.`;
+          }
+          if (lead.id === 'rnd-researcher') {
+            return `R&D Lab tracking zero-cost architecture benchmarks and technical feasibility evaluations (${deptTasks.length} tasks).`;
+          }
           if (lead.id === 'data-cdo') {
-            return `Data & BI telemetry verified across 7 departments: ${snapshot.tasksByStatus.VERIFIED} verified tasks, 0 synthetic projections, quota ledger aligned.`;
+            return `Data & BI telemetry verified across 12 departments: ${snapshot.tasksByStatus.VERIFIED} verified tasks, 0 synthetic projections, quota ledger aligned.`;
           }
           if (lead.id === 'legal-manager') {
             return `Open-source SPDX licenses and privacy controls nominal; all external commitments remain owner-gated under ASI09.`;
           }
-          return `Product & Docs tracking ${deptTasks.length} documentation items; external communications strictly gated in Approval Center.`;
+          return `Product & Design tracking ${deptTasks.length} documentation & UX items; external communications strictly gated in Approval Center.`;
         },
       });
 

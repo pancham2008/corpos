@@ -281,11 +281,16 @@ export class ModelGateway {
       existing.departmentTokens = {
         executive: existing.departmentTokens?.executive ?? 0,
         operations: existing.departmentTokens?.operations ?? 0,
+        hr: existing.departmentTokens?.hr ?? 0,
         cybersecurity: existing.departmentTokens?.cybersecurity ?? 0,
         engineering: existing.departmentTokens?.engineering ?? 0,
-        product_rnd: existing.departmentTokens?.product_rnd ?? 0,
-        data_bi: existing.departmentTokens?.data_bi ?? 0,
+        finance: existing.departmentTokens?.finance ?? 0,
+        marketing: existing.departmentTokens?.marketing ?? 0,
+        sales: existing.departmentTokens?.sales ?? 0,
+        rnd: existing.departmentTokens?.rnd ?? 0,
         legal_compliance: existing.departmentTokens?.legal_compliance ?? 0,
+        product_design: existing.departmentTokens?.product_design ?? 0,
+        data_bi: existing.departmentTokens?.data_bi ?? 0,
       };
       return existing;
     }
@@ -304,11 +309,16 @@ export class ModelGateway {
       departmentTokens: {
         executive: 0,
         operations: 0,
+        hr: 0,
         cybersecurity: 0,
         engineering: 0,
-        product_rnd: 0,
-        data_bi: 0,
+        finance: 0,
+        marketing: 0,
+        sales: 0,
+        rnd: 0,
         legal_compliance: 0,
+        product_design: 0,
+        data_bi: 0,
       },
       lastLatencyMs: null,
       lastHttpStatus: null,
@@ -427,7 +437,7 @@ export class ModelGateway {
         url = 'https://openrouter.ai/api/v1/chat/completions';
         headers.Authorization = `Bearer ${this.config.openrouterApiKey ?? ''}`;
         headers['HTTP-Referer'] = 'https://praduman-supanekar.github.io';
-        headers['X-Title'] = 'CorpOS v2.0.0';
+        headers['X-Title'] = 'CorpOS v3.0.0';
         body = {
           model:
             this.config.openrouterModel || DEFAULT_PROVIDER_MODELS.openrouter_free,

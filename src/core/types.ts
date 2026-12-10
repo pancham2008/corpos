@@ -1,5 +1,7 @@
 /**
- * CorpOS v1.0.0 Core Domain Models (100% Isomorphic TypeScript).
+ * CorpOS v3.0.0 Core Domain Models (100% Isomorphic TypeScript).
+ * Supports all 12 Departments, 29 Specialized Agents, Local CRM,
+ * Marketing Content Calendar, Autonomous Scheduler, and A2A v1.0 Bridge.
  */
 
 export type AutonomyLevel = 0 | 1 | 2 | 3 | 4;
@@ -7,11 +9,16 @@ export type AutonomyLevel = 0 | 1 | 2 | 3 | 4;
 export type DepartmentId =
   | 'executive'
   | 'operations'
+  | 'hr'
   | 'cybersecurity'
   | 'engineering'
-  | 'product_rnd'
-  | 'data_bi'
-  | 'legal_compliance';
+  | 'finance'
+  | 'marketing'
+  | 'sales'
+  | 'rnd'
+  | 'legal_compliance'
+  | 'product_design'
+  | 'data_bi';
 
 export type AgentStatus = 'ACTIVE' | 'PAUSED' | 'QUARANTINED';
 
@@ -278,6 +285,89 @@ export interface QuotaRecord {
   updatedAt: string;
 }
 
+export type CrmLeadStage =
+  | 'NEW'
+  | 'QUALIFIED'
+  | 'PROPOSAL_DRAFT'
+  | 'OWNER_APPROVED'
+  | 'CLOSED';
+
+export interface CrmLead {
+  leadId: string;
+  companyName: string;
+  contactName: string;
+  stage: CrmLeadStage;
+  score: number;
+  notes: string;
+  draftOutreach: string;
+  approvalId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ContentCalendarStatus =
+  | 'DRAFT'
+  | 'QA_REVIEW'
+  | 'OWNER_APPROVED'
+  | 'PUBLISHED';
+
+export interface ContentCalendarItem {
+  itemId: string;
+  campaign: string;
+  channel: string;
+  title: string;
+  seoKeywords: string;
+  draftBody: string;
+  status: ContentCalendarStatus;
+  approvalId: string | null;
+  scheduledFor: string | null;
+  createdAt: string;
+}
+
+export type ScheduledJobType =
+  | 'DAILY_STANDUP'
+  | 'SECURITY_AUDIT'
+  | 'QUOTA_REPORT'
+  | 'ENCRYPTED_BACKUP'
+  | 'DATA_QUALITY_CHECK';
+
+export interface ScheduledJob {
+  jobId: string;
+  name: string;
+  cadence: string;
+  jobType: ScheduledJobType;
+  minAutonomyLevel: AutonomyLevel;
+  enabled: boolean;
+  lastRunAt: string | null;
+  lastStatus: string | null;
+  nextRunAt: string | null;
+}
+
+export interface AutonomousTickJobOutcome {
+  jobId: string;
+  name: string;
+  jobType: ScheduledJobType;
+  status:
+    | 'EXECUTED'
+    | 'SKIPPED_DISABLED'
+    | 'SKIPPED_AUTONOMY'
+    | 'SKIPPED_NOT_DUE'
+    | 'HALTED_KILL_SWITCH'
+    | 'FAILED';
+  summary: string;
+}
+
+export interface AutonomousTickResult {
+  tickId: string;
+  ranAt: string;
+  autonomyLevel: AutonomyLevel;
+  haltedByKillSwitch: boolean;
+  executedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  outcomes: AutonomousTickJobOutcome[];
+}
+
 export type AuditEventType =
   | 'SYSTEM_INIT'
   | 'OBJECTIVE_CREATED'
@@ -299,7 +389,11 @@ export type AuditEventType =
   | 'AUTONOMY_CHANGED'
   | 'BACKUP_CREATED'
   | 'WORKSPACE_SCAN'
-  | 'LEGAL_ASSESSMENT';
+  | 'LEGAL_ASSESSMENT'
+  | 'CRM_UPDATED'
+  | 'CONTENT_UPDATED'
+  | 'AUTONOMOUS_TICK'
+  | 'A2A_DELEGATION';
 
 export interface AuditEntry {
   seq: number;
@@ -436,5 +530,8 @@ export interface PersistedCorpState {
   approvals: ApprovalTicket[];
   memoryEntries: MemoryEntry[];
   quotaRecords: QuotaRecord[];
+  crmLeads: CrmLead[];
+  contentCalendar: ContentCalendarItem[];
+  scheduledJobs: ScheduledJob[];
   auditLog: AuditEntry[];
 }

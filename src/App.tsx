@@ -5,6 +5,7 @@
 
 import React, { useState } from 'react';
 import {
+  Briefcase,
   CalendarClock,
   CheckSquare,
   LayoutDashboard,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { ApprovalCenterView } from './components/ApprovalCenterView.tsx';
 import { GatewayKernelDrawer } from './components/GatewayKernelDrawer.tsx';
+import { GrowthCrmView } from './components/GrowthCrmView.tsx';
 import { MeetingsView } from './components/MeetingsView.tsx';
 import { ObjectivesTasksView } from './components/ObjectivesTasksView.tsx';
 import { OrgAgentsView } from './components/OrgAgentsView.tsx';
@@ -28,6 +30,7 @@ type TabId =
   | 'overview'
   | 'agents'
   | 'objectives'
+  | 'growth'
   | 'approvals'
   | 'meetings'
   | 'security';
@@ -42,14 +45,14 @@ const NAV_ITEMS: ReadonlyArray<{
   {
     id: 'overview',
     label: 'Command Overview',
-    shortLabel: 'Overview',
+    shortLabel: 'Home',
     title: 'Command Overview',
     icon: LayoutDashboard,
   },
   {
     id: 'agents',
     label: 'Org & Agents',
-    shortLabel: 'Agents',
+    shortLabel: 'Org',
     title: 'Organization & Agent Roster',
     icon: Network,
   },
@@ -61,23 +64,30 @@ const NAV_ITEMS: ReadonlyArray<{
     icon: ListChecks,
   },
   {
+    id: 'growth',
+    label: 'Growth & CRM',
+    shortLabel: 'Growth',
+    title: 'Growth, Marketing & Local CRM',
+    icon: Briefcase,
+  },
+  {
     id: 'approvals',
     label: 'Approval Center',
-    shortLabel: 'Approvals',
+    shortLabel: 'Approve',
     title: 'Anti-Spoofing Approval Center',
     icon: CheckSquare,
   },
   {
     id: 'meetings',
     label: 'Blackboard Meetings',
-    shortLabel: 'Meetings',
+    shortLabel: 'Meet',
     title: 'Blackboard Meetings',
     icon: CalendarClock,
   },
   {
     id: 'security',
     label: 'Security & Audit',
-    shortLabel: 'Security',
+    shortLabel: 'Audit',
     title: 'Security & SHA-256 Audit Center',
     icon: ShieldCheck,
   },
@@ -93,11 +103,11 @@ export default function App() {
       <div className="flex min-h-screen items-center justify-center bg-[#090D16] p-6 text-slate-300">
         <div className="w-full max-w-sm rounded-xl border border-slate-800 bg-[#0F1624] p-6">
           <div className="text-base font-semibold text-slate-100">
-            Initializing CorpOS v2.0.0
+            Initializing CorpOS v3.0.0
           </div>
           <p className="mt-2 text-xs text-slate-400">
-            Verifying 16 signed agent manifests, 32 MCP tool hashes, and SHA-256
-            audit chain...
+            Verifying 29 signed agent manifests across 12 departments, 45 MCP
+            tool hashes, and SHA-256 audit chain...
           </p>
         </div>
       </div>
@@ -119,7 +129,7 @@ export default function App() {
               <span className="font-display text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap">
                 CorpOS
               </span>
-              <span className="font-mono text-[11px] text-slate-500">v2.0</span>
+              <span className="font-mono text-[11px] text-slate-500">v3.0</span>
             </div>
 
             <nav aria-label="Primary Sidebar Navigation" className="space-y-1 p-3">
@@ -171,6 +181,12 @@ export default function App() {
               </span>
             </div>
             <div className="mt-1.5 flex items-center justify-between text-slate-400">
+              <span>Organization</span>
+              <span className="font-mono tabular-nums text-slate-200">
+                12 Depts · {corp.state.agents.length}
+              </span>
+            </div>
+            <div className="mt-1.5 flex items-center justify-between text-slate-400">
               <span>Autonomy</span>
               <span className="font-mono tabular-nums text-slate-200">
                 Level {corp.state.company.autonomyLevel}
@@ -207,7 +223,8 @@ export default function App() {
                 /
               </span>
               <h1 className="truncate text-sm font-semibold text-slate-100 lg:text-base">
-                {activeNav.title}
+                <span className="sm:hidden">{activeNav.shortLabel}</span>
+                <span className="hidden sm:inline">{activeNav.title}</span>
               </h1>
             </div>
 
@@ -282,9 +299,12 @@ export default function App() {
                 state={corp.state}
                 chainStatus={corp.chainStatus}
                 kernelStatus={corp.kernelStatus}
+                lastTickResult={corp.lastTickResult}
                 busy={corp.busy}
                 onSetAutonomy={corp.setAutonomyLevel}
                 onToggleKillSwitch={corp.toggleKillSwitch}
+                onRunAutonomousTick={corp.runAutonomousTickNow}
+                onToggleScheduledJob={corp.toggleScheduledJob}
                 onOpenGatewayDrawer={() => setGatewayDrawerOpen(true)}
                 onNavigate={setActiveTab}
                 onReset={corp.resetWorkspace}
@@ -309,6 +329,18 @@ export default function App() {
                 busy={corp.busy}
                 onSubmitObjective={corp.submitObjective}
                 onTestSelfVerify={corp.testSelfVerificationBlock}
+                onGoToApprovals={() => setActiveTab('approvals')}
+              />
+            )}
+
+            {activeTab === 'growth' && (
+              <GrowthCrmView
+                state={corp.state}
+                busy={corp.busy}
+                onAddLead={corp.addCrmLead}
+                onRequestLeadApproval={corp.requestCrmOutreachApproval}
+                onAddContentDraft={corp.addContentDraft}
+                onRequestContentApproval={corp.requestContentPublishApproval}
                 onGoToApprovals={() => setActiveTab('approvals')}
               />
             )}
@@ -366,7 +398,7 @@ export default function App() {
         aria-label="Mobile Bottom Navigation"
         className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-800 bg-[#0B111D]/95 backdrop-blur-md pb-safe lg:hidden"
       >
-        <div className="grid h-[60px] grid-cols-6 items-center">
+        <div className="grid h-[60px] grid-cols-7 items-center">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -376,16 +408,16 @@ export default function App() {
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => setActiveTab(item.id)}
-                className={`relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 px-1 ${
+                className={`relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 px-0.5 ${
                   isActive ? 'text-sky-400' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <Icon className="h-[18px] w-[18px]" />
+                <Icon className="h-[17px] w-[17px]" />
                 <span className="text-[10px] font-medium tracking-tight whitespace-nowrap">
                   {item.shortLabel}
                 </span>
                 {item.id === 'approvals' && pendingApprovals > 0 && (
-                  <span className="absolute right-2 top-1 font-mono text-[10px] font-bold tabular-nums text-amber-400">
+                  <span className="absolute right-1.5 top-1 font-mono text-[10px] font-bold tabular-nums text-amber-400">
                     {pendingApprovals}
                   </span>
                 )}

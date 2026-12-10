@@ -10,6 +10,8 @@ import type {
   ApprovalTicket,
   AuditEntry,
   CompanyState,
+  ContentCalendarItem,
+  CrmLead,
   McpTool,
   Meeting,
   MemoryEntry,
@@ -18,6 +20,7 @@ import type {
   PromptVersion,
   ProviderByokConfig,
   QuotaRecord,
+  ScheduledJob,
   Task,
 } from '../core/types.ts';
 
@@ -152,10 +155,20 @@ export class BrowserStorageAdapter implements StorageAdapter {
   async init(): Promise<PersistedCorpState> {
     if (this.state) return this.state;
 
-    // 1. Try IndexedDB first (must be v2 16-agent schema)
+    const isV3State = (candidate: PersistedCorpState | null | undefined): boolean =>
+      Boolean(
+        candidate &&
+          Array.isArray(candidate.agents) &&
+          candidate.agents.length === 29 &&
+          Array.isArray(candidate.crmLeads) &&
+          Array.isArray(candidate.contentCalendar) &&
+          Array.isArray(candidate.scheduledJobs),
+      );
+
+    // 1. Try IndexedDB first (must be v3 29-agent schema)
     const idbState = await readFromIdb();
-    if (idbState && Array.isArray(idbState.agents) && idbState.agents.length === 16) {
-      this.state = idbState;
+    if (isV3State(idbState)) {
+      this.state = idbState!;
       this.persistSyncMirror(this.state);
       return this.state;
     }
@@ -166,7 +179,7 @@ export class BrowserStorageAdapter implements StorageAdapter {
         const raw = localStorage.getItem(LS_STATE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as PersistedCorpState;
-          if (parsed && Array.isArray(parsed.agents) && parsed.agents.length === 16) {
+          if (isV3State(parsed)) {
             this.state = parsed;
             await writeToIdb(this.state);
             return this.state;
@@ -177,7 +190,7 @@ export class BrowserStorageAdapter implements StorageAdapter {
       }
     }
 
-    // 3. First run or v1->v2 upgrade bootstrap
+    // 3. First run or v1/v2 -> v3 upgrade bootstrap
     this.state = await createBootstrapState();
     await this.persist();
     return this.state;
@@ -280,6 +293,30 @@ export class BrowserStorageAdapter implements StorageAdapter {
     const idx = s.quotaRecords.findIndex((q) => q.id === quota.id);
     if (idx >= 0) s.quotaRecords[idx] = quota;
     else s.quotaRecords.push(quota);
+    await this.persist();
+  }
+
+  async upsertCrmLead(lead: CrmLead): Promise<void> {
+    const s = this.getState();
+    const idx = s.crmLeads.findIndex((l) => l.leadId === lead.leadId);
+    if (idx >= 0) s.crmLeads[idx] = lead;
+    else s.crmLeads.unshift(lead);
+    await this.persist();
+  }
+
+  async upsertContentItem(item: ContentCalendarItem): Promise<void> {
+    const s = this.getState();
+    const idx = s.contentCalendar.findIndex((c) => c.itemId === item.itemId);
+    if (idx >= 0) s.contentCalendar[idx] = item;
+    else s.contentCalendar.unshift(item);
+    await this.persist();
+  }
+
+  async upsertScheduledJob(job: ScheduledJob): Promise<void> {
+    const s = this.getState();
+    const idx = s.scheduledJobs.findIndex((j) => j.jobId === job.jobId);
+    if (idx >= 0) s.scheduledJobs[idx] = job;
+    else s.scheduledJobs.push(job);
     await this.persist();
   }
 

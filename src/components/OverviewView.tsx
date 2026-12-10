@@ -2,6 +2,9 @@ import React from 'react';
 import {
   AlertOctagon,
   ArrowRight,
+  Clock,
+  Link2,
+  Play,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
@@ -10,6 +13,7 @@ import {
 import { PROVIDER_DAILY_LIMITS } from '../storage/adapter.ts';
 import type {
   AuditChainVerification,
+  AutonomousTickResult,
   AutonomyLevel,
   PersistedCorpState,
 } from '../core/types.ts';
@@ -19,12 +23,22 @@ interface OverviewViewProps {
   state: PersistedCorpState;
   chainStatus: AuditChainVerification;
   kernelStatus: KernelStatus;
+  lastTickResult: AutonomousTickResult | null;
   busy: boolean;
   onSetAutonomy: (level: AutonomyLevel) => Promise<void>;
   onToggleKillSwitch: (reason?: string) => Promise<void>;
+  onRunAutonomousTick: () => Promise<AutonomousTickResult | null>;
+  onToggleScheduledJob: (jobId: string, enabled: boolean) => Promise<void>;
   onOpenGatewayDrawer: () => void;
   onNavigate: (
-    tab: 'overview' | 'agents' | 'objectives' | 'approvals' | 'meetings' | 'security',
+    tab:
+      | 'overview'
+      | 'agents'
+      | 'objectives'
+      | 'growth'
+      | 'approvals'
+      | 'meetings'
+      | 'security',
   ) => void;
   onReset: () => Promise<void>;
 }
@@ -65,9 +79,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   state,
   chainStatus,
   kernelStatus,
+  lastTickResult,
   busy,
   onSetAutonomy,
   onToggleKillSwitch,
+  onRunAutonomousTick,
+  onToggleScheduledJob,
   onOpenGatewayDrawer,
   onNavigate,
   onReset,
@@ -140,7 +157,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <span className="font-mono text-3xl font-semibold tabular-nums text-slate-100">
                 {state.agents.length}
               </span>
-              <span className="text-xs text-slate-400">across 7 departments</span>
+              <span className="text-xs text-slate-400">across 12 departments</span>
             </div>
             <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
               <span>
@@ -367,6 +384,136 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Reset Local Workspace</span>
             </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Autonomous Ops Scheduler & A2A v1.0 External Worker Bridge */}
+      <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-sky-400" />
+              <h2 className="text-base font-semibold text-slate-100">
+                Autonomous Ops Scheduler & A2A Bridge
+              </h2>
+            </div>
+            <p className="mt-1 text-sm text-slate-400">
+              Executes due scheduled jobs under Autonomy Level L
+              {state.company.autonomyLevel} and halts immediately when the Kill
+              Switch is engaged.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onRunAutonomousTick()}
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 whitespace-nowrap"
+          >
+            <Play className="h-3.5 w-3.5" />
+            <span>Run Autonomous Tick</span>
+          </button>
+        </div>
+
+        {lastTickResult && (
+          <div className="mt-4 rounded-lg border border-slate-800 bg-[#090D16] px-4 py-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-200">
+                Last Tick ({lastTickResult.ranAt.slice(11, 19)} UTC)
+              </span>
+              <span
+                className={`font-mono tabular-nums ${
+                  lastTickResult.haltedByKillSwitch
+                    ? 'text-rose-400'
+                    : 'text-emerald-400'
+                }`}
+              >
+                {lastTickResult.haltedByKillSwitch
+                  ? 'HALTED BY KILL SWITCH'
+                  : `${lastTickResult.executedCount} ran · ${lastTickResult.skippedCount} skipped · ${lastTickResult.failedCount} failed`}
+              </span>
+            </div>
+          </div>
+        )}
+
+        <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {state.scheduledJobs.map((job) => {
+            const eligibleByAutonomy =
+              state.company.autonomyLevel >= job.minAutonomyLevel;
+            return (
+              <div
+                key={job.jobId}
+                className="flex flex-col justify-between rounded-lg border border-slate-800 bg-[#090D16] p-4"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-100">
+                      {job.name}
+                    </span>
+                    <span
+                      className={`shrink-0 font-mono text-[11px] ${
+                        !job.enabled
+                          ? 'text-slate-500'
+                          : job.lastStatus === 'OK'
+                            ? 'text-emerald-400'
+                            : (job.lastStatus ?? '').startsWith('ERROR')
+                              ? 'text-rose-400'
+                              : 'text-amber-400'
+                      }`}
+                    >
+                      {job.enabled ? (job.lastStatus ?? 'READY') : 'DISABLED'}
+                    </span>
+                  </div>
+                  <div className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
+                    {job.cadence} · requires L{job.minAutonomyLevel}
+                    {!eligibleByAutonomy && ' (gated)'}
+                  </div>
+                </div>
+                <div className="mt-3 flex items-center justify-between border-t border-slate-800/80 pt-3 text-[11px]">
+                  <span className="font-mono tabular-nums text-slate-500">
+                    {job.lastRunAt
+                      ? `Last: ${job.lastRunAt.slice(11, 19)} UTC`
+                      : 'Never run'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onToggleScheduledJob(job.jobId, !job.enabled)}
+                    className={`min-h-[32px] rounded-md border px-2.5 py-1 text-xs font-medium ${
+                      job.enabled
+                        ? 'border-slate-700 text-slate-300 hover:border-slate-500 hover:text-white'
+                        : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                    }`}
+                  >
+                    {job.enabled ? 'Disable' : 'Enable'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
+          {/* A2A v1.0 External Worker Bridge Card */}
+          <div className="flex flex-col justify-between rounded-lg border border-slate-800 bg-[#090D16] p-4">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                  <Link2 className="h-3.5 w-3.5 text-sky-400" />
+                  <span>A2A v1.0 Worker Bridge</span>
+                </span>
+                <span className="font-mono text-[11px] text-slate-400">
+                  JSON-RPC 2.0
+                </span>
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-slate-400">
+                Set <span className="font-mono text-slate-300">CORPOS_A2A_WORKER_URL</span>{' '}
+                in Termux CLI to delegate tasks to free Cloudflare Workers with
+                Pre-Model DLP & SHA-256 receipts.
+              </p>
+            </div>
+            <div className="mt-3 flex items-center justify-between border-t border-slate-800/80 pt-3 font-mono text-[11px] text-slate-500">
+              <span>Tool: a2a.delegate_external</span>
+              <span className="text-emerald-400">DLP Armed</span>
+            </div>
           </div>
         </div>
       </section>

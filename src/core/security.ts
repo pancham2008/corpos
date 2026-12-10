@@ -425,6 +425,130 @@ const DEFAULT_UNSIGNED_TOOLS: readonly UnsignedMcpTool[] = [
       properties: { relativePath: { type: 'string' } },
     },
   },
+  {
+    name: 'strategy.plan',
+    description: 'Formulate quarterly priorities and cross-department strategic plans.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { horizon: { type: 'string' }, focus: { type: 'string' } },
+    },
+  },
+  {
+    name: 'ops.backup_verify',
+    description: 'Verify encrypted SQLite VACUUM INTO snapshots and WAL recovery readiness.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { backupPath: { type: 'string' } },
+    },
+  },
+  {
+    name: 'hr.evaluate_prompts',
+    description: 'Evaluate per-agent verification rates and prompt regression metrics.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { agentId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'security.supply_chain_scan',
+    description: 'Verify MCP schema hashes and workspace supply-chain integrity.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { target: { type: 'string' } },
+    },
+  },
+  {
+    name: 'devops.release_health',
+    description: 'Audit build health, CI status, and Termux ARM64 RSS memory budgets.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { releaseTag: { type: 'string' } },
+    },
+  },
+  {
+    name: 'finance.quota_optimize',
+    description: 'Analyze free-tier token quotas and optimize zero-cost failover ordering.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'marketing.seo_research',
+    description: 'Compile provenance-tagged SEO keyword clusters and competitor research.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { topic: { type: 'string' } },
+    },
+  },
+  {
+    name: 'marketing.content_draft',
+    description: 'Create draft-only editorial items in the local Marketing Content Calendar.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      required: ['campaign', 'title'],
+      properties: { campaign: { type: 'string' }, title: { type: 'string' } },
+    },
+  },
+  {
+    name: 'sales.crm_manage',
+    description: 'Manage local SQLite CRM pipeline leads and draft proposals (outreach owner-gated).',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      required: ['companyName'],
+      properties: { companyName: { type: 'string' }, notes: { type: 'string' } },
+    },
+  },
+  {
+    name: 'sales.support_draft',
+    description: 'Draft customer support responses and feedback digests (draft-only).',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { ticketSummary: { type: 'string' } },
+    },
+  },
+  {
+    name: 'rnd.feasibility_eval',
+    description: 'Assess ARM64 performance and zero-cost feasibility for proposed prototypes.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { proposal: { type: 'string' } },
+    },
+  },
+  {
+    name: 'ux.accessibility_audit',
+    description: 'Audit responsive layouts, touch targets, and WCAG AA contrast compliance.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { view: { type: 'string' } },
+    },
+  },
+  {
+    name: 'a2a.delegate_external',
+    description: 'Delegate DLP-scanned engineering subtasks to an external A2A v1.0 JSON-RPC worker.',
+    riskCategory: 'MEDIUM',
+    parametersSchema: {
+      type: 'object',
+      required: ['workerUrl', 'taskTitle', 'instructions'],
+      properties: {
+        workerUrl: { type: 'string' },
+        taskTitle: { type: 'string' },
+        instructions: { type: 'string' },
+      },
+    },
+  },
 ];
 
 export async function computeToolSchemaHash(

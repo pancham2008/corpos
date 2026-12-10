@@ -1,9 +1,10 @@
 /**
- * CorpOS Storage Adapter Interface + Isomorphic In-Memory Reference Implementation.
+ * CorpOS v3.0.0 Storage Adapter Interface + Isomorphic In-Memory Reference Implementation.
  * BrowserAdapter (IndexedDB/localStorage) and SqliteAdapter (Node 24 node:sqlite)
  * both conform to this exact contract.
  */
 
+import { createEmptyDepartmentRecord } from '../core/analytics.ts';
 import { createDefaultRegistry } from '../core/registry.ts';
 import { createAuditEntry, createDefaultMcpTools } from '../core/security.ts';
 import { nowIso } from '../core/crypto.ts';
@@ -13,7 +14,8 @@ import type {
   ApprovalTicket,
   AuditEntry,
   CompanyState,
-  DepartmentId,
+  ContentCalendarItem,
+  CrmLead,
   McpTool,
   Meeting,
   MemoryEntry,
@@ -22,6 +24,7 @@ import type {
   PromptVersion,
   ProviderId,
   QuotaRecord,
+  ScheduledJob,
   Task,
 } from '../core/types.ts';
 
@@ -67,15 +70,7 @@ export function todayDateKey(): string {
 
 export function createInitialQuotaRecords(timestamp = nowIso()): QuotaRecord[] {
   const dateKey = todayDateKey();
-  const emptyDepts: Record<DepartmentId, number> = {
-    executive: 0,
-    operations: 0,
-    cybersecurity: 0,
-    engineering: 0,
-    product_rnd: 0,
-    data_bi: 0,
-    legal_compliance: 0,
-  };
+  const emptyDepts = createEmptyDepartmentRecord();
   return (Object.keys(PROVIDER_DAILY_LIMITS) as ProviderId[]).map((providerId) => ({
     id: `${providerId}:${dateKey}`,
     providerId,
@@ -95,6 +90,129 @@ export function createInitialQuotaRecords(timestamp = nowIso()): QuotaRecord[] {
   }));
 }
 
+export function createDefaultScheduledJobs(timestamp = nowIso()): ScheduledJob[] {
+  return [
+    {
+      jobId: 'job-security-audit',
+      name: 'Security & License Scan',
+      cadence: 'daily',
+      jobType: 'SECURITY_AUDIT',
+      minAutonomyLevel: 1,
+      enabled: true,
+      lastRunAt: null,
+      lastStatus: 'READY',
+      nextRunAt: timestamp,
+    },
+    {
+      jobId: 'job-quota-report',
+      name: 'Free-Tier Quota Health Report',
+      cadence: 'daily',
+      jobType: 'QUOTA_REPORT',
+      minAutonomyLevel: 1,
+      enabled: true,
+      lastRunAt: null,
+      lastStatus: 'READY',
+      nextRunAt: timestamp,
+    },
+    {
+      jobId: 'job-daily-standup',
+      name: 'Daily Blackboard Standup',
+      cadence: 'daily',
+      jobType: 'DAILY_STANDUP',
+      minAutonomyLevel: 2,
+      enabled: true,
+      lastRunAt: null,
+      lastStatus: 'READY',
+      nextRunAt: timestamp,
+    },
+    {
+      jobId: 'job-data-quality',
+      name: 'Data Quality & Receipt Audit',
+      cadence: 'daily',
+      jobType: 'DATA_QUALITY_CHECK',
+      minAutonomyLevel: 2,
+      enabled: true,
+      lastRunAt: null,
+      lastStatus: 'READY',
+      nextRunAt: timestamp,
+    },
+    {
+      jobId: 'job-encrypted-backup',
+      name: 'Encrypted SQLite VACUUM Backup',
+      cadence: 'daily',
+      jobType: 'ENCRYPTED_BACKUP',
+      minAutonomyLevel: 3,
+      enabled: true,
+      lastRunAt: null,
+      lastStatus: 'READY',
+      nextRunAt: timestamp,
+    },
+  ];
+}
+
+export function createDefaultCrmLeads(timestamp = nowIso()): CrmLead[] {
+  return [
+    {
+      leadId: 'lead-kestrel-labs',
+      companyName: 'Kestrel Edge Labs',
+      contactName: 'Riya Deshmukh',
+      stage: 'QUALIFIED',
+      score: 84,
+      notes: 'Evaluating offline-first ARM64 developer governance tools for 18 engineers.',
+      draftOutreach:
+        'Hi Riya — sharing a concise technical brief on CorpOS v3.0.0 running on local SQLite with zero monthly cloud API spend. Happy to schedule a 15-minute walkthrough.',
+      approvalId: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    },
+    {
+      leadId: 'lead-northstar-oss',
+      companyName: 'Northstar OSS Collective',
+      contactName: 'Arjun Menon',
+      stage: 'PROPOSAL_DRAFT',
+      score: 76,
+      notes: 'Interested in automated SPDX license scanning and SHA-256 audit chains.',
+      draftOutreach:
+        'Hi Arjun — attached is our draft proposal for read-only workspace license audits and hash-chained compliance logs.',
+      approvalId: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    },
+  ];
+}
+
+export function createDefaultContentCalendar(timestamp = nowIso()): ContentCalendarItem[] {
+  const nextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return [
+    {
+      itemId: 'cnt-zero-cost-arch',
+      campaign: 'CorpOS v3.0 Launch',
+      channel: 'Engineering Blog',
+      title: 'Running a 29-Agent AI Corporation on Termux ARM64 at ₹0/Month',
+      seoKeywords: 'termux arm64, node sqlite, autonomous agents, owasp asi01, zero cost ai',
+      draftBody:
+        'How CorpOS combines Node.js 24 built-in node:sqlite, SHA-256 audit chains, and ASI09 human approval gates under 120 MB RSS.',
+      status: 'DRAFT',
+      approvalId: null,
+      scheduledFor: nextWeek,
+      createdAt: timestamp,
+    },
+    {
+      itemId: 'cnt-asi09-gate',
+      campaign: 'Security Architecture Series',
+      channel: 'GitHub Discussions',
+      title: 'Why High-Risk Agent Actions Always Pause Even at Autonomy Level 4',
+      seoKeywords: 'owasp agentic top 10, asi09 approval gate, anti-spoofing diff preview',
+      draftBody:
+        'A technical walkthrough of runtime-generated immutable action previews and why natural-language agent summaries are never trusted alone.',
+      status: 'QA_REVIEW',
+      approvalId: null,
+      scheduledFor: nextWeek,
+      createdAt: timestamp,
+    },
+  ];
+}
+
 export async function createBootstrapState(
   companyName = 'CorpOS Autonomous HQ',
 ): Promise<PersistedCorpState> {
@@ -102,6 +220,9 @@ export async function createBootstrapState(
   const { agents, promptVersions } = await createDefaultRegistry(timestamp);
   const mcpTools = await createDefaultMcpTools(timestamp);
   const quotaRecords = createInitialQuotaRecords(timestamp);
+  const scheduledJobs = createDefaultScheduledJobs(timestamp);
+  const crmLeads = createDefaultCrmLeads(timestamp);
+  const contentCalendar = createDefaultContentCalendar(timestamp);
 
   const company: CompanyState = {
     id: 'singleton',
@@ -119,10 +240,9 @@ export async function createBootstrapState(
     prevEntry: undefined,
     actorId: 'system',
     eventType: 'SYSTEM_INIT',
-    targetId: 'corpos-v2.0.0',
+    targetId: 'corpos-v3.0.0',
     outcome: 'INFO',
-    details:
-      'Initialized CorpOS v2.0.0 with 7 departments, 16 signed agents, 32 signed MCP tools, and zero-cost Deterministic Offline Mode.',
+    details: `Initialized CorpOS v3.0.0 with 12 departments, ${agents.length} signed agents, ${mcpTools.length} signed MCP tools, and zero-cost Deterministic Offline Mode.`,
     timestamp,
   });
 
@@ -155,7 +275,7 @@ export async function createBootstrapState(
     },
     {
       id: 'mem-rnd-ext-01',
-      namespace: 'dept_shared:product_rnd',
+      namespace: 'dept_shared:rnd',
       authorAgentId: 'rnd-researcher',
       title: 'External A2A v1.0 Interop Notes (Unverified Feed)',
       content:
@@ -180,6 +300,9 @@ export async function createBootstrapState(
     approvals: [],
     memoryEntries: seedMemory,
     quotaRecords,
+    crmLeads,
+    contentCalendar,
+    scheduledJobs,
     auditLog: [initAudit],
   };
 }
@@ -200,6 +323,9 @@ export interface StorageAdapter {
   upsertMemory(entry: MemoryEntry): Promise<void>;
   searchMemory(query: string): MemoryEntry[];
   upsertQuota(quota: QuotaRecord): Promise<void>;
+  upsertCrmLead(lead: CrmLead): Promise<void>;
+  upsertContentItem(item: ContentCalendarItem): Promise<void>;
+  upsertScheduledJob(job: ScheduledJob): Promise<void>;
   appendAudit(entry: AuditEntry): Promise<void>;
   reset(): Promise<PersistedCorpState>;
 }
@@ -300,6 +426,27 @@ export class InMemoryStorageAdapter implements StorageAdapter {
     const idx = s.quotaRecords.findIndex((q) => q.id === quota.id);
     if (idx >= 0) s.quotaRecords[idx] = quota;
     else s.quotaRecords.push(quota);
+  }
+
+  async upsertCrmLead(lead: CrmLead): Promise<void> {
+    const s = this.getState();
+    const idx = s.crmLeads.findIndex((l) => l.leadId === lead.leadId);
+    if (idx >= 0) s.crmLeads[idx] = lead;
+    else s.crmLeads.unshift(lead);
+  }
+
+  async upsertContentItem(item: ContentCalendarItem): Promise<void> {
+    const s = this.getState();
+    const idx = s.contentCalendar.findIndex((c) => c.itemId === item.itemId);
+    if (idx >= 0) s.contentCalendar[idx] = item;
+    else s.contentCalendar.unshift(item);
+  }
+
+  async upsertScheduledJob(job: ScheduledJob): Promise<void> {
+    const s = this.getState();
+    const idx = s.scheduledJobs.findIndex((j) => j.jobId === job.jobId);
+    if (idx >= 0) s.scheduledJobs[idx] = job;
+    else s.scheduledJobs.push(job);
   }
 
   async appendAudit(entry: AuditEntry): Promise<void> {

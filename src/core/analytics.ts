@@ -37,11 +37,16 @@ export function createEmptyDepartmentRecord(): Record<DepartmentId, number> {
   return {
     executive: 0,
     operations: 0,
+    hr: 0,
     cybersecurity: 0,
     engineering: 0,
-    product_rnd: 0,
-    data_bi: 0,
+    finance: 0,
+    marketing: 0,
+    sales: 0,
+    rnd: 0,
     legal_compliance: 0,
+    product_design: 0,
+    data_bi: 0,
   };
 }
 

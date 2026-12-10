@@ -1,11 +1,11 @@
 /**
- * CorpOS v2.0.0 Automated Security & Architecture Test Suite (25 Tests)
+ * CorpOS v3.0.0 Automated Security & Architecture Test Suite (31 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
-// Hermetic test isolation: strip any developer-exported live provider keys and
-// model overrides before running the suite so zero accidental live network calls
-// occur even when keys are exported in the developer's shell.
+// Hermetic test isolation: strip any developer-exported live provider keys,
+// model overrides, and external worker URLs before running the suite so zero
+// accidental live network calls occur even when keys are exported in the shell.
 for (const envKey of [
   'CORPOS_GEMINI_KEY',
   'CORPOS_GROQ_KEY',
@@ -17,6 +17,7 @@ for (const envKey of [
   'CORPOS_GROQ_MODEL',
   'CORPOS_CF_MODEL',
   'CORPOS_OPENROUTER_MODEL',
+  'CORPOS_A2A_WORKER_URL',
 ]) {
   delete process.env[envKey];
 }
@@ -40,6 +41,8 @@ import {
 import { MemoryAccessError } from '../src/core/memory.ts';
 import { LEGAL_DISCLAIMER_STAMP } from '../src/core/analytics.ts';
 import { CORE_DEPARTMENTS, verifyCapabilityManifest } from '../src/core/registry.ts';
+import { runAutonomousTick, setScheduledJobEnabled } from '../src/core/scheduler.ts';
+import { delegateToExternalA2AWorker } from '../src/core/a2aBridge.ts';
 import { scanForSecrets, verifyAuditChain } from '../src/core/security.ts';
 import { createLocalControlServer } from '../src/server/localServer.mjs';
 import {
@@ -74,8 +77,9 @@ test('1. node:sqlite STRICT schema, WAL mode, foreign keys, and FTS5 sync trigge
     assert.equal(pragmas.journal_mode.toLowerCase(), 'wal');
     assert.equal(pragmas.foreign_keys, 1);
     assert.equal(pragmas.busy_timeout, 5000);
-    assert.equal(state.agents.length, 16);
-    assert.equal(state.mcpTools.length, 32);
+    assert.equal(state.agents.length, 29);
+    assert.equal(state.mcpTools.length, 45);
+    assert.equal(state.scheduledJobs.length, 5);
 
     // STRICT table type enforcement test: inserting non-integer into autonomy_level must throw
     assert.throws(() => {
@@ -346,10 +350,10 @@ test('7. ASI06 scoped memory isolation blocks cross-agent private reads & tags E
       true,
     );
 
-    // rnd-researcher writes EXTERNAL_UNTRUSTED entry with short TTL
+    // rnd-researcher writes EXTERNAL_UNTRUSTED entry with short TTL in dept_shared:rnd
     const ext = await orch.memory.write({
       actorId: 'rnd-researcher',
-      namespace: 'dept_shared:product_rnd',
+      namespace: 'dept_shared:rnd',
       title: 'External Blog Summary',
       content: 'External untrusted benchmark report.',
       trustLevel: 'EXTERNAL_UNTRUSTED',
@@ -358,10 +362,10 @@ test('7. ASI06 scoped memory isolation blocks cross-agent private reads & tags E
     assert.equal(ext.trustLevel, 'EXTERNAL_UNTRUSTED');
     assert.ok(ext.expiresAt);
 
-    // Verify prod-docs in same department can read dept_shared:product_rnd
+    // Verify rnd-feasibility in same department can read dept_shared:rnd
     const shared = await orch.memory.readNamespace(
-      'prod-docs',
-      'dept_shared:product_rnd',
+      'rnd-feasibility',
+      'dept_shared:rnd',
     );
     assert.ok(shared.some((m) => m.id === ext.id && m.trustLevel === 'EXTERNAL_UNTRUSTED'));
   } finally {
@@ -619,14 +623,27 @@ test('14. Agent Quarantine & Prompt Version History 1-Click Rollback', async () 
   }
 });
 
-test('15. Stage 2 Expansion: 7 departments, 16 agents, signed manifests & A2A v1.0 AgentCards', async () => {
+test('15. Full 12-Department, 29-Agent Organization with signed manifests & A2A v1.0 AgentCards', async () => {
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     const state = await storage.init();
-    assert.equal(CORE_DEPARTMENTS.length, 7);
-    assert.equal(state.agents.length, 16);
+    assert.equal(CORE_DEPARTMENTS.length, 12);
+    assert.equal(state.agents.length, 29);
 
-    const expectedStage2Ids = [
+    const expectedV3Ids = [
+      'exec-cso',
+      'ops-continuity',
+      'hr-evaluator',
+      'sec-appsec',
+      'eng-devops',
+      'fin-cost',
+      'mkt-director',
+      'mkt-seo',
+      'mkt-content',
+      'sales-director',
+      'sales-support',
+      'rnd-feasibility',
+      'prod-ux',
       'data-cdo',
       'data-analyst',
       'data-quality',
@@ -634,14 +651,14 @@ test('15. Stage 2 Expansion: 7 departments, 16 agents, signed manifests & A2A v1
       'legal-privacy',
       'legal-policy',
     ];
-    for (const id of expectedStage2Ids) {
+    for (const id of expectedV3Ids) {
       const agent = state.agents.find((a) => a.id === id);
-      assert.ok(agent, `Missing Stage 2 agent ${id}`);
+      assert.ok(agent, `Missing v3 agent ${id}`);
       assert.equal(agent.agentCard.protocolVersion, '1.0');
       assert.equal(await verifyCapabilityManifest(agent.manifest), true);
     }
 
-    // Verify every single one of the 16 agents has a valid cryptographic manifest signature
+    // Verify every single one of the 29 agents has a valid cryptographic manifest signature
     for (const agent of state.agents) {
       assert.equal(await verifyCapabilityManifest(agent.manifest), true);
     }
@@ -905,8 +922,8 @@ test('19. Termux Local Control Server (127.0.0.1): Bearer auth, CORS allowlist, 
       'https://praduman-supanekar.github.io',
     );
     const overview = await ghOrigin.json();
-    assert.equal(overview.state.agents.length, 16);
-    assert.equal(overview.departments.length, 7);
+    assert.equal(overview.state.agents.length, 29);
+    assert.equal(overview.departments.length, 12);
 
     // 4. Open SSE stream and verify live state_updated event on mutation
     const sseAbort = new AbortController();
@@ -1010,8 +1027,8 @@ test('20. Path-Jailed Workspace & License Scanner blocks traversal/symlink escap
   }
 });
 
-test('21. CLI v2.0.0 approvals, approve, reject, and scan licenses commands work end-to-end', () => {
-  const { dir, dbPath } = makeTempDbPath('cli-v2');
+test('21. CLI v3.0.0 approvals, approve, reject, and scan licenses commands work end-to-end', () => {
+  const { dir, dbPath } = makeTempDbPath('cli-v3');
   const env = { ...process.env, CORPOS_DB_PATH: dbPath };
   const runCli = (args) =>
     spawnSync(process.execPath, ['cli.mjs', ...args], {
@@ -1023,7 +1040,7 @@ test('21. CLI v2.0.0 approvals, approve, reject, and scan licenses commands work
   try {
     const initRes = runCli(['init']);
     assert.equal(initRes.status, 0, initRes.stderr);
-    assert.match(initRes.stdout, /7 departments, 16 agents, 32 signed MCP tools/);
+    assert.match(initRes.stdout, /12 departments, 29 agents, 45 signed MCP tools/);
 
     const objRes = runCli(['objective', 'Audit PocketPDF Security & Prepare Release']);
     assert.equal(objRes.status, 0, objRes.stderr);
@@ -1062,15 +1079,15 @@ test('21. CLI v2.0.0 approvals, approve, reject, and scan licenses commands work
   }
 });
 
-test('22. Idempotent v1.0.0 -> v2.0.0 SQLite DB migration upgrades 10-agent DB to 16 agents without losing tasks or audit rows', async () => {
-  const { dir, dbPath } = makeTempDbPath('migrate-v1-v2');
+test('22. Idempotent v1.0.0 -> v3.0.0 SQLite DB migration upgrades 10-agent DB to 29 agents without losing tasks or audit rows', async () => {
+  const { dir, dbPath } = makeTempDbPath('migrate-v1-v3');
   let storage = new SqliteStorageAdapter(dbPath);
   try {
     await storage.init();
     const orch = createOfflineOrchestrator(storage);
     await orch.submitAndExecuteObjective({
       title: 'Existing v1 Workload Preservation Check',
-      description: 'Must remain intact after Stage 2 upgrade',
+      description: 'Must remain intact after v3 upgrade',
     });
 
     const preTasksCount = storage.getState().tasks.length;
@@ -1078,47 +1095,41 @@ test('22. Idempotent v1.0.0 -> v2.0.0 SQLite DB migration upgrades 10-agent DB t
     assert.ok(preTasksCount >= 4);
     assert.ok(preAuditCount >= 5);
 
-    // Simulate an existing v1.0.0 database (only 10 agents and 24 MCP tools)
-    const stage2AgentIds = [
-      'data-cdo',
-      'data-analyst',
-      'data-quality',
-      'legal-manager',
-      'legal-privacy',
-      'legal-policy',
-    ];
-    for (const id of stage2AgentIds) {
-      storage.db.prepare('DELETE FROM agents WHERE id = ?').run(id);
+    // Simulate an existing v1.0.0 database (keep only the original 10 agents)
+    const v1AgentIds = new Set([
+      'exec-ceo',
+      'ops-coo',
+      'fin-cfo',
+      'hr-manager',
+      'sec-ciso',
+      'eng-cto',
+      'eng-dev',
+      'eng-qa',
+      'prod-docs',
+      'rnd-researcher',
+    ]);
+    for (const a of storage.getState().agents) {
+      if (!v1AgentIds.has(a.id)) {
+        storage.db.prepare('DELETE FROM agents WHERE id = ?').run(a.id);
+      }
     }
-    const stage2ToolNames = [
-      'bi.define_schema',
-      'bi.compute_metrics',
-      'bi.audit_quality',
-      'legal.audit_licenses',
-      'legal.privacy_check',
-      'legal.policy_review',
-      'workspace.scan_secrets',
-      'workspace.scan_licenses',
-    ];
-    for (const name of stage2ToolNames) {
-      storage.db.prepare('DELETE FROM mcp_tools WHERE name = ?').run(name);
-    }
+    storage.db.prepare('DELETE FROM scheduled_jobs').run();
 
     assert.equal(storage.db.prepare('SELECT COUNT(*) AS c FROM agents').get().c, 10);
-    assert.equal(storage.db.prepare('SELECT COUNT(*) AS c FROM mcp_tools').get().c, 24);
     storage.close();
 
     // Reopen and run init() twice to verify migration + idempotency
     storage = new SqliteStorageAdapter(dbPath);
     const migratedState = await storage.init();
-    assert.equal(migratedState.agents.length, 16);
-    assert.equal(migratedState.mcpTools.length, 32);
+    assert.equal(migratedState.agents.length, 29);
+    assert.equal(migratedState.mcpTools.length, 45);
+    assert.equal(migratedState.scheduledJobs.length, 5);
     assert.equal(migratedState.tasks.length, preTasksCount);
     assert.equal(migratedState.auditLog.length, preAuditCount);
 
     const secondInitState = await storage.init();
-    assert.equal(secondInitState.agents.length, 16);
-    assert.equal(secondInitState.mcpTools.length, 32);
+    assert.equal(secondInitState.agents.length, 29);
+    assert.equal(secondInitState.mcpTools.length, 45);
     assert.equal(secondInitState.tasks.length, preTasksCount);
 
     const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
@@ -1473,6 +1484,370 @@ test('25. Active late-2026 default model IDs, CORPOS_*_MODEL env overrides, and 
     storage.close();
   }
 });
+
+test('26. Idempotent v2.0.0 -> v3.0.0 SQLite migration upgrades 16-agent DB to 29 agents across 12 departments without losing tasks or audit rows', async () => {
+  const { dir, dbPath } = makeTempDbPath('migrate-v2-v3');
+  let storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.submitAndExecuteObjective({
+      title: 'Existing v2 Workload Preservation Check',
+      description: 'Must remain intact after v3.0.0 12-department upgrade',
+    });
+
+    const preTasksCount = storage.getState().tasks.length;
+    const preAuditCount = storage.getState().auditLog.length;
+
+    // Simulate a v2.0.0 database (16 agents, old department labels on fin-cfo/hr-manager/rnd-researcher/prod-docs)
+    const v2AgentIds = new Set([
+      'exec-ceo',
+      'ops-coo',
+      'fin-cfo',
+      'hr-manager',
+      'sec-ciso',
+      'eng-cto',
+      'eng-dev',
+      'eng-qa',
+      'prod-docs',
+      'rnd-researcher',
+      'data-cdo',
+      'data-analyst',
+      'data-quality',
+      'legal-manager',
+      'legal-privacy',
+      'legal-policy',
+    ]);
+    for (const a of storage.getState().agents) {
+      if (!v2AgentIds.has(a.id)) {
+        storage.db.prepare('DELETE FROM agents WHERE id = ?').run(a.id);
+      }
+    }
+    // Simulate legacy v2 department assignments
+    storage.db.prepare(`UPDATE agents SET department = 'operations' WHERE id IN ('fin-cfo', 'hr-manager')`).run();
+    storage.db.prepare(`UPDATE agents SET department = 'product_rnd' WHERE id IN ('prod-docs', 'rnd-researcher')`).run();
+    storage.db.prepare('DELETE FROM scheduled_jobs').run();
+
+    assert.equal(storage.db.prepare('SELECT COUNT(*) AS c FROM agents').get().c, 16);
+    storage.close();
+
+    // Reopen and migrate
+    storage = new SqliteStorageAdapter(dbPath);
+    const upgraded = await storage.init();
+    assert.equal(upgraded.agents.length, 29);
+    assert.equal(upgraded.mcpTools.length, 45);
+    assert.equal(upgraded.scheduledJobs.length, 5);
+    assert.equal(upgraded.tasks.length, preTasksCount);
+    assert.equal(upgraded.auditLog.length, preAuditCount);
+
+    // Verify upgraded department taxonomy across all 12 departments
+    assert.equal(upgraded.agents.find((a) => a.id === 'fin-cfo')?.department, 'finance');
+    assert.equal(upgraded.agents.find((a) => a.id === 'hr-manager')?.department, 'hr');
+    assert.equal(upgraded.agents.find((a) => a.id === 'rnd-researcher')?.department, 'rnd');
+    assert.equal(upgraded.agents.find((a) => a.id === 'prod-docs')?.department, 'product_design');
+    assert.equal(new Set(upgraded.agents.map((a) => a.department)).size, 12);
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('27. Local CRM Pipeline enforces mandatory ASI09 EXTERNAL_COMMS approval gate before outreach (even at L4)', async () => {
+  const { dir, dbPath } = makeTempDbPath('crm-asi09');
+  const storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.setAutonomyLevel(4);
+
+    const lead = await orch.addCrmLead({
+      companyName: 'Solstice Microgrid Co.',
+      contactName: 'Rohan Iyer',
+      notes: 'Interested in offline Termux operations node.',
+      score: 88,
+    });
+    assert.equal(lead.stage, 'QUALIFIED');
+    assert.equal(lead.approvalId, null);
+
+    // Requesting outreach MUST pause at ASI09 EXTERNAL_COMMS even at Autonomy Level 4
+    const gated = await orch.requestCrmOutreachApproval(lead.leadId);
+    assert.equal(gated.ticket.riskCategory, 'EXTERNAL_COMMS');
+    assert.equal(gated.ticket.status, 'PENDING');
+    assert.equal(gated.lead.stage, 'PROPOSAL_DRAFT');
+    assert.equal(gated.lead.approvalId, gated.ticket.id);
+    assert.match(gated.ticket.rawActionPreview, /Solstice Microgrid Co\./);
+
+    // Approving ticket transitions lead stage to OWNER_APPROVED
+    await orch.decideApproval(gated.ticket.id, 'APPROVED', 'Owner approved outreach copy');
+    const updatedLead = storage.getState().crmLeads.find((l) => l.leadId === lead.leadId);
+    assert.equal(updatedLead?.stage, 'OWNER_APPROVED');
+    storage.close();
+
+    // Verify CLI `crm add` and `crm list`
+    const env = { ...process.env, CORPOS_DB_PATH: dbPath };
+    const addCli = spawnSync(
+      process.execPath,
+      ['cli.mjs', 'crm', 'add', 'Nimbus Edge Labs', 'Self-hosted pilot lead'],
+      { cwd: process.cwd(), env, encoding: 'utf8' },
+    );
+    assert.equal(addCli.status, 0, addCli.stderr);
+    assert.match(addCli.stdout, /CRM Lead created/);
+
+    const listCli = spawnSync(process.execPath, ['cli.mjs', 'crm', 'list'], {
+      cwd: process.cwd(),
+      env,
+      encoding: 'utf8',
+    });
+    assert.equal(listCli.status, 0, listCli.stderr);
+    assert.match(listCli.stdout, /Nimbus Edge Labs/);
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('28. Marketing Content Calendar enforces mandatory ASI09 EXTERNAL_COMMS approval gate before publishing', async () => {
+  const { dir, dbPath } = makeTempDbPath('marketing-asi09');
+  const storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.setAutonomyLevel(4);
+
+    const draft = await orch.addContentDraft({
+      campaign: 'v3-launch',
+      title: 'Running 29 Autonomous Agents at Zero Cost on Termux',
+      channel: 'blog',
+      seoKeywords: ['termux', 'sqlite', 'autonomous-agents'],
+    });
+    assert.equal(draft.status, 'DRAFT');
+
+    // Requesting publish MUST pause at ASI09 EXTERNAL_COMMS
+    const gated = await orch.requestContentPublishApproval(draft.itemId);
+    assert.equal(gated.ticket.riskCategory, 'EXTERNAL_COMMS');
+    assert.equal(gated.ticket.status, 'PENDING');
+    assert.equal(gated.item.status, 'QA_REVIEW');
+    assert.equal(gated.item.approvalId, gated.ticket.id);
+
+    // Owner rejection reverts draft status to DRAFT
+    await orch.decideApproval(gated.ticket.id, 'REJECTED', 'Needs benchmark numbers first');
+    const reverted = storage
+      .getState()
+      .contentCalendar.find((c) => c.itemId === draft.itemId);
+    assert.equal(reverted?.status, 'DRAFT');
+    storage.close();
+
+    // Verify CLI `marketing draft` and `marketing list`
+    const env = { ...process.env, CORPOS_DB_PATH: dbPath };
+    const draftCli = spawnSync(
+      process.execPath,
+      ['cli.mjs', 'marketing', 'draft', 'q4-security', 'OWASP ASI01-ASI10 Field Guide'],
+      { cwd: process.cwd(), env, encoding: 'utf8' },
+    );
+    assert.equal(draftCli.status, 0, draftCli.stderr);
+    assert.match(draftCli.stdout, /Content Draft created/);
+
+    const listCli = spawnSync(process.execPath, ['cli.mjs', 'marketing', 'list'], {
+      cwd: process.cwd(),
+      env,
+      encoding: 'utf8',
+    });
+    assert.equal(listCli.status, 0, listCli.stderr);
+    assert.match(listCli.stdout, /OWASP ASI01-ASI10 Field Guide/);
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('29. Autonomous Operations Scheduler respects Autonomy Level (L0-L4) and halts immediately on Kill Switch', async () => {
+  const { dir, dbPath } = makeTempDbPath('scheduler-tick');
+  const storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    const meetings = new BlackboardMeetingEngine(orch);
+
+    // At Autonomy L0: all 5 jobs (min L1/L2) must be skipped by autonomy policy
+    await orch.setAutonomyLevel(0);
+    const tickL0 = await runAutonomousTick(orch, meetings, { forceDue: true });
+    assert.equal(tickL0.haltedByKillSwitch, false);
+    assert.equal(tickL0.executedCount, 0);
+    assert.equal(tickL0.skippedCount, 5);
+    assert.ok(tickL0.outcomes.every((o) => o.status === 'SKIPPED_AUTONOMY'));
+
+    // At Autonomy L2 with one job disabled: 3 run (L1/L2), 2 skipped (standup disabled + backup requires L3)
+    await orch.setAutonomyLevel(2);
+    await setScheduledJobEnabled(orch, 'job-daily-standup', false);
+    const tickL2 = await runAutonomousTick(orch, meetings, { forceDue: true });
+    assert.equal(tickL2.executedCount, 3);
+    assert.equal(tickL2.skippedCount, 2);
+    assert.equal(tickL2.failedCount, 0);
+
+    // At Autonomy L3 with standup still disabled: 4 run (including encrypted backup), 1 skipped
+    await orch.setAutonomyLevel(3);
+    const tickL3 = await runAutonomousTick(orch, meetings, { forceDue: true });
+    assert.equal(tickL3.executedCount, 4);
+    assert.equal(tickL3.skippedCount, 1);
+    assert.equal(tickL3.failedCount, 0);
+
+    // Engage Kill Switch -> MUST halt immediately with 0 jobs executed
+    await orch.triggerKillSwitch('Testing autonomous scheduler emergency halt');
+    const tickHalted = await runAutonomousTick(orch, meetings, { forceDue: true });
+    assert.equal(tickHalted.haltedByKillSwitch, true);
+    assert.equal(tickHalted.executedCount, 0);
+    assert.ok(tickHalted.outcomes.every((o) => o.status === 'HALTED_KILL_SWITCH'));
+
+    await orch.resumeFromKillSwitch('Resume for CLI tick verification');
+    storage.close();
+
+    // Verify CLI `tick` command end-to-end
+    const tickCli = spawnSync(
+      process.execPath,
+      ['cli.mjs', 'tick', '--provider', 'deterministic_offline'],
+      { cwd: process.cwd(), env: { ...process.env, CORPOS_DB_PATH: dbPath }, encoding: 'utf8' },
+    );
+    assert.equal(tickCli.status, 0, tickCli.stderr);
+    assert.match(tickCli.stdout, /CorpOS v3\.0\.0 Autonomous Tick/);
+    assert.match(tickCli.stdout, /Kill Switch:\s+NOMINAL/);
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('30. A2A v1.0 External Worker Bridge blocks leaked secrets via Pre-Model DLP and logs verified SHA-256 receipt', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+
+    let fetchCalls = 0;
+    const mockA2AFetch = async (url, init) => {
+      fetchCalls += 1;
+      const target = String(url);
+      if (target.endsWith('/.well-known/agent.json')) {
+        return new Response(
+          JSON.stringify({
+            name: 'Cloudflare Zero-Cost A2A Worker',
+            protocolVersion: '1.0',
+            url: 'https://worker.corpos.local',
+            capabilities: ['tasks/send'],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      const rpc = JSON.parse(String(init?.body || '{}'));
+      assert.equal(rpc.jsonrpc, '2.0');
+      assert.equal(rpc.method, 'tasks/send');
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: {
+            id: rpc.params.id,
+            status: {
+              state: 'completed',
+              message: {
+                parts: [{ type: 'text', text: 'External A2A worker verified benchmark cleanly.' }],
+              },
+            },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    // 1. Secret leak in payload MUST be blocked by Pre-Model DLP BEFORE any fetch() occurs
+    const blocked = await delegateToExternalA2AWorker(
+      orch,
+      {
+        actorId: 'eng-cto',
+        workerUrl: 'https://worker.corpos.local',
+        taskTitle: 'Delegate benchmark with leaked token',
+        payload: { token: 'ghp_1234567890abcdef1234567890abcdef1234' },
+      },
+      mockA2AFetch,
+    );
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.blockedByDlp, true);
+    assert.equal(fetchCalls, 0);
+    assert.ok(storage.getState().auditLog.some((e) => e.eventType === 'DLP_BLOCK'));
+
+    // 2. Clean payload succeeds, validates AgentCard, sends JSON-RPC 2.0 tasks/send, logs SHA-256 receipt
+    const okRes = await delegateToExternalA2AWorker(
+      orch,
+      {
+        actorId: 'eng-cto',
+        workerUrl: 'https://worker.corpos.local',
+        taskTitle: 'Run remote static bundle check',
+        payload: { repo: 'corpos', target: 'dist/index.html' },
+      },
+      mockA2AFetch,
+    );
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.blockedByDlp, false);
+    assert.equal(okRes.remoteAgentName, 'Cloudflare Zero-Cost A2A Worker');
+    assert.equal(okRes.receiptSha256?.length, 64);
+    assert.equal(fetchCalls, 2);
+    assert.ok(
+      storage
+        .getState()
+        .auditLog.some(
+          (e) =>
+            e.eventType === 'A2A_DELEGATION' &&
+            e.outcome === 'ALLOW' &&
+            e.details.includes(okRes.receiptSha256.slice(0, 12)),
+        ),
+    );
+  } finally {
+    storage.close();
+  }
+});
+
+test('31. Hermetic test isolation guarantees zero live network calls even when CORPOS_GEMINI_KEY is exported in shell', async () => {
+  // Confirm the test runner stripped live keys on load
+  assert.equal(process.env.CORPOS_GEMINI_KEY, undefined);
+  assert.equal(process.env.CORPOS_GROQ_KEY, undefined);
+
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const failOnLiveNetworkFetch = async (url) => {
+      throw new Error(`Unexpected live network call attempted to ${String(url)}`);
+    };
+    const gw = new ModelGateway(
+      storage,
+      { preferredOrder: ['deterministic_offline'] },
+      failOnLiveNetworkFetch,
+    );
+    const orch = new CorpOSOrchestrator(storage, gw);
+    const res = await orch.submitAndExecuteObjective({
+      title: 'Hermetic Offline Guarantee Check',
+      description: 'Must complete deterministically without touching the network.',
+    });
+    assert.equal(res.providerUsed, 'deterministic_offline');
+    assert.equal(res.tasks.length >= 3, true);
+  } finally {
+    storage.close();
+  }
+});
+
 
 
 

@@ -1,9 +1,9 @@
 /**
- * CorpOS v2.0.0 Termux Local Control Server (`node:http`).
+ * CorpOS v3.0.0 Termux Local Control Server (`node:http`).
  * - Strictly bound to 127.0.0.1 (never 0.0.0.0).
  * - Protects all `/api/*` endpoints with a constant-time verified Owner Bearer Token.
  * - Strict CORS allowlist (`http://localhost:*`, `http://127.0.0.1:*`, `https://praduman-supanekar.github.io`), never `*`.
- * - Exposes REST controls + live SSE event stream (`/api/events/stream`).
+ * - Exposes REST controls (Org, Objectives, Approvals, Meetings, CRM, Marketing, Autonomous Ops) + SSE stream.
  */
 
 import http from 'node:http';
@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { computeOperationalBiReport, runDataQualityAudit } from '../core/analytics.ts';
 import { CORE_DEPARTMENTS } from '../core/registry.ts';
+import { runAutonomousTick, setScheduledJobEnabled } from '../core/scheduler.ts';
 import { evaluateOwaspMatrix, verifyAuditChain } from '../core/security.ts';
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
@@ -421,6 +422,107 @@ export function createLocalControlServer(options) {
         });
         broadcast('state_updated', { kind: 'backup_created', sha256: backup.sha256 });
         sendJson(req, res, 201, { backup });
+        return;
+      }
+
+      // GET /api/crm
+      if (req.method === 'GET' && pathname === '/api/crm') {
+        sendJson(req, res, 200, { leads: storage.getState().crmLeads });
+        return;
+      }
+
+      // POST /api/crm/leads
+      if (req.method === 'POST' && pathname === '/api/crm/leads') {
+        const body = await readJsonBody(req);
+        if (typeof body.companyName !== 'string' || !body.companyName.trim()) {
+          sendJson(req, res, 400, { error: 'companyName is required.' });
+          return;
+        }
+        const lead = await orchestrator.addCrmLead({
+          companyName: body.companyName,
+          contactName: typeof body.contactName === 'string' ? body.contactName : undefined,
+          notes: typeof body.notes === 'string' ? body.notes : undefined,
+          score: typeof body.score === 'number' ? body.score : undefined,
+          draftOutreach: typeof body.draftOutreach === 'string' ? body.draftOutreach : undefined,
+        });
+        broadcast('state_updated', { kind: 'crm_lead_added', leadId: lead.leadId });
+        sendJson(req, res, 201, { lead });
+        return;
+      }
+
+      // POST /api/crm/leads/:id/request-approval
+      const crmApproveMatch = /^\/api\/crm\/leads\/([^/]+)\/request-approval$/.exec(pathname);
+      if (req.method === 'POST' && crmApproveMatch) {
+        const leadId = decodeURIComponent(crmApproveMatch[1]);
+        const result = await orchestrator.requestCrmOutreachApproval(leadId);
+        broadcast('state_updated', { kind: 'crm_approval_requested', leadId, ticketId: result.ticket.id });
+        sendJson(req, res, 201, result);
+        return;
+      }
+
+      // GET /api/marketing
+      if (req.method === 'GET' && pathname === '/api/marketing') {
+        sendJson(req, res, 200, { items: storage.getState().contentCalendar });
+        return;
+      }
+
+      // POST /api/marketing/drafts
+      if (req.method === 'POST' && pathname === '/api/marketing/drafts') {
+        const body = await readJsonBody(req);
+        if (
+          typeof body.campaign !== 'string' ||
+          !body.campaign.trim() ||
+          typeof body.title !== 'string' ||
+          !body.title.trim()
+        ) {
+          sendJson(req, res, 400, { error: 'campaign and title are required.' });
+          return;
+        }
+        const item = await orchestrator.addContentDraft({
+          campaign: body.campaign,
+          title: body.title,
+          channel: typeof body.channel === 'string' ? body.channel : undefined,
+          seoKeywords: Array.isArray(body.seoKeywords) ? body.seoKeywords : undefined,
+          draftBody: typeof body.draftBody === 'string' ? body.draftBody : undefined,
+        });
+        broadcast('state_updated', { kind: 'content_draft_added', itemId: item.itemId });
+        sendJson(req, res, 201, { item });
+        return;
+      }
+
+      // POST /api/marketing/drafts/:id/request-approval
+      const mktApproveMatch = /^\/api\/marketing\/drafts\/([^/]+)\/request-approval$/.exec(pathname);
+      if (req.method === 'POST' && mktApproveMatch) {
+        const itemId = decodeURIComponent(mktApproveMatch[1]);
+        const result = await orchestrator.requestContentPublishApproval(itemId);
+        broadcast('state_updated', { kind: 'content_approval_requested', itemId, ticketId: result.ticket.id });
+        sendJson(req, res, 201, result);
+        return;
+      }
+
+      // POST /api/scheduler/tick
+      if (req.method === 'POST' && pathname === '/api/scheduler/tick') {
+        const body = await readJsonBody(req);
+        const result = await runAutonomousTick(orchestrator, meetings, {
+          forceDue: body.forceDue !== false,
+        });
+        broadcast('state_updated', { kind: 'autonomous_tick', executedCount: result.executedCount });
+        sendJson(req, res, 200, { result });
+        return;
+      }
+
+      // PATCH /api/scheduler/jobs/:id
+      const jobPatchMatch = /^\/api\/scheduler\/jobs\/([^/]+)$/.exec(pathname);
+      if (req.method === 'PATCH' && jobPatchMatch) {
+        const jobId = decodeURIComponent(jobPatchMatch[1]);
+        const body = await readJsonBody(req);
+        if (typeof body.enabled !== 'boolean') {
+          sendJson(req, res, 400, { error: 'Boolean "enabled" field is required.' });
+          return;
+        }
+        const job = await setScheduledJobEnabled(orchestrator, jobId, body.enabled);
+        broadcast('state_updated', { kind: 'scheduled_job_updated', jobId, enabled: job.enabled });
+        sendJson(req, res, 200, { job });
         return;
       }
 

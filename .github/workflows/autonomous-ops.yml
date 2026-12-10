@@ -1,0 +1,44 @@
+name: CorpOS Autonomous Operations
+
+on:
+  schedule:
+    # Daily autonomous maintenance tick at 00:00 UTC (₹0 GitHub Actions Free Tier)
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  autonomous-ops:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout CorpOS
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Hermetic Security & Architecture Suite
+        run: npm test
+
+      - name: Initialize Local CorpOS SQLite State
+        run: node cli.mjs init --provider deterministic_offline
+
+      - name: Run Autonomous Operations Tick
+        run: node cli.mjs tick --provider deterministic_offline
+
+      - name: Run Open-Source License Compliance Scan
+        run: node cli.mjs scan licenses package.json
+
+      - name: Run Workspace Secret Leak Scan
+        run: node cli.mjs scan secrets .
+
+      - name: Verify Tamper-Evident SHA-256 Audit Chain
+        run: node cli.mjs audit verify

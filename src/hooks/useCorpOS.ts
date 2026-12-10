@@ -7,6 +7,10 @@ import { ModelGateway, type ProviderTestResult } from '../core/gateway.ts';
 import { BlackboardMeetingEngine } from '../core/meetings.ts';
 import { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import {
+  runAutonomousTick,
+  setScheduledJobEnabled,
+} from '../core/scheduler.ts';
+import {
   evaluateOwaspMatrix,
   scanForSecrets,
   verifyAuditChain,
@@ -14,6 +18,7 @@ import {
 import type {
   AgentStatus,
   AuditChainVerification,
+  AutonomousTickResult,
   AutonomyLevel,
   DataQualityReport,
   KernelConnectionConfig,
@@ -48,6 +53,7 @@ export interface CorpOSController {
   kernelStatus: KernelStatus;
   kernelError: string | null;
   tamperSimulated: boolean;
+  lastTickResult: AutonomousTickResult | null;
   setAutonomyLevel: (level: AutonomyLevel) => Promise<void>;
   toggleKillSwitch: (reason?: string) => Promise<void>;
   setAgentStatus: (agentId: string, status: AgentStatus) => Promise<void>;
@@ -64,6 +70,22 @@ export interface CorpOSController {
     note?: string,
   ) => Promise<void>;
   runMeeting: (type: 'DAILY_STANDUP' | 'EXECUTIVE_REVIEW') => Promise<void>;
+  runAutonomousTickNow: () => Promise<AutonomousTickResult | null>;
+  toggleScheduledJob: (jobId: string, enabled: boolean) => Promise<void>;
+  addCrmLead: (input: {
+    companyName: string;
+    contactName?: string;
+    notes?: string;
+    score?: number;
+  }) => Promise<void>;
+  requestCrmOutreachApproval: (leadId: string) => Promise<string | null>;
+  addContentDraft: (input: {
+    campaign: string;
+    title: string;
+    channel?: string;
+    seoKeywords?: string[];
+  }) => Promise<void>;
+  requestContentPublishApproval: (itemId: string) => Promise<string | null>;
   verifyAuditNow: () => Promise<AuditChainVerification | null>;
   simulateAuditTamperToggle: () => Promise<void>;
   testSelfVerificationBlock: (taskId: string) => Promise<string>;
@@ -122,6 +144,8 @@ export function useCorpOS(): CorpOSController {
   const [kernelStatus, setKernelStatus] = useState<KernelStatus>('sandbox');
   const [kernelError, setKernelError] = useState<string | null>(null);
   const [tamperSimulated, setTamperSimulated] = useState(false);
+  const [lastTickResult, setLastTickResult] =
+    useState<AutonomousTickResult | null>(null);
 
   const kernelConfigRef = useRef<KernelConnectionConfig>(kernelConfig);
   kernelConfigRef.current = kernelConfig;
@@ -489,6 +513,125 @@ export function useCorpOS(): CorpOSController {
     [withAction, kernelFetchJson],
   );
 
+  const runAutonomousTickNow = useCallback(async () => {
+    const res = await withAction(async () => {
+      if (kernelConfigRef.current.mode === 'termux_kernel') {
+        const data = await kernelFetchJson<{ result: AutonomousTickResult }>(
+          '/api/scheduler/tick',
+          {
+            method: 'POST',
+            body: { forceDue: true },
+          },
+        );
+        return data.result;
+      }
+      return runAutonomousTick(orchestratorRef.current!, meetingsRef.current!, {
+        forceDue: true,
+      });
+    });
+    if (res) {
+      setLastTickResult(res);
+    }
+    return res;
+  }, [withAction, kernelFetchJson]);
+
+  const toggleScheduledJob = useCallback(
+    async (jobId: string, enabled: boolean) => {
+      await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          await kernelFetchJson(
+            `/api/scheduler/jobs/${encodeURIComponent(jobId)}`,
+            {
+              method: 'PATCH',
+              body: { enabled },
+            },
+          );
+          return;
+        }
+        await setScheduledJobEnabled(orchestratorRef.current!, jobId, enabled);
+      });
+    },
+    [withAction, kernelFetchJson],
+  );
+
+  const addCrmLead = useCallback(
+    async (input: {
+      companyName: string;
+      contactName?: string;
+      notes?: string;
+      score?: number;
+    }) => {
+      await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          await kernelFetchJson('/api/crm/leads', {
+            method: 'POST',
+            body: input,
+          });
+          return;
+        }
+        await orchestratorRef.current!.addCrmLead(input);
+      });
+    },
+    [withAction, kernelFetchJson],
+  );
+
+  const requestCrmOutreachApproval = useCallback(
+    async (leadId: string): Promise<string | null> => {
+      return withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          const data = await kernelFetchJson<{ ticket: { id: string } }>(
+            `/api/crm/leads/${encodeURIComponent(leadId)}/request-approval`,
+            { method: 'POST', body: {} },
+          );
+          return data.ticket.id;
+        }
+        const res =
+          await orchestratorRef.current!.requestCrmOutreachApproval(leadId);
+        return res.ticket.id;
+      });
+    },
+    [withAction, kernelFetchJson],
+  );
+
+  const addContentDraft = useCallback(
+    async (input: {
+      campaign: string;
+      title: string;
+      channel?: string;
+      seoKeywords?: string[];
+    }) => {
+      await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          await kernelFetchJson('/api/marketing/drafts', {
+            method: 'POST',
+            body: input,
+          });
+          return;
+        }
+        await orchestratorRef.current!.addContentDraft(input);
+      });
+    },
+    [withAction, kernelFetchJson],
+  );
+
+  const requestContentPublishApproval = useCallback(
+    async (itemId: string): Promise<string | null> => {
+      return withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          const data = await kernelFetchJson<{ ticket: { id: string } }>(
+            `/api/marketing/drafts/${encodeURIComponent(itemId)}/request-approval`,
+            { method: 'POST', body: {} },
+          );
+          return data.ticket.id;
+        }
+        const res =
+          await orchestratorRef.current!.requestContentPublishApproval(itemId);
+        return res.ticket.id;
+      });
+    },
+    [withAction, kernelFetchJson],
+  );
+
   const verifyAuditNow = useCallback(async () => {
     if (kernelConfigRef.current.mode === 'termux_kernel') {
       const result = await kernelFetchJson<AuditChainVerification>('/api/audit/verify');
@@ -631,6 +774,7 @@ export function useCorpOS(): CorpOSController {
     kernelStatus,
     kernelError,
     tamperSimulated,
+    lastTickResult,
     setAutonomyLevel,
     toggleKillSwitch,
     setAgentStatus,
@@ -638,6 +782,12 @@ export function useCorpOS(): CorpOSController {
     submitObjective,
     decideApproval,
     runMeeting,
+    runAutonomousTickNow,
+    toggleScheduledJob,
+    addCrmLead,
+    requestCrmOutreachApproval,
+    addContentDraft,
+    requestContentPublishApproval,
     verifyAuditNow,
     simulateAuditTamperToggle,
     testSelfVerificationBlock,

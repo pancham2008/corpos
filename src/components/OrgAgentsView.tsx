@@ -8,6 +8,7 @@ import {
   PlayCircle,
   RotateCcw,
   Scale,
+  Search,
   ShieldBan,
   AlertTriangle,
 } from 'lucide-react';
@@ -45,6 +46,7 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
   onRunLegalSampleAudit,
 }) => {
   const [selectedDept, setSelectedDept] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [inspectAgentId, setInspectAgentId] = useState<string | null>(null);
   const [legalResult, setLegalResult] = useState<{
     agentId: string;
@@ -87,21 +89,27 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
   const tier2 = state.agents.filter((a) => a.tier === 2);
   const tier3 = state.agents.filter((a) => a.tier === 3);
 
-  const departments = [
-    { id: 'ALL', label: 'All (7)' },
-    { id: 'executive', label: 'Executive' },
-    { id: 'operations', label: 'Operations' },
-    { id: 'cybersecurity', label: 'Cybersecurity' },
-    { id: 'engineering', label: 'Engineering' },
-    { id: 'product_rnd', label: 'Product & R&D' },
-    { id: 'data_bi', label: 'Data & BI' },
-    { id: 'legal_compliance', label: 'Legal & Compliance' },
-  ];
+  const departments = useMemo(
+    () => [
+      { id: 'ALL', label: `All (${CORE_DEPARTMENTS.length})` },
+      ...CORE_DEPARTMENTS.map((d) => ({ id: d.id, label: d.shortLabel })),
+    ],
+    [],
+  );
 
-  const filteredAgents =
-    selectedDept === 'ALL'
-      ? state.agents
-      : state.agents.filter((a) => a.department === selectedDept);
+  const filteredAgents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return state.agents.filter((a) => {
+      if (selectedDept !== 'ALL' && a.department !== selectedDept) return false;
+      if (!q) return true;
+      return (
+        a.name.toLowerCase().includes(q) ||
+        a.id.toLowerCase().includes(q) ||
+        a.title.toLowerCase().includes(q) ||
+        a.departmentLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [state.agents, selectedDept, searchQuery]);
 
   const inspectedAgent: Agent | null = inspectAgentId
     ? state.agents.find((a) => a.id === inspectAgentId) ?? null
@@ -122,9 +130,9 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
   const handleRunLegalCheck = async () => {
     const res = await onRunLegalSampleAudit({
       agentId: 'legal-manager',
-      topic: 'CorpOS v2.0.0 Dependency & Governance Review',
+      topic: 'CorpOS v3.0.0 Dependency & Governance Review',
       findingsSummary:
-        'Reviewed runtime package manifest (React, Vite, Tailwind, Lucide, Motion — all MIT/Apache permissive), zero paid third-party SDKs, strict loopback control server.',
+        'Reviewed runtime package manifest across all 12 departments (React, Vite, Tailwind, Lucide, Motion — all MIT/Apache permissive), zero paid third-party SDKs, strict loopback control server.',
     });
     if (res) setLegalResult(res);
   };
@@ -137,7 +145,7 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
 
   return (
     <div className="space-y-8">
-      {/* Visual 3-Tier Org Chart (7 Departments / 16 Agents) */}
+      {/* Visual 3-Tier Org Chart (12 Departments / 29 Agents) */}
       <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
@@ -145,20 +153,20 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
               3-Tier Autonomous Organization Chart
             </h2>
             <p className="mt-1 text-sm text-slate-400">
-              7 Departments · {state.agents.length} A2A v1.0 Agents with SHA-256
-              signed Capability Manifests. Click any agent to inspect prompt
-              revisions.
+              {CORE_DEPARTMENTS.length} Departments · {state.agents.length} A2A
+              v1.0 Agents with SHA-256 signed Capability Manifests. Click any
+              agent to inspect prompt revisions.
             </p>
           </div>
           <span className="font-mono text-xs text-slate-400">
-            Tier 1 Executive → Tier 2 Leads ({tier2.length}) → Tier 3 Specialists (
-            {tier3.length})
+            Tier 1 Executive ({tier1.length}) → Tier 2 Leads ({tier2.length}) →
+            Tier 3 Specialists ({tier3.length})
           </span>
         </div>
 
         <div className="mt-6 space-y-5">
-          {/* Tier 1 */}
-          <div className="flex justify-center">
+          {/* Tier 1 (Executive Leadership) */}
+          <div className="flex flex-wrap justify-center gap-3">
             {tier1.map((agent) => (
               <button
                 key={agent.id}
@@ -305,9 +313,10 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
 
             <div className="mt-5">
               <div className="text-xs font-medium text-slate-300">
-                Per-Department Token Consumption (7 Departments)
+                Per-Department Token Consumption ({CORE_DEPARTMENTS.length}{' '}
+                Departments)
               </div>
-              <div className="mt-3 space-y-2.5">
+              <div className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">
                 {CORE_DEPARTMENTS.map((dept) => {
                   const used =
                     biReport.tokensByDepartment[dept.id as DepartmentId] ?? 0;
@@ -532,17 +541,38 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
         </section>
       )}
 
-      {/* 16-Agent Directory Table */}
+      {/* 29-Agent Directory Table */}
       <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <h2 className="text-base font-semibold text-slate-100">
-            Agent Directory & Governance Controls ({filteredAgents.length})
-          </h2>
-          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#090D16] p-1">
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base font-semibold text-slate-100">
+              Agent Directory & Governance Controls ({filteredAgents.length}/
+              {state.agents.length})
+            </h2>
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter agents or departments..."
+                aria-label="Filter agents or departments"
+                className="min-h-[38px] w-full rounded-lg border border-slate-700 bg-[#090D16] pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Department Filter"
+            className="flex flex-wrap items-center gap-1 rounded-lg bg-[#090D16] p-1"
+          >
             {departments.map((d) => (
               <button
                 key={d.id}
                 type="button"
+                role="tab"
+                aria-selected={selectedDept === d.id}
                 onClick={() => setSelectedDept(d.id)}
                 className={`min-h-[36px] rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
                   selectedDept === d.id

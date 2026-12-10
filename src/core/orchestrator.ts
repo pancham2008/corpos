@@ -33,6 +33,8 @@ import {
   type AuditEntry,
   type AuditEventType,
   type AutonomyLevel,
+  type ContentCalendarItem,
+  type CrmLead,
   type DataQualityReport,
   type DepartmentId,
   type ObjectiveSpec,
@@ -72,21 +74,34 @@ const VALID_RISK_CATEGORIES = new Set<RiskCategory>([
 
 const AGENT_PRIMARY_TOOL: Record<string, string> = {
   'exec-ceo': 'objective.decompose',
+  'exec-cso': 'strategy.plan',
   'ops-coo': 'queue.inspect',
-  'fin-cfo': 'quota.audit',
+  'ops-continuity': 'ops.backup_verify',
   'hr-manager': 'memory.read',
+  'hr-evaluator': 'hr.evaluate_prompts',
   'sec-ciso': 'security.audit',
+  'sec-appsec': 'security.supply_chain_scan',
   'eng-cto': 'arch.design',
   'eng-dev': 'code.build_artifact',
   'eng-qa': 'qa.run_checks',
-  'prod-docs': 'docs.author',
+  'eng-devops': 'devops.release_health',
+  'fin-cfo': 'quota.audit',
+  'fin-cost': 'finance.quota_optimize',
+  'mkt-director': 'marketing.content_draft',
+  'mkt-seo': 'marketing.seo_research',
+  'mkt-content': 'marketing.content_draft',
+  'sales-director': 'sales.crm_manage',
+  'sales-support': 'sales.support_draft',
   'rnd-researcher': 'research.analyze',
-  'data-cdo': 'bi.define_schema',
-  'data-analyst': 'bi.compute_metrics',
-  'data-quality': 'bi.audit_quality',
+  'rnd-feasibility': 'rnd.feasibility_eval',
   'legal-manager': 'legal.audit_licenses',
   'legal-privacy': 'legal.privacy_check',
   'legal-policy': 'legal.policy_review',
+  'prod-docs': 'docs.author',
+  'prod-ux': 'ux.accessibility_audit',
+  'data-cdo': 'bi.define_schema',
+  'data-analyst': 'bi.compute_metrics',
+  'data-quality': 'bi.audit_quality',
 };
 
 function shortTitle(text: string, maxLen: number): string {
@@ -290,7 +305,7 @@ function buildDeterministicTaskPlan(
           keySuffix: 'prod-notes',
           title: `Release Runbook & Summary — ${titleMedium}`,
           description: `Atlas Product drafts factual runbook grounded in verified artifacts for "${cleanTitle}".`,
-          department: 'product_rnd',
+          department: 'product_design',
           assignedAgentId: 'prod-docs',
           riskCategory: 'LOW',
           runImmediately: true,
@@ -306,7 +321,7 @@ function buildDeterministicTaskPlan(
       department: isPolicyHeavy
         ? 'cybersecurity'
         : isExternalComms
-          ? 'product_rnd'
+          ? 'product_design'
           : 'engineering',
       assignedAgentId: isPolicyHeavy
         ? 'sec-ciso'
@@ -1178,7 +1193,329 @@ export class CorpOSOrchestrator {
       }
     }
 
+    // Sync linked Local CRM lead or Marketing Content Calendar item
+    const linkedLead = state.crmLeads.find((l) => l.approvalId === ticket.id);
+    if (linkedLead) {
+      linkedLead.stage = decision === 'APPROVED' ? 'OWNER_APPROVED' : 'PROPOSAL_DRAFT';
+      linkedLead.updatedAt = nowIso();
+      await this.storage.upsertCrmLead(linkedLead);
+      await this.appendAudit({
+        actorId: 'human-owner',
+        eventType: 'CRM_UPDATED',
+        targetId: linkedLead.leadId,
+        outcome: decision === 'APPROVED' ? 'ALLOW' : 'DENY',
+        details: `CRM lead "${linkedLead.companyName}" outreach ${decision}; stage=${linkedLead.stage}.`,
+      });
+    }
+
+    const linkedContent = state.contentCalendar.find((c) => c.approvalId === ticket.id);
+    if (linkedContent) {
+      linkedContent.status = decision === 'APPROVED' ? 'OWNER_APPROVED' : 'DRAFT';
+      await this.storage.upsertContentItem(linkedContent);
+      await this.appendAudit({
+        actorId: 'human-owner',
+        eventType: 'CONTENT_UPDATED',
+        targetId: linkedContent.itemId,
+        outcome: decision === 'APPROVED' ? 'ALLOW' : 'DENY',
+        details: `Marketing draft "${linkedContent.title}" publish request ${decision}; status=${linkedContent.status}.`,
+      });
+    }
+
     return ticket;
+  }
+
+  /**
+   * Ensures a standing Growth & Revenue objective exists for CRM / Marketing ASI09 tickets.
+   */
+  private async ensureStandingGrowthObjective(): Promise<string> {
+    const state = this.storage.getState();
+    const standingId = 'obj-growth-crm-operations';
+    if (!state.objectives.some((o) => o.id === standingId)) {
+      const ts = nowIso();
+      await this.storage.upsertObjective({
+        id: standingId,
+        idempotencyKey: 'obj-growth-crm-operations',
+        title: 'Growth, Marketing & Local CRM Operations',
+        description:
+          'Standing governance container for Sales CRM outreach proposals and Marketing Content Calendar publishing gates.',
+        requestedBy: 'sales-director',
+        priority: 'NORMAL',
+        autonomySnapshot: state.company.autonomyLevel,
+        status: 'ACTIVE',
+        specSha256: 'standing-growth-crm-objective',
+        createdAt: ts,
+        updatedAt: ts,
+      });
+    }
+    return standingId;
+  }
+
+  /**
+   * Local CRM Pipeline (Sales Department): Add a lead and draft a local outreach message.
+   * No external network call occurs; sending requires explicit ASI09 EXTERNAL_COMMS approval.
+   */
+  async addCrmLead(input: {
+    companyName: string;
+    contactName?: string;
+    notes?: string;
+    score?: number;
+    draftOutreach?: string;
+  }): Promise<CrmLead> {
+    this.assertNotEmergencyStopped('addCrmLead');
+    const companyName = input.companyName.trim();
+    if (!companyName) {
+      throw new Error('Company name is required to create a CRM lead.');
+    }
+
+    const guard = await this.invokeToolGuard({
+      actorId: 'sales-director',
+      toolName: 'sales.crm_manage',
+    });
+    if (!guard.allowed) {
+      throw new Error(`CRM lead creation denied: ${guard.reason}`);
+    }
+
+    const contactName = (input.contactName ?? 'Operations Lead').trim() || 'Operations Lead';
+    const notes = (input.notes ?? '').trim() || 'Inbound opportunity logged via local CRM.';
+    const score = Math.max(0, Math.min(100, Math.round(input.score ?? 75)));
+    const draftOutreach =
+      input.draftOutreach?.trim() ||
+      `Hello ${contactName}, we prepared a zero-cost local-first CorpOS deployment overview tailored for ${companyName}. Context: ${notes}`;
+
+    const ts = nowIso();
+    const lead: CrmLead = {
+      leadId: generateId('lead'),
+      companyName,
+      contactName,
+      stage: 'QUALIFIED',
+      score,
+      notes,
+      draftOutreach,
+      approvalId: null,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+
+    await this.storage.upsertCrmLead(lead);
+    await this.appendAudit({
+      actorId: 'sales-director',
+      eventType: 'CRM_UPDATED',
+      targetId: lead.leadId,
+      outcome: 'INFO',
+      details: `Added CRM lead "${lead.companyName}" (contact=${lead.contactName}, stage=${lead.stage}, score=${lead.score}).`,
+    });
+
+    return lead;
+  }
+
+  /**
+   * Pauses external CRM outreach behind mandatory ASI09 EXTERNAL_COMMS Approval Gate
+   * (even at Autonomy Level 4).
+   */
+  async requestCrmOutreachApproval(leadId: string): Promise<{
+    lead: CrmLead;
+    ticket: ApprovalTicket;
+  }> {
+    this.assertNotEmergencyStopped('requestCrmOutreachApproval');
+    const state = this.storage.getState();
+    const lead = state.crmLeads.find((l) => l.leadId === leadId);
+    if (!lead) {
+      throw new Error(`CRM lead "${leadId}" not found.`);
+    }
+
+    const guard = await this.invokeToolGuard({
+      actorId: 'sales-director',
+      toolName: 'sales.crm_manage',
+    });
+    if (!guard.allowed) {
+      throw new Error(`CRM outreach gate denied: ${guard.reason}`);
+    }
+
+    const objectiveId = await this.ensureStandingGrowthObjective();
+    const { task } = await this.createTask({
+      objectiveId,
+      idempotencyKey: `crm-outreach:${lead.leadId}:${Date.now()}`,
+      title: `Send CRM Outreach Proposal — ${lead.companyName}`,
+      description: `Sales Director requests owner approval to transmit outreach draft to ${lead.contactName} at ${lead.companyName}.`,
+      department: 'sales',
+      assignedAgentId: 'sales-director',
+      createdByAgentId: 'sales-director',
+      riskCategory: 'EXTERNAL_COMMS',
+    });
+
+    const gate = await this.gateActionForApproval({
+      task,
+      requestedByAgentId: 'sales-director',
+      riskCategory: 'EXTERNAL_COMMS',
+      agentSummary: `Bridge Sales Director requests owner sign-off to send external outreach to ${lead.companyName} (${lead.contactName}).`,
+      targetResource: `crm://leads/${lead.leadId}/outreach`,
+      runtimeActionPayload: {
+        command: `corpos crm send --lead=${lead.leadId} --channel=external-email`,
+        uri: `crm://leads/${lead.leadId}`,
+        diffLines: [
+          `+ recipient_company: ${lead.companyName}`,
+          `+ recipient_contact: ${lead.contactName}`,
+          `+ lead_score: ${lead.score}`,
+          `+ draft_outreach: ${shortTitle(lead.draftOutreach, 120)}`,
+          '+ external_comms_gate: ASI09_REQUIRED',
+        ],
+        parameters: {
+          leadId: lead.leadId,
+          companyName: lead.companyName,
+          contactName: lead.contactName,
+        },
+      },
+    });
+
+    if (!gate.paused || !gate.ticket) {
+      throw new Error('ASI09 EXTERNAL_COMMS gate failed to pause CRM outreach.');
+    }
+
+    lead.stage = 'PROPOSAL_DRAFT';
+    lead.approvalId = gate.ticket.id;
+    lead.updatedAt = nowIso();
+    await this.storage.upsertCrmLead(lead);
+
+    return { lead, ticket: gate.ticket };
+  }
+
+  /**
+   * Marketing Content Calendar: Create a local campaign draft (SEO + Copy).
+   * Publishing is blocked until owner approves ASI09 EXTERNAL_COMMS ticket.
+   */
+  async addContentDraft(input: {
+    campaign: string;
+    title: string;
+    channel?: string;
+    seoKeywords?: string | string[];
+    draftBody?: string;
+    scheduledFor?: string | null;
+  }): Promise<ContentCalendarItem> {
+    this.assertNotEmergencyStopped('addContentDraft');
+    const campaign = input.campaign.trim();
+    const title = input.title.trim();
+    if (!campaign || !title) {
+      throw new Error('Campaign and title are required to create a content draft.');
+    }
+
+    const guard = await this.invokeToolGuard({
+      actorId: 'mkt-content',
+      toolName: 'marketing.content_draft',
+    });
+    if (!guard.allowed) {
+      throw new Error(`Content draft creation denied: ${guard.reason}`);
+    }
+
+    const channel = (input.channel ?? 'blog').trim() || 'blog';
+    const seoKeywordsList = Array.isArray(input.seoKeywords)
+      ? input.seoKeywords.map((k) => k.trim()).filter(Boolean)
+      : typeof input.seoKeywords === 'string'
+        ? input.seoKeywords
+            .split(',')
+            .map((k) => k.trim())
+            .filter(Boolean)
+        : [];
+    const seoKeywords =
+      seoKeywordsList.length > 0
+        ? seoKeywordsList.join(', ')
+        : `${slugifyKey(campaign, 'campaign')}, local-first, zero-cost-ai`;
+
+    const draftBody =
+      input.draftBody?.trim() ||
+      `# ${title}\n\nCampaign: ${campaign}\nKeywords: ${seoKeywords}\n\nDrafted locally by Quill Content for owner review before external publication.`;
+
+    const item: ContentCalendarItem = {
+      itemId: generateId('cnt'),
+      campaign,
+      channel,
+      title,
+      seoKeywords,
+      draftBody,
+      status: 'DRAFT',
+      approvalId: null,
+      scheduledFor: input.scheduledFor ?? null,
+      createdAt: nowIso(),
+    };
+
+    await this.storage.upsertContentItem(item);
+    await this.appendAudit({
+      actorId: 'mkt-content',
+      eventType: 'CONTENT_UPDATED',
+      targetId: item.itemId,
+      outcome: 'INFO',
+      details: `Created marketing draft "${item.title}" (campaign=${item.campaign}, channel=${item.channel}, status=DRAFT).`,
+    });
+
+    return item;
+  }
+
+  /**
+   * Pauses external content publication behind mandatory ASI09 EXTERNAL_COMMS Approval Gate.
+   */
+  async requestContentPublishApproval(itemId: string): Promise<{
+    item: ContentCalendarItem;
+    ticket: ApprovalTicket;
+  }> {
+    this.assertNotEmergencyStopped('requestContentPublishApproval');
+    const state = this.storage.getState();
+    const item = state.contentCalendar.find((c) => c.itemId === itemId);
+    if (!item) {
+      throw new Error(`Content calendar item "${itemId}" not found.`);
+    }
+
+    const guard = await this.invokeToolGuard({
+      actorId: 'mkt-director',
+      toolName: 'marketing.content_draft',
+    });
+    if (!guard.allowed) {
+      throw new Error(`Content publish gate denied: ${guard.reason}`);
+    }
+
+    const objectiveId = await this.ensureStandingGrowthObjective();
+    const { task } = await this.createTask({
+      objectiveId,
+      idempotencyKey: `content-publish:${item.itemId}:${Date.now()}`,
+      title: `Publish Campaign Content — ${shortTitle(item.title, 48)}`,
+      description: `Marketing Director requests owner sign-off to publish "${item.title}" to channel "${item.channel}".`,
+      department: 'marketing',
+      assignedAgentId: 'mkt-director',
+      createdByAgentId: 'mkt-director',
+      riskCategory: 'EXTERNAL_COMMS',
+    });
+
+    const gate = await this.gateActionForApproval({
+      task,
+      requestedByAgentId: 'mkt-director',
+      riskCategory: 'EXTERNAL_COMMS',
+      agentSummary: `Beacon Marketing Director requests owner authorization to publish "${item.title}" (${item.campaign}) on ${item.channel}.`,
+      targetResource: `marketing://content/${item.itemId}/publish`,
+      runtimeActionPayload: {
+        command: `corpos marketing publish --item=${item.itemId} --channel=${item.channel}`,
+        uri: `marketing://content/${item.itemId}`,
+        diffLines: [
+          `+ campaign: ${item.campaign}`,
+          `+ channel: ${item.channel}`,
+          `+ title: ${item.title}`,
+          `+ seo_keywords: ${item.seoKeywords}`,
+          '+ external_comms_gate: ASI09_REQUIRED',
+        ],
+        parameters: {
+          itemId: item.itemId,
+          campaign: item.campaign,
+          channel: item.channel,
+        },
+      },
+    });
+
+    if (!gate.paused || !gate.ticket) {
+      throw new Error('ASI09 EXTERNAL_COMMS gate failed to pause content publishing.');
+    }
+
+    item.status = 'QA_REVIEW';
+    item.approvalId = gate.ticket.id;
+    await this.storage.upsertContentItem(item);
+
+    return { item, ticket: gate.ticket };
   }
 
   /**

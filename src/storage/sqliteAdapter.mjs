@@ -13,7 +13,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createDefaultRegistry } from '../core/registry.ts';
 import { createDefaultMcpTools } from '../core/security.ts';
-import { createBootstrapState } from './adapter.ts';
+import {
+  createBootstrapState,
+  createDefaultScheduledJobs,
+} from './adapter.ts';
 
 const SCHEMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -220,12 +223,53 @@ CREATE TABLE IF NOT EXISTS audit_log (
   entry_hash TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS crm_leads (
+  lead_id TEXT PRIMARY KEY,
+  company_name TEXT NOT NULL,
+  contact_name TEXT NOT NULL,
+  stage TEXT NOT NULL CHECK(stage IN ('NEW','QUALIFIED','PROPOSAL_DRAFT','OWNER_APPROVED','CLOSED')),
+  score INTEGER NOT NULL,
+  notes TEXT NOT NULL,
+  draft_outreach TEXT NOT NULL,
+  approval_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS content_calendar (
+  item_id TEXT PRIMARY KEY,
+  campaign TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  title TEXT NOT NULL,
+  seo_keywords TEXT NOT NULL,
+  draft_body TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('DRAFT','QA_REVIEW','OWNER_APPROVED','PUBLISHED')),
+  approval_id TEXT,
+  scheduled_for TEXT,
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS scheduled_jobs (
+  job_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  cadence TEXT NOT NULL,
+  job_type TEXT NOT NULL CHECK(job_type IN ('DAILY_STANDUP','SECURITY_AUDIT','QUOTA_REPORT','ENCRYPTED_BACKUP','DATA_QUALITY_CHECK')),
+  min_autonomy_level INTEGER NOT NULL,
+  enabled INTEGER NOT NULL,
+  last_run_at TEXT,
+  last_status TEXT,
+  next_run_at TEXT
+) STRICT;
+
 CREATE INDEX IF NOT EXISTS idx_tasks_queue_status ON tasks(status, department, updated_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_objective ON tasks(objective_id);
 CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_quota_provider_date ON quota_ledger(provider_id, date_key);
 CREATE INDEX IF NOT EXISTS idx_memory_namespace ON memory_entries(namespace, trust_level);
 CREATE INDEX IF NOT EXISTS idx_audit_event_actor ON audit_log(event_type, actor_id);
+CREATE INDEX IF NOT EXISTS idx_crm_stage ON crm_leads(stage, updated_at);
+CREATE INDEX IF NOT EXISTS idx_content_status ON content_calendar(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_enabled ON scheduled_jobs(enabled, job_type);
 `;
 
 export class SqliteStorageAdapter {
@@ -279,26 +323,28 @@ export class SqliteStorageAdapter {
       await this.saveState(bootstrap);
     } else {
       this._cache = this._loadAllFromDb();
-      await this._migrateStage2Registry();
+      await this._migrateRegistryToV3();
     }
     return this.getState();
   }
 
   /**
-   * Idempotent v1.0.0 -> v2.0.0 migration:
-   * - Upserts any missing agents from the 16-agent / 7-department Stage 2 registry
-   * - Upserts any missing default prompt versions and signed MCP tools (24 -> 32)
-   * - Updates exec-ceo / sec-ciso manifests if missing Stage 2 receivers/tools while preserving status & prompt version
+   * Idempotent v1.0.0 / v2.0.0 -> v3.0.0 migration:
+   * - Upserts any missing agents from the 29-agent / 12-department registry
+   * - Updates existing agents whose department, receivers, or tools expanded while preserving status & activePromptVersion
+   * - Upserts missing default prompt versions, signed MCP tools (up to 45), and default scheduled_jobs
    * - Never deletes or mutates existing objectives, tasks, approvals, memory, or audit_log rows
    */
-  async _migrateStage2Registry() {
+  async _migrateRegistryToV3() {
     const existingAgents = new Map(this._cache.agents.map((a) => [a.id, a]));
     const existingToolNames = new Set(this._cache.mcpTools.map((t) => t.name));
     const existingPromptIds = new Set(this._cache.promptVersions.map((p) => p.id));
+    const existingJobIds = new Set(this._cache.scheduledJobs.map((j) => j.jobId));
 
     const { agents: seedAgents, promptVersions: seedPrompts } =
       await createDefaultRegistry();
     const seedTools = await createDefaultMcpTools();
+    const seedJobs = createDefaultScheduledJobs();
 
     let mutated = false;
 
@@ -314,7 +360,10 @@ export class SqliteStorageAdapter {
         const missingTools = seedAgent.manifest.allowedTools.some(
           (t) => !current.manifest.allowedTools.includes(t),
         );
-        if (missingReceivers || missingTools) {
+        const deptChanged =
+          current.department !== seedAgent.department ||
+          current.departmentLabel !== seedAgent.departmentLabel;
+        if (missingReceivers || missingTools || deptChanged) {
           await this.upsertAgent({
             ...seedAgent,
             status: current.status,
@@ -337,6 +386,13 @@ export class SqliteStorageAdapter {
     for (const tool of seedTools) {
       if (!existingToolNames.has(tool.name)) {
         await this.upsertMcpTool(tool);
+        mutated = true;
+      }
+    }
+
+    for (const job of seedJobs) {
+      if (!existingJobIds.has(job.jobId)) {
+        await this.upsertScheduledJob(job);
         mutated = true;
       }
     }
@@ -543,6 +599,53 @@ export class SqliteStorageAdapter {
         updatedAt: r.updated_at,
       }));
 
+    const crmLeads = this.db
+      .prepare('SELECT * FROM crm_leads ORDER BY updated_at DESC')
+      .all()
+      .map((r) => ({
+        leadId: r.lead_id,
+        companyName: r.company_name,
+        contactName: r.contact_name,
+        stage: r.stage,
+        score: r.score,
+        notes: r.notes,
+        draftOutreach: r.draft_outreach,
+        approvalId: r.approval_id,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+
+    const contentCalendar = this.db
+      .prepare('SELECT * FROM content_calendar ORDER BY created_at DESC')
+      .all()
+      .map((r) => ({
+        itemId: r.item_id,
+        campaign: r.campaign,
+        channel: r.channel,
+        title: r.title,
+        seoKeywords: r.seo_keywords,
+        draftBody: r.draft_body,
+        status: r.status,
+        approvalId: r.approval_id,
+        scheduledFor: r.scheduled_for,
+        createdAt: r.created_at,
+      }));
+
+    const scheduledJobs = this.db
+      .prepare('SELECT * FROM scheduled_jobs ORDER BY min_autonomy_level ASC, job_id ASC')
+      .all()
+      .map((r) => ({
+        jobId: r.job_id,
+        name: r.name,
+        cadence: r.cadence,
+        jobType: r.job_type,
+        minAutonomyLevel: r.min_autonomy_level,
+        enabled: Boolean(r.enabled),
+        lastRunAt: r.last_run_at,
+        lastStatus: r.last_status,
+        nextRunAt: r.next_run_at,
+      }));
+
     const auditLog = this.db
       .prepare('SELECT * FROM audit_log ORDER BY seq ASC')
       .all()
@@ -571,6 +674,9 @@ export class SqliteStorageAdapter {
       approvals,
       memoryEntries,
       quotaRecords,
+      crmLeads,
+      contentCalendar,
+      scheduledJobs,
       auditLog,
     };
   }
@@ -595,6 +701,9 @@ export class SqliteStorageAdapter {
     for (const ap of next.approvals) await this.upsertApproval(ap);
     for (const mem of next.memoryEntries) await this.upsertMemory(mem);
     for (const q of next.quotaRecords) await this.upsertQuota(q);
+    for (const lead of next.crmLeads || []) await this.upsertCrmLead(lead);
+    for (const item of next.contentCalendar || []) await this.upsertContentItem(item);
+    for (const job of next.scheduledJobs || []) await this.upsertScheduledJob(job);
     for (const aud of next.auditLog) await this.appendAudit(aud);
     this._cache = this._loadAllFromDb();
   }
@@ -637,6 +746,12 @@ export class SqliteStorageAdapter {
           active_prompt_version, manifest_json, agent_card_json, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
+          name = excluded.name,
+          title = excluded.title,
+          department = excluded.department,
+          department_label = excluded.department_label,
+          manager_id = excluded.manager_id,
+          tier = excluded.tier,
           status = excluded.status,
           active_prompt_version = excluded.active_prompt_version,
           manifest_json = excluded.manifest_json,
@@ -996,6 +1111,114 @@ export class SqliteStorageAdapter {
     }
   }
 
+  async upsertCrmLead(lead) {
+    this.db
+      .prepare(
+        `INSERT INTO crm_leads (
+          lead_id, company_name, contact_name, stage, score, notes,
+          draft_outreach, approval_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(lead_id) DO UPDATE SET
+          company_name = excluded.company_name,
+          contact_name = excluded.contact_name,
+          stage = excluded.stage,
+          score = excluded.score,
+          notes = excluded.notes,
+          draft_outreach = excluded.draft_outreach,
+          approval_id = excluded.approval_id,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        lead.leadId,
+        lead.companyName,
+        lead.contactName,
+        lead.stage,
+        lead.score,
+        lead.notes,
+        lead.draftOutreach,
+        lead.approvalId,
+        lead.createdAt,
+        lead.updatedAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.crmLeads.findIndex((l) => l.leadId === lead.leadId);
+      if (idx >= 0) this._cache.crmLeads[idx] = lead;
+      else this._cache.crmLeads.unshift(lead);
+    }
+  }
+
+  async upsertContentItem(item) {
+    this.db
+      .prepare(
+        `INSERT INTO content_calendar (
+          item_id, campaign, channel, title, seo_keywords, draft_body,
+          status, approval_id, scheduled_for, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(item_id) DO UPDATE SET
+          campaign = excluded.campaign,
+          channel = excluded.channel,
+          title = excluded.title,
+          seo_keywords = excluded.seo_keywords,
+          draft_body = excluded.draft_body,
+          status = excluded.status,
+          approval_id = excluded.approval_id,
+          scheduled_for = excluded.scheduled_for`,
+      )
+      .run(
+        item.itemId,
+        item.campaign,
+        item.channel,
+        item.title,
+        item.seoKeywords,
+        item.draftBody,
+        item.status,
+        item.approvalId,
+        item.scheduledFor,
+        item.createdAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.contentCalendar.findIndex(
+        (c) => c.itemId === item.itemId,
+      );
+      if (idx >= 0) this._cache.contentCalendar[idx] = item;
+      else this._cache.contentCalendar.unshift(item);
+    }
+  }
+
+  async upsertScheduledJob(job) {
+    this.db
+      .prepare(
+        `INSERT INTO scheduled_jobs (
+          job_id, name, cadence, job_type, min_autonomy_level,
+          enabled, last_run_at, last_status, next_run_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(job_id) DO UPDATE SET
+          name = excluded.name,
+          cadence = excluded.cadence,
+          min_autonomy_level = excluded.min_autonomy_level,
+          enabled = excluded.enabled,
+          last_run_at = excluded.last_run_at,
+          last_status = excluded.last_status,
+          next_run_at = excluded.next_run_at`,
+      )
+      .run(
+        job.jobId,
+        job.name,
+        job.cadence,
+        job.jobType,
+        job.minAutonomyLevel,
+        job.enabled ? 1 : 0,
+        job.lastRunAt,
+        job.lastStatus,
+        job.nextRunAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.scheduledJobs.findIndex((j) => j.jobId === job.jobId);
+      if (idx >= 0) this._cache.scheduledJobs[idx] = job;
+      else this._cache.scheduledJobs.push(job);
+    }
+  }
+
   async appendAudit(entry) {
     this.db
       .prepare(
@@ -1098,6 +1321,9 @@ export class SqliteStorageAdapter {
       DELETE FROM meetings;
       DELETE FROM memory_entries;
       DELETE FROM quota_ledger;
+      DELETE FROM crm_leads;
+      DELETE FROM content_calendar;
+      DELETE FROM scheduled_jobs;
       DELETE FROM audit_log;
       DELETE FROM agent_prompt_versions;
       DELETE FROM agents;
