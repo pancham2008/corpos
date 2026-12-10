@@ -13,7 +13,12 @@ import path from 'node:path';
 import { SqliteStorageAdapter } from '../src/storage/sqliteAdapter.mjs';
 import { CorpOSOrchestrator } from '../src/core/orchestrator.ts';
 import { BlackboardMeetingEngine } from '../src/core/meetings.ts';
-import { ModelGateway } from '../src/core/gateway.ts';
+import {
+  DEFAULT_PROVIDER_MODELS,
+  GEMINI_FALLBACK_MODEL,
+  ModelGateway,
+  readEnvGatewayConfig,
+} from '../src/core/gateway.ts';
 import { MemoryAccessError } from '../src/core/memory.ts';
 import { LEGAL_DISCLAIMER_STAMP } from '../src/core/analytics.ts';
 import { CORE_DEPARTMENTS, verifyCapabilityManifest } from '../src/core/registry.ts';
@@ -733,7 +738,7 @@ test('18. Real fetch() Model Gateway v2.0 adapters record prompt/completion toke
       if (String(url).includes('api.groq.com')) {
         return new Response(
           JSON.stringify({
-            choices: [{ message: { content: 'Groq llama-3.3-70b live response.' } }],
+            choices: [{ message: { content: 'Groq openai/gpt-oss-120b live response.' } }],
             usage: { prompt_tokens: 31, completion_tokens: 19 },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -1314,5 +1319,95 @@ test('24. Live LLM mode dynamically decomposes real objectives and stores specia
     storage.close();
   }
 });
+
+test('25. Active late-2026 default model IDs, CORPOS_*_MODEL env overrides, and Gemini 3.8 Flash fallback', async () => {
+  const savedEnv = {
+    CORPOS_GEMINI_MODEL: process.env.CORPOS_GEMINI_MODEL,
+    CORPOS_GROQ_MODEL: process.env.CORPOS_GROQ_MODEL,
+    CORPOS_CF_MODEL: process.env.CORPOS_CF_MODEL,
+    CORPOS_OPENROUTER_MODEL: process.env.CORPOS_OPENROUTER_MODEL,
+  };
+  const storage = new SqliteStorageAdapter(':memory:');
+
+  try {
+    await storage.init();
+
+    // 1. Verify active late-2026 defaults
+    assert.equal(DEFAULT_PROVIDER_MODELS.gemini_free, 'gemini-3.5-flash-lite');
+    assert.equal(DEFAULT_PROVIDER_MODELS.groq_free, 'openai/gpt-oss-120b');
+    assert.equal(GEMINI_FALLBACK_MODEL, 'gemini-3.8-flash');
+
+    // 2. Verify automatic Gemini fallback from gemini-3.5-flash-lite (404) -> gemini-3.8-flash (200)
+    const attemptedUrls = [];
+    const fallbackFetch = async (url) => {
+      const s = String(url);
+      attemptedUrls.push(s);
+      if (s.includes('gemini-3.5-flash-lite')) {
+        return new Response(JSON.stringify({ error: 'model unavailable' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'Fallback gemini-3.8-flash succeeded.' }] } }],
+          usageMetadata: { promptTokenCount: 15, candidatesTokenCount: 10 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const gwFallback = new ModelGateway(
+      storage,
+      {
+        geminiApiKey: 'mock-gemini-key',
+        preferredOrder: ['gemini_free', 'deterministic_offline'],
+      },
+      fallbackFetch,
+    );
+    const fbResp = await gwFallback.complete({
+      actorId: 'exec-ceo',
+      department: 'executive',
+      purpose: 'gemini-model-fallback',
+      prompt: 'Check fallback routing.',
+    });
+    assert.equal(fbResp.ok, true);
+    assert.equal(fbResp.providerUsed, 'gemini_free');
+    assert.match(fbResp.text, /gemini-3\.8-flash succeeded/);
+    assert.equal(attemptedUrls.length, 2);
+    assert.match(attemptedUrls[0], /gemini-3\.5-flash-lite:generateContent/);
+    assert.match(attemptedUrls[1], /gemini-3\.8-flash:generateContent/);
+
+    // 3. Verify CORPOS_*_MODEL env overrides in readEnvGatewayConfig()
+    process.env.CORPOS_GEMINI_MODEL = 'gemini-3.8-flash';
+    process.env.CORPOS_GROQ_MODEL = 'openai/gpt-oss-120b';
+    process.env.CORPOS_CF_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
+    process.env.CORPOS_OPENROUTER_MODEL = 'qwen/qwen3-coder:free';
+
+    const envCfg = readEnvGatewayConfig();
+    assert.equal(envCfg.geminiModel, 'gemini-3.8-flash');
+    assert.equal(envCfg.groqModel, 'openai/gpt-oss-120b');
+    assert.equal(envCfg.cloudflareModel, '@cf/meta/llama-3.2-11b-vision-instruct');
+    assert.equal(envCfg.openrouterModel, 'qwen/qwen3-coder:free');
+
+    const gwOverride = new ModelGateway(storage, {
+      geminiApiKey: 'mock-gemini-key',
+    });
+    assert.equal(gwOverride.getConfig().geminiModel, 'gemini-3.8-flash');
+    assert.equal(gwOverride.getConfig().groqModel, 'openai/gpt-oss-120b');
+    assert.equal(
+      gwOverride.getConfig().cloudflareModel,
+      '@cf/meta/llama-3.2-11b-vision-instruct',
+    );
+    assert.equal(gwOverride.getConfig().openrouterModel, 'qwen/qwen3-coder:free');
+  } finally {
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    storage.close();
+  }
+});
+
 
 

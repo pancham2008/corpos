@@ -2,8 +2,8 @@
  * CorpOS v2.0.0 Multi-Provider Free Model Gateway (ASI01/ASI06/ASI08).
  * - Zero paid APIs, standard fetch() ONLY (zero @google/genai)
  * - Real live fetch() adapters for:
- *     1. Google Gemini Free Tier (generativelanguage.googleapis.com, gemini-2.5-flash)
- *     2. Groq Free Plan (api.groq.com/openai/v1/chat/completions, llama-3.3-70b-versatile)
+ *     1. Google Gemini Free Tier (generativelanguage.googleapis.com, gemini-3.5-flash-lite -> gemini-3.8-flash fallback)
+ *     2. Groq Free Plan (api.groq.com/openai/v1/chat/completions, openai/gpt-oss-120b)
  *     3. Cloudflare Workers AI (api.cloudflare.com/client/v4/accounts/{accountId}/ai/run/{model})
  *     4. OpenRouter :free (openrouter.ai/api/v1/chat/completions)
  *     5. Local llama.cpp Server (http://127.0.0.1:8080/v1/chat/completions)
@@ -93,28 +93,40 @@ const DEFAULT_OFFLINE_ORDER: ProviderId[] = [
 ];
 
 export const DEFAULT_PROVIDER_MODELS = {
-  gemini_free: 'gemini-2.5-flash',
-  groq_free: 'llama-3.3-70b-versatile',
+  gemini_free: 'gemini-3.5-flash-lite',
+  groq_free: 'openai/gpt-oss-120b',
   cloudflare_ai: '@cf/meta/llama-3.1-8b-instruct',
   openrouter_free: 'meta-llama/llama-3.3-70b-instruct:free',
   local_llamacpp: 'local-gguf',
 } as const;
 
+export const GEMINI_FALLBACK_MODEL = 'gemini-3.8-flash';
+
 /**
- * Safely reads optional Node/Termux environment variables without ever touching SQLite or git.
+ * Safely reads optional Node/Termux environment variables (keys + model overrides)
+ * without ever touching SQLite or git.
  */
-export function loadEnvByokConfig(): Partial<ProviderByokConfig> {
+export function readEnvGatewayConfig(): Partial<ProviderByokConfig> {
   if (typeof process === 'undefined' || !process.env) return {};
   const env = process.env;
   const cfg: Partial<ProviderByokConfig> = {};
   if (env.CORPOS_GEMINI_KEY) cfg.geminiApiKey = env.CORPOS_GEMINI_KEY;
+  if (env.CORPOS_GEMINI_MODEL) cfg.geminiModel = env.CORPOS_GEMINI_MODEL.trim();
   if (env.CORPOS_GROQ_KEY) cfg.groqApiKey = env.CORPOS_GROQ_KEY;
+  if (env.CORPOS_GROQ_MODEL) cfg.groqModel = env.CORPOS_GROQ_MODEL.trim();
   if (env.CORPOS_CF_ACCOUNT_ID) cfg.cloudflareAccountId = env.CORPOS_CF_ACCOUNT_ID;
   if (env.CORPOS_CF_TOKEN) cfg.cloudflareApiToken = env.CORPOS_CF_TOKEN;
+  if (env.CORPOS_CF_MODEL) cfg.cloudflareModel = env.CORPOS_CF_MODEL.trim();
   if (env.CORPOS_OPENROUTER_KEY) cfg.openrouterApiKey = env.CORPOS_OPENROUTER_KEY;
+  if (env.CORPOS_OPENROUTER_MODEL) {
+    cfg.openrouterModel = env.CORPOS_OPENROUTER_MODEL.trim();
+  }
   if (env.CORPOS_LLAMACPP_URL) cfg.localLlamaUrl = env.CORPOS_LLAMACPP_URL;
   return cfg;
 }
+
+/** Backwards-compatible alias for `readEnvGatewayConfig()`. */
+export const loadEnvByokConfig = readEnvGatewayConfig;
 
 /**
  * Returns configured live cloud free-tier providers in priority order:
@@ -179,7 +191,7 @@ export class ModelGateway {
     fetchImpl?: FetchLike,
   ) {
     this.storage = storage;
-    const envCfg = loadEnvByokConfig();
+    const envCfg = readEnvGatewayConfig();
     const mergedKeys: Partial<ProviderByokConfig> = {
       preferredOrder: config?.preferredOrder,
       geminiApiKey: config?.geminiApiKey ?? envCfg.geminiApiKey,
@@ -196,16 +208,22 @@ export class ModelGateway {
     this.config = {
       preferredOrder: resolveProviderOrder(mergedKeys, explicitLocalLlama),
       geminiApiKey: mergedKeys.geminiApiKey,
-      geminiModel: config?.geminiModel ?? DEFAULT_PROVIDER_MODELS.gemini_free,
+      geminiModel:
+        config?.geminiModel ?? envCfg.geminiModel ?? DEFAULT_PROVIDER_MODELS.gemini_free,
       groqApiKey: mergedKeys.groqApiKey,
-      groqModel: config?.groqModel ?? DEFAULT_PROVIDER_MODELS.groq_free,
+      groqModel:
+        config?.groqModel ?? envCfg.groqModel ?? DEFAULT_PROVIDER_MODELS.groq_free,
       cloudflareAccountId: mergedKeys.cloudflareAccountId,
       cloudflareApiToken: mergedKeys.cloudflareApiToken,
       cloudflareModel:
-        config?.cloudflareModel ?? DEFAULT_PROVIDER_MODELS.cloudflare_ai,
+        config?.cloudflareModel ??
+        envCfg.cloudflareModel ??
+        DEFAULT_PROVIDER_MODELS.cloudflare_ai,
       openrouterApiKey: mergedKeys.openrouterApiKey,
       openrouterModel:
-        config?.openrouterModel ?? DEFAULT_PROVIDER_MODELS.openrouter_free,
+        config?.openrouterModel ??
+        envCfg.openrouterModel ??
+        DEFAULT_PROVIDER_MODELS.openrouter_free,
       localLlamaUrl:
         mergedKeys.localLlamaUrl ?? 'http://127.0.0.1:8080',
       localLlamaModel:
@@ -431,12 +449,31 @@ export class ModelGateway {
         };
       }
 
-      const response = await this.fetchImpl(url, {
+      let response = await this.fetchImpl(url, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
         signal: controller.signal,
       });
+
+      // Automatic Gemini model fallback (e.g., gemini-3.5-flash-lite -> gemini-3.8-flash on 404/400/429)
+      if (
+        providerId === 'gemini_free' &&
+        !response.ok &&
+        (response.status === 404 || response.status === 400 || response.status === 429)
+      ) {
+        const primaryModel =
+          this.config.geminiModel || DEFAULT_PROVIDER_MODELS.gemini_free;
+        if (primaryModel !== GEMINI_FALLBACK_MODEL) {
+          const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_FALLBACK_MODEL)}:generateContent`;
+          response = await this.fetchImpl(fallbackUrl, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+            signal: controller.signal,
+          });
+        }
+      }
 
       const latencyMs = Math.max(1, Date.now() - started);
 
