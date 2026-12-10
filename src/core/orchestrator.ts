@@ -38,12 +38,332 @@ import {
   type ObjectiveSpec,
   type OperationalBiReport,
   type PersistedCorpState,
+  type ProviderId,
   type RiskCategory,
   type Task,
   type TaskStatus,
   type VerificationReceipt,
 } from './types.ts';
 import type { StorageAdapter } from '../storage/adapter.ts';
+
+interface PlannedTaskSpec {
+  keySuffix: string;
+  title: string;
+  description: string;
+  department: DepartmentId;
+  assignedAgentId: string;
+  riskCategory: RiskCategory;
+  runImmediately: boolean;
+  targetResource?: string;
+  command?: string;
+  diffLines?: string[];
+}
+
+const VALID_RISK_CATEGORIES = new Set<RiskCategory>([
+  'LOW',
+  'MEDIUM',
+  'DEPLOY',
+  'SECURITY_POLICY',
+  'HIRE_AGENT',
+  'EXTERNAL_COMMS',
+  'DELETE',
+  'FINANCE',
+]);
+
+const AGENT_PRIMARY_TOOL: Record<string, string> = {
+  'exec-ceo': 'objective.decompose',
+  'ops-coo': 'queue.inspect',
+  'fin-cfo': 'quota.audit',
+  'hr-manager': 'memory.read',
+  'sec-ciso': 'security.audit',
+  'eng-cto': 'arch.design',
+  'eng-dev': 'code.build_artifact',
+  'eng-qa': 'qa.run_checks',
+  'prod-docs': 'docs.author',
+  'rnd-researcher': 'research.analyze',
+  'data-cdo': 'bi.define_schema',
+  'data-analyst': 'bi.compute_metrics',
+  'data-quality': 'bi.audit_quality',
+  'legal-manager': 'legal.audit_licenses',
+  'legal-privacy': 'legal.privacy_check',
+  'legal-policy': 'legal.policy_review',
+};
+
+function shortTitle(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  const cut = text.slice(0, maxLen).replace(/\s+\S*$/, '').trim();
+  return cut ? `${cut}…` : `${text.slice(0, maxLen).trim()}…`;
+}
+
+function slugifyKey(text: string, fallback: string): string {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '')
+    .slice(0, 28);
+  return cleaned || fallback;
+}
+
+function resolveDelegationReceiver(
+  assignedAgentId: string,
+  agents: readonly Agent[],
+): string {
+  const ceo = agents.find((a) => a.id === 'exec-ceo');
+  const allowed = ceo?.manifest.allowedReceivers ?? [];
+  if (allowed.includes(assignedAgentId)) return assignedAgentId;
+  const agent = agents.find((a) => a.id === assignedAgentId);
+  if (agent?.managerId && allowed.includes(agent.managerId)) {
+    return agent.managerId;
+  }
+  return 'ops-coo';
+}
+
+function parseDynamicTaskPlan(
+  rawText: string,
+  cleanTitle: string,
+  slug: string,
+  agents: readonly Agent[],
+): PlannedTaskSpec[] | null {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(rawText);
+  const candidate = fenced ? fenced[1].trim() : rawText.trim();
+  const startIdx = candidate.indexOf('[');
+  const endIdx = candidate.lastIndexOf(']');
+  if (startIdx < 0 || endIdx <= startIdx) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate.slice(startIdx, endIdx + 1));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed) || parsed.length < 2) return null;
+
+  const eligibleAgents = new Map(
+    agents
+      .filter((a) => a.id !== 'exec-ceo' && a.id !== 'eng-qa')
+      .map((a) => [a.id, a]),
+  );
+
+  const plans: PlannedTaskSpec[] = [];
+  const usedSuffixes = new Set<string>();
+
+  for (let i = 0; i < Math.min(parsed.length, 5); i++) {
+    const raw = parsed[i] as Record<string, unknown>;
+    if (!raw || typeof raw !== 'object') continue;
+    const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+    const description =
+      typeof raw.description === 'string' ? raw.description.trim() : '';
+    if (!title || !description) continue;
+
+    let agent =
+      typeof raw.assignedAgentId === 'string'
+        ? eligibleAgents.get(raw.assignedAgentId.trim())
+        : undefined;
+    if (!agent && typeof raw.department === 'string') {
+      agent = Array.from(eligibleAgents.values()).find(
+        (a) => a.department === raw.department,
+      );
+    }
+    if (!agent) {
+      agent = eligibleAgents.get('eng-dev') ?? agents[0];
+    }
+
+    const rawRisk =
+      typeof raw.riskCategory === 'string'
+        ? (raw.riskCategory.trim().toUpperCase() as RiskCategory)
+        : 'LOW';
+    const riskCategory: RiskCategory = VALID_RISK_CATEGORIES.has(rawRisk)
+      ? rawRisk
+      : 'LOW';
+
+    const isHighRisk = HIGH_RISK_CATEGORIES.has(riskCategory);
+    const requiresApproval = isHighRisk || raw.requiresOwnerApproval === true;
+
+    let keySuffix = slugifyKey(
+      typeof raw.keySuffix === 'string' ? raw.keySuffix : title,
+      `step-${i + 1}`,
+    );
+    if (usedSuffixes.has(keySuffix)) {
+      keySuffix = `${keySuffix}-${i + 1}`;
+    }
+    usedSuffixes.add(keySuffix);
+
+    const targetResource =
+      typeof raw.targetResource === 'string' && raw.targetResource.trim()
+        ? raw.targetResource.trim()
+        : `corpos://objectives/${slug}/${keySuffix}`;
+    const command =
+      typeof raw.command === 'string' && raw.command.trim()
+        ? raw.command.trim()
+        : `corpos execute --objective=${slug} --step=${keySuffix} --risk=${riskCategory}`;
+    const diffLines = Array.isArray(raw.diffLines)
+      ? raw.diffLines.filter((l): l is string => typeof l === 'string').slice(0, 8)
+      : [
+          `+ objective: ${shortTitle(cleanTitle, 64)}`,
+          `+ step: ${shortTitle(title, 64)}`,
+          `+ owner_gate: ${riskCategory}`,
+        ];
+
+    plans.push({
+      keySuffix,
+      title: shortTitle(title, 96),
+      description,
+      department: agent.department,
+      assignedAgentId: agent.id,
+      riskCategory,
+      runImmediately: !requiresApproval,
+      targetResource: requiresApproval ? targetResource : undefined,
+      command: requiresApproval ? command : undefined,
+      diffLines: requiresApproval ? diffLines : undefined,
+    });
+  }
+
+  return plans.length >= 2 ? plans : null;
+}
+
+function buildDeterministicTaskPlan(
+  cleanTitle: string,
+  cleanDesc: string,
+  slug: string,
+): PlannedTaskSpec[] {
+  const lower = `${cleanTitle} ${cleanDesc}`.toLowerCase();
+  const isPocketPdf = lower.includes('pocketpdf');
+  const isPolicyHeavy = lower.includes('policy') || lower.includes('backup');
+  const isExternalComms = lower.includes('publish') || lower.includes('rfc');
+  const isLegalHeavy =
+    lower.includes('legal') ||
+    lower.includes('gdpr') ||
+    lower.includes('privacy') ||
+    lower.includes('license') ||
+    lower.includes('compliance');
+  const isDataHeavy =
+    lower.includes('metric') ||
+    lower.includes('analytics') ||
+    lower.includes('telemetry') ||
+    lower.includes('kpi') ||
+    lower.includes('churn') ||
+    lower.includes('data');
+
+  const titleMedium = shortTitle(cleanTitle, 38);
+  const titleCompact = shortTitle(cleanTitle, 30);
+
+  const tasks: PlannedTaskSpec[] = [
+    {
+      keySuffix: 'sec-audit',
+      title: `Security & DLP Threat Audit — ${titleMedium}`,
+      description: `Aegis CISO scans inputs, verifies MCP tool schema hashes, and audits OWASP ASI01–ASI10 posture for "${cleanTitle}".`,
+      department: 'cybersecurity',
+      assignedAgentId: 'sec-ciso',
+      riskCategory: 'LOW',
+      runImmediately: true,
+    },
+    isDataHeavy
+      ? {
+          keySuffix: 'bi-analysis',
+          title: `Operational BI & Telemetry Analysis — ${titleMedium}`,
+          description: `Prism BI Analyst computes structured metrics and KPIs for "${cleanTitle}".`,
+          department: 'data_bi',
+          assignedAgentId: 'data-analyst',
+          riskCategory: 'LOW',
+          runImmediately: true,
+        }
+      : {
+          keySuffix: 'eng-build',
+          title: `Build & Patch Deliverable — ${titleMedium}`,
+          description: `Builder Dev produces deterministic code artifact, runs self-checks, and packages SHA-256 build manifest for independent QA verification.`,
+          department: 'engineering',
+          assignedAgentId: 'eng-dev',
+          riskCategory: 'MEDIUM',
+          runImmediately: true,
+        },
+    isLegalHeavy
+      ? {
+          keySuffix: 'legal-review',
+          title: `Preliminary Legal & Compliance Review — ${titleMedium}`,
+          description: `Clause Legal Ops reviews licensing, privacy, and compliance constraints for "${cleanTitle}".`,
+          department: 'legal_compliance',
+          assignedAgentId: 'legal-manager',
+          riskCategory: 'LOW',
+          runImmediately: true,
+        }
+      : {
+          keySuffix: 'prod-notes',
+          title: `Release Runbook & Summary — ${titleMedium}`,
+          description: `Atlas Product drafts factual runbook grounded in verified artifacts for "${cleanTitle}".`,
+          department: 'product_rnd',
+          assignedAgentId: 'prod-docs',
+          riskCategory: 'LOW',
+          runImmediately: true,
+        },
+    {
+      keySuffix: 'gated-release',
+      title: isPolicyHeavy
+        ? `Apply Hardened Backup Policy — ${titleCompact}`
+        : isExternalComms
+          ? `Publish Architecture RFC — ${titleCompact}`
+          : `Stage & Deploy Release — ${titleCompact}`,
+      description: `High-risk final stage requires explicit human owner sign-off after inspecting runtime-generated raw action preview.`,
+      department: isPolicyHeavy
+        ? 'cybersecurity'
+        : isExternalComms
+          ? 'product_rnd'
+          : 'engineering',
+      assignedAgentId: isPolicyHeavy
+        ? 'sec-ciso'
+        : isExternalComms
+          ? 'prod-docs'
+          : 'eng-cto',
+      riskCategory: isPolicyHeavy
+        ? 'SECURITY_POLICY'
+        : isExternalComms
+          ? 'EXTERNAL_COMMS'
+          : 'DEPLOY',
+      runImmediately: false,
+      targetResource: isPolicyHeavy
+        ? 'corpos://policy/termux-sqlite-backup.json'
+        : isExternalComms
+          ? `https://docs.corpos.local/rfc/${slug}`
+          : isPocketPdf
+            ? 'release://pocketpdf/v2.4.1-arm64.tar.gz'
+            : `release://corpos/${slug}.tar.gz`,
+      command: isPolicyHeavy
+        ? 'corpos policy apply --backup-cipher=aes-256-gcm --wal-checkpoint=TRUNCATE'
+        : isExternalComms
+          ? `corpos docs publish --channel=external-rfc --slug=${slug} --verify-receipt=strict`
+          : isPocketPdf
+            ? 'corpos release promote --artifact=pocketpdf-v2.4.1 --sign-sha256'
+            : `corpos release promote --artifact=${slug} --sign-sha256`,
+      diffLines: isPolicyHeavy
+        ? [
+            '- backup.encryption = "none"',
+            '+ backup.encryption = "aes-256-gcm"',
+            '+ sqlite.journal_mode = "WAL"',
+            '+ gateway.failover_429 = "deterministic_offline"',
+          ]
+        : isExternalComms
+          ? [
+              '+ channel: external-stakeholders',
+              `+ attachment: ${slug}.md`,
+              '+ dlp_scan: CLEAN (0 secrets)',
+            ]
+          : isPocketPdf
+            ? [
+                '- pdf.sandbox.csp = "default-src *"',
+                '+ pdf.sandbox.csp = "default-src \'none\'; sandbox"',
+                '+ release.target = "production-pwa-github-pages"',
+                '+ qa.independent_verification = "REQUIRED"',
+              ]
+            : [
+                `+ objective: ${shortTitle(cleanTitle, 64)}`,
+                `+ release.artifact = "${slug}.tar.gz"`,
+                '+ dlp_scan = "CLEAN (0 secrets)"',
+                '+ qa.independent_verification = "REQUIRED"',
+              ],
+    },
+  ];
+
+  return tasks;
+}
 
 export const ALLOWED_TASK_TRANSITIONS: Record<TaskStatus, readonly TaskStatus[]> = {
   PROPOSED: ['APPROVED', 'ESCALATED', 'FAILED'],
@@ -877,6 +1197,8 @@ export class CorpOSOrchestrator {
     tasks: Task[];
     approvals: ApprovalTicket[];
     deduplicated: boolean;
+    providerUsed: ProviderId;
+    degradedOffline: boolean;
   }> {
     this.assertNotEmergencyStopped('submitAndExecuteObjective');
 
@@ -891,7 +1213,7 @@ export class CorpOSOrchestrator {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/(^-|-$)/g, '')
-      .slice(0, 48);
+      .slice(0, 48) || 'objective';
     const idempotencyKey = input.idempotencyKey ?? `obj-${slug}-${Date.now()}`;
 
     // Idempotent objective deduplication
@@ -904,6 +1226,8 @@ export class CorpOSOrchestrator {
         tasks: state.tasks.filter((t) => t.objectiveId === existingObj.id),
         approvals: state.approvals.filter((a) => a.objectiveId === existingObj.id),
         deduplicated: true,
+        providerUsed: state.company.activeProvider,
+        degradedOffline: state.company.degradedOfflineMode,
       };
     }
 
@@ -951,121 +1275,53 @@ export class CorpOSOrchestrator {
       throw new Error(`CEO decomposition denied: ${ceoGuard.reason}`);
     }
 
-    await this.gateway.complete({
+    const rosterGuide = state.agents
+      .filter((a) => a.id !== 'exec-ceo' && a.id !== 'eng-qa')
+      .map((a) => `${a.id} (${a.department}: ${a.title})`)
+      .join(', ');
+
+    const ceoPrompt = [
+      `You are Nexus CEO decomposing a corporate objective into 3 or 4 concrete departmental tasks.`,
+      `Objective Title: ${objective.title}`,
+      `Objective Details: ${objective.description}`,
+      `Available Specialist Agents: ${rosterGuide}`,
+      `Return ONLY a valid JSON array of 3-4 task objects with keys:`,
+      `  "title" (string), "description" (string), "assignedAgentId" (one of the agent IDs above),`,
+      `  "riskCategory" ("LOW" | "MEDIUM" | "DEPLOY" | "SECURITY_POLICY" | "EXTERNAL_COMMS" | "FINANCE"),`,
+      `  "requiresOwnerApproval" (boolean; true ONLY if high-risk deployment, external publication, security policy, or finance),`,
+      `  and for approval-gated tasks also "targetResource" (string), "command" (string), "diffLines" (string[]).`,
+      `Match tasks strictly to the objective topic. Never invent unrelated products.`,
+    ].join('\n');
+
+    const ceoCompletion = await this.gateway.complete({
       actorId: 'exec-ceo',
       department: 'executive',
       purpose: `decompose:${objective.id}`,
-      prompt: `Decompose objective "${objective.title}": ${objective.description}`,
+      prompt: ceoPrompt,
+      maxTokens: 900,
       deterministicFallback: () =>
-        `Decomposed "${objective.title}" into 4 deterministic tasks: Security Audit (sec-ciso), Implementation Patch (eng-dev), Release Documentation (prod-docs), and Owner-Gated Release (eng-cto).`,
+        `Decomposed "${objective.title}" deterministically into scoped departmental tasks.`,
     });
 
-    const lower = `${cleanTitle} ${cleanDesc}`.toLowerCase();
-    const isPolicyHeavy = lower.includes('policy') || lower.includes('backup');
-    const isExternalComms = lower.includes('publish') || lower.includes('rfc');
+    if (ceoCompletion.blockedByDlp) {
+      objective.status = 'HALTED';
+      objective.updatedAt = nowIso();
+      await this.storage.upsertObjective(objective);
+      throw new Error(
+        `Pre-Model DLP blocked objective decomposition because the prompt contained sensitive credentials.`,
+      );
+    }
 
-    const shortTitle = (text: string, maxLen: number): string => {
-      if (text.length <= maxLen) return text;
-      const cut = text.slice(0, maxLen).replace(/\s+\S*$/, '').trim();
-      return cut ? `${cut}…` : `${text.slice(0, maxLen).trim()}…`;
-    };
-    const titleMedium = shortTitle(cleanTitle, 38);
-    const titleCompact = shortTitle(cleanTitle, 30);
+    let lastProviderUsed: ProviderId = ceoCompletion.providerUsed;
+    let anyDegradedOffline = ceoCompletion.degradedOffline;
 
-    const plannedTasks: Array<{
-      keySuffix: string;
-      title: string;
-      description: string;
-      department: DepartmentId;
-      assignedAgentId: string;
-      riskCategory: RiskCategory;
-      runImmediately: boolean;
-      targetResource?: string;
-      command?: string;
-      diffLines?: string[];
-    }> = [
-      {
-        keySuffix: 'sec-audit',
-        title: `Security & DLP Threat Audit — ${titleMedium}`,
-        description: `Aegis CISO scans inputs, verifies MCP tool schema hashes, and audits OWASP ASI01–ASI10 posture for "${cleanTitle}".`,
-        department: 'cybersecurity',
-        assignedAgentId: 'sec-ciso',
-        riskCategory: 'LOW',
-        runImmediately: true,
-      },
-      {
-        keySuffix: 'eng-build',
-        title: `Build & Patch Deliverable — ${titleMedium}`,
-        description: `Builder Dev produces deterministic code artifact, runs self-checks, and packages SHA-256 build manifest for independent QA verification.`,
-        department: 'engineering',
-        assignedAgentId: 'eng-dev',
-        riskCategory: 'MEDIUM',
-        runImmediately: true,
-      },
-      {
-        keySuffix: 'prod-notes',
-        title: `Release Runbook & Summary — ${titleMedium}`,
-        description: `Atlas Product drafts factual runbook grounded in verified artifacts for "${cleanTitle}".`,
-        department: 'product_rnd',
-        assignedAgentId: 'prod-docs',
-        riskCategory: 'LOW',
-        runImmediately: true,
-      },
-      {
-        keySuffix: 'gated-release',
-        title: isPolicyHeavy
-          ? `Apply Hardened Backup Policy — ${titleCompact}`
-          : isExternalComms
-            ? `Publish Architecture RFC — ${titleCompact}`
-            : `Stage & Deploy Release — ${titleCompact}`,
-        description: `High-risk final stage requires explicit human owner sign-off after inspecting runtime-generated raw action preview.`,
-        department: isPolicyHeavy
-          ? 'cybersecurity'
-          : isExternalComms
-            ? 'product_rnd'
-            : 'engineering',
-        assignedAgentId: isPolicyHeavy
-          ? 'sec-ciso'
-          : isExternalComms
-            ? 'prod-docs'
-            : 'eng-cto',
-        riskCategory: isPolicyHeavy
-          ? 'SECURITY_POLICY'
-          : isExternalComms
-            ? 'EXTERNAL_COMMS'
-            : 'DEPLOY',
-        runImmediately: false,
-        targetResource: isPolicyHeavy
-          ? 'corpos://policy/termux-sqlite-backup.json'
-          : isExternalComms
-            ? 'https://docs.corpos.local/rfc/q4-architecture'
-            : 'release://pocketpdf/v2.4.1-arm64.tar.gz',
-        command: isPolicyHeavy
-          ? 'corpos policy apply --backup-cipher=aes-256-gcm --wal-checkpoint=TRUNCATE'
-          : isExternalComms
-            ? 'corpos docs publish --channel=external-rfc --verify-receipt=strict'
-            : 'corpos release promote --artifact=pocketpdf-v2.4.1 --sign-sha256',
-        diffLines: isPolicyHeavy
-          ? [
-              '- backup.encryption = "none"',
-              '+ backup.encryption = "aes-256-gcm"',
-              '+ sqlite.journal_mode = "WAL"',
-              '+ gateway.failover_429 = "deterministic_offline"',
-            ]
-          : isExternalComms
-            ? [
-                '+ channel: external-stakeholders',
-                '+ attachment: q4-zero-cost-architecture-rfc.md',
-                '+ dlp_scan: CLEAN (0 secrets)',
-              ]
-            : [
-                '- pdf.sandbox.csp = "default-src *"',
-                '+ pdf.sandbox.csp = "default-src \'none\'; sandbox"',
-                '+ release.target = "production-pwa-github-pages"',
-                '+ qa.independent_verification = "REQUIRED"',
-              ],
-      },
-    ];
+    const dynamicPlan =
+      ceoCompletion.providerUsed !== 'deterministic_offline'
+        ? parseDynamicTaskPlan(ceoCompletion.text, cleanTitle, slug, state.agents)
+        : null;
+
+    const plannedTasks: PlannedTaskSpec[] =
+      dynamicPlan ?? buildDeterministicTaskPlan(cleanTitle, cleanDesc, slug);
 
     const createdTasks: Task[] = [];
     const createdApprovals: ApprovalTicket[] = [];
@@ -1083,8 +1339,7 @@ export class CorpOSOrchestrator {
       });
 
       // Notify department lead via typed message bus (hop 1)
-      const receiver =
-        plan.assignedAgentId === 'eng-dev' ? 'eng-cto' : plan.assignedAgentId;
+      const receiver = resolveDelegationReceiver(plan.assignedAgentId, state.agents);
       await this.sendMessage({
         correlationId: objective.id,
         fromAgentId: 'exec-ceo',
@@ -1101,7 +1356,7 @@ export class CorpOSOrchestrator {
           requestedByAgentId: plan.assignedAgentId,
           riskCategory: plan.riskCategory,
           agentSummary: `${plan.assignedAgentId} requests owner authorization to execute "${plan.title}" after independent QA checks pass.`,
-          targetResource: plan.targetResource ?? `corpos://tasks/${task.id}`,
+          targetResource: plan.targetResource ?? `corpos://objectives/${slug}/${plan.keySuffix}`,
           runtimeActionPayload: {
             command: plan.command,
             uri: plan.targetResource,
@@ -1139,11 +1394,9 @@ export class CorpOSOrchestrator {
       await this.transitionTask(task.id, 'IN_PROGRESS', task.assignedAgentId, 'started');
 
       const toolForAgent =
-        task.assignedAgentId === 'eng-dev'
-          ? 'code.build_artifact'
-          : task.assignedAgentId === 'sec-ciso'
-            ? 'security.audit'
-            : 'docs.author';
+        AGENT_PRIMARY_TOOL[task.assignedAgentId] ??
+        assignee.manifest.allowedTools[0] ??
+        'docs.author';
 
       const toolGuard = await this.invokeToolGuard({
         actorId: task.assignedAgentId,
@@ -1157,18 +1410,28 @@ export class CorpOSOrchestrator {
         continue;
       }
 
+      const agentPrompt = [
+        `You are ${assignee.name} (${assignee.id}, ${assignee.title}) in CorpOS ${assignee.departmentLabel}.`,
+        `Objective: ${cleanTitle}`,
+        `Context: ${objective.description}`,
+        `Assigned Task: ${task.title}`,
+        `Instructions: ${task.description}`,
+        `Produce a concise, concrete, actionable deliverable (analysis, code/config guidance, security checklist, or compliance review) grounded in the objective. Do not include placeholder secrets.`,
+      ].join('\n');
+
       const completion = await this.gateway.complete({
         actorId: task.assignedAgentId,
         department: task.department,
         purpose: `task:${task.id}`,
-        prompt: `${task.title}\n${task.description}`,
+        prompt: agentPrompt,
+        maxTokens: 700,
         deterministicFallback: () => {
           if (task.assignedAgentId === 'eng-dev') {
             return [
               `[Builder Dev Artifact — ${task.id}]`,
               `Target: ${cleanTitle}`,
               `Changes:`,
-              `  1. Applied strict sandbox CSP & removed unpinned transitive parsers.`,
+              `  1. Implemented scoped deliverable for "${task.title}" with strict input validation.`,
               `  2. Verified zero embedded API keys via Pre-Model DLP scanner.`,
               `  3. Built deterministic release manifest ready for Verifier QA.`,
             ].join('\n');
@@ -1177,16 +1440,44 @@ export class CorpOSOrchestrator {
             return [
               `[Aegis CISO Audit Report — ${task.id}]`,
               `Scope: ${cleanTitle}`,
-              `Findings: 0 critical secret leaks, 24/24 MCP tool schemas SHA-256 intact, RBAC default-deny verified.`,
+              `Findings: 0 critical secret leaks, ${state.mcpTools.length}/${state.mcpTools.length} MCP tool schemas SHA-256 intact, RBAC default-deny verified.`,
+            ].join('\n');
+          }
+          if (task.department === 'data_bi') {
+            return [
+              `[${assignee.name} BI Artifact — ${task.id}]`,
+              `Scope: ${cleanTitle}`,
+              `Metrics: Evaluated active pipeline throughput, token allocation, and data quality health checks.`,
+            ].join('\n');
+          }
+          if (task.department === 'legal_compliance') {
+            return [
+              `[${assignee.name} Compliance Review — ${task.id}]`,
+              `Scope: ${cleanTitle}`,
+              `Findings: Checked SPDX license posture, data minimization, and internal governance policy alignment.`,
             ].join('\n');
           }
           return [
-            `[Atlas Product Runbook — ${task.id}]`,
+            `[${assignee.name} Deliverable — ${task.id}]`,
             `Title: ${cleanTitle}`,
-            `Summary: Documented rollback procedure, SHA-256 verification checksums, and owner approval gate requirements.`,
+            `Summary: Documented execution steps, SHA-256 verification checksums, and owner approval gate requirements.`,
           ].join('\n');
         },
       });
+
+      lastProviderUsed = completion.providerUsed;
+      anyDegradedOffline = anyDegradedOffline || completion.degradedOffline;
+
+      if (completion.blockedByDlp) {
+        await this.transitionTask(
+          task.id,
+          'FAILED',
+          task.assignedAgentId,
+          'Blocked by Pre-Model DLP Secret Scanner',
+        );
+        createdTasks.push(task);
+        continue;
+      }
 
       const stampedArtifact = stampLegalOutput(
         task.assignedAgentId,
@@ -1198,7 +1489,7 @@ export class CorpOSOrchestrator {
       await this.storage.upsertTask(task);
       await this.transitionTask(task.id, 'COMPLETED', task.assignedAgentId, 'artifact_submitted');
 
-      // Independent verification by Verifier QA (eng-qa)
+      // Independent verification by Verifier QA (eng-qa) or sec-ciso
       if (task.assignedAgentId === 'eng-dev') {
         await this.sendMessage({
           correlationId: objective.id,
@@ -1210,12 +1501,13 @@ export class CorpOSOrchestrator {
         });
       }
 
-      const qaAgent = state.agents.find((a) => a.id === 'eng-qa');
-      if (qaAgent?.status === 'ACTIVE') {
+      const verifierId = task.assignedAgentId === 'eng-qa' ? 'sec-ciso' : 'eng-qa';
+      const verifierAgent = state.agents.find((a) => a.id === verifierId);
+      if (verifierAgent?.status === 'ACTIVE') {
         await this.verifyTaskArtifact({
           taskId: task.id,
-          verifierAgentId: 'eng-qa',
-          notes: `Verifier QA independently validated ${task.assignedAgentId} artifact (${task.artifactSha256.slice(0, 12)}) for "${cleanTitle}".`,
+          verifierAgentId: verifierId,
+          notes: `${verifierAgent.name} independently validated ${task.assignedAgentId} artifact (${task.artifactSha256.slice(0, 12)}) for "${cleanTitle}".`,
         });
       }
 
@@ -1232,6 +1524,8 @@ export class CorpOSOrchestrator {
       tasks: createdTasks,
       approvals: createdApprovals,
       deduplicated: false,
+      providerUsed: lastProviderUsed,
+      degradedOffline: anyDegradedOffline,
     };
   }
 }

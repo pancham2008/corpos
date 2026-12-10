@@ -1028,3 +1028,291 @@ test('21. CLI v2.0.0 approvals, approve, reject, and scan licenses commands work
   }
 });
 
+test('22. Idempotent v1.0.0 -> v2.0.0 SQLite DB migration upgrades 10-agent DB to 16 agents without losing tasks or audit rows', async () => {
+  const { dir, dbPath } = makeTempDbPath('migrate-v1-v2');
+  let storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = new CorpOSOrchestrator(storage);
+    await orch.submitAndExecuteObjective({
+      title: 'Existing v1 Workload Preservation Check',
+      description: 'Must remain intact after Stage 2 upgrade',
+    });
+
+    const preTasksCount = storage.getState().tasks.length;
+    const preAuditCount = storage.getState().auditLog.length;
+    assert.ok(preTasksCount >= 4);
+    assert.ok(preAuditCount >= 5);
+
+    // Simulate an existing v1.0.0 database (only 10 agents and 24 MCP tools)
+    const stage2AgentIds = [
+      'data-cdo',
+      'data-analyst',
+      'data-quality',
+      'legal-manager',
+      'legal-privacy',
+      'legal-policy',
+    ];
+    for (const id of stage2AgentIds) {
+      storage.db.prepare('DELETE FROM agents WHERE id = ?').run(id);
+    }
+    const stage2ToolNames = [
+      'bi.define_schema',
+      'bi.compute_metrics',
+      'bi.audit_quality',
+      'legal.audit_licenses',
+      'legal.privacy_check',
+      'legal.policy_review',
+      'workspace.scan_secrets',
+      'workspace.scan_licenses',
+    ];
+    for (const name of stage2ToolNames) {
+      storage.db.prepare('DELETE FROM mcp_tools WHERE name = ?').run(name);
+    }
+
+    assert.equal(storage.db.prepare('SELECT COUNT(*) AS c FROM agents').get().c, 10);
+    assert.equal(storage.db.prepare('SELECT COUNT(*) AS c FROM mcp_tools').get().c, 24);
+    storage.close();
+
+    // Reopen and run init() twice to verify migration + idempotency
+    storage = new SqliteStorageAdapter(dbPath);
+    const migratedState = await storage.init();
+    assert.equal(migratedState.agents.length, 16);
+    assert.equal(migratedState.mcpTools.length, 32);
+    assert.equal(migratedState.tasks.length, preTasksCount);
+    assert.equal(migratedState.auditLog.length, preAuditCount);
+
+    const secondInitState = await storage.init();
+    assert.equal(secondInitState.agents.length, 16);
+    assert.equal(secondInitState.mcpTools.length, 32);
+    assert.equal(secondInitState.tasks.length, preTasksCount);
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+    assert.equal(chain.checkedEntries, preAuditCount);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('23. Auto-detect live free keys from process.env and support CLI --provider override', async () => {
+  const savedEnv = {
+    CORPOS_GEMINI_KEY: process.env.CORPOS_GEMINI_KEY,
+    CORPOS_GROQ_KEY: process.env.CORPOS_GROQ_KEY,
+    CORPOS_CF_TOKEN: process.env.CORPOS_CF_TOKEN,
+    CORPOS_CF_ACCOUNT_ID: process.env.CORPOS_CF_ACCOUNT_ID,
+    CORPOS_OPENROUTER_KEY: process.env.CORPOS_OPENROUTER_KEY,
+  };
+  const { dir, dbPath } = makeTempDbPath('provider-autodetect');
+  const storage = new SqliteStorageAdapter(':memory:');
+
+  try {
+    await storage.init();
+
+    // Case A: Only Groq + OpenRouter configured -> groq_free primary, openrouter_free secondary, deterministic_offline failover
+    delete process.env.CORPOS_GEMINI_KEY;
+    process.env.CORPOS_GROQ_KEY = 'mock-groq-env-key';
+    process.env.CORPOS_OPENROUTER_KEY = 'mock-or-env-key';
+    const gwGroq = new ModelGateway(storage);
+    assert.equal(gwGroq.getPrimaryProvider(), 'groq_free');
+    assert.equal(gwGroq.isLiveMode(), true);
+    assert.deepEqual(gwGroq.getConfig().preferredOrder, [
+      'groq_free',
+      'openrouter_free',
+      'deterministic_offline',
+    ]);
+
+    // Case B: Gemini key added -> gemini_free becomes primary ahead of groq_free
+    process.env.CORPOS_GEMINI_KEY = 'mock-gemini-env-key';
+    const gwGemini = new ModelGateway(storage);
+    assert.equal(gwGemini.getPrimaryProvider(), 'gemini_free');
+    assert.deepEqual(gwGemini.getConfig().preferredOrder, [
+      'gemini_free',
+      'groq_free',
+      'openrouter_free',
+      'deterministic_offline',
+    ]);
+
+    // Case C: Explicitly forced deterministic_offline ignores live env keys
+    const gwForcedOffline = new ModelGateway(storage, {
+      preferredOrder: ['deterministic_offline'],
+    });
+    assert.equal(gwForcedOffline.getPrimaryProvider(), 'deterministic_offline');
+    assert.equal(gwForcedOffline.isLiveMode(), false);
+
+    // Case D: CLI `--provider deterministic_offline` on objective & meeting works even with live keys in env
+    const cliEnv = {
+      ...process.env,
+      CORPOS_DB_PATH: dbPath,
+      CORPOS_GEMINI_KEY: 'mock-gemini-env-key',
+    };
+    const objCli = spawnSync(
+      process.execPath,
+      [
+        'cli.mjs',
+        'objective',
+        'Analyze Q3 SaaS Retention Metrics',
+        '--provider',
+        'deterministic_offline',
+      ],
+      { cwd: process.cwd(), env: cliEnv, encoding: 'utf8' },
+    );
+    assert.equal(objCli.status, 0, objCli.stderr);
+    assert.match(objCli.stdout, /Provider:\s+deterministic_offline/);
+    assert.doesNotMatch(objCli.stdout, /pocketpdf/i);
+
+    const mtgCli = spawnSync(
+      process.execPath,
+      ['cli.mjs', 'meeting', 'daily', '--provider', 'deterministic_offline'],
+      { cwd: process.cwd(), env: cliEnv, encoding: 'utf8' },
+    );
+    assert.equal(mtgCli.status, 0, mtgCli.stderr);
+    assert.match(mtgCli.stdout, /Provider:\s+deterministic_offline/);
+  } finally {
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('24. Live LLM mode dynamically decomposes real objectives and stores specialist outputs without hardcoding pocketpdf', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+
+    const calledPrompts = [];
+    const mockLiveFetch = async (_url, init) => {
+      const parsedBody = JSON.parse(String(init?.body || '{}'));
+      const promptText =
+        parsedBody?.contents?.[0]?.parts?.[0]?.text ??
+        parsedBody?.messages?.[0]?.content ??
+        '';
+      calledPrompts.push(promptText);
+
+      // First call: exec-ceo dynamic JSON decomposition
+      if (promptText.includes('You are Nexus CEO decomposing')) {
+        const dynamicPlanJson = JSON.stringify([
+          {
+            title: 'Compute Q3 Customer Churn Cohort Breakdown',
+            description: 'Analyze churn cohorts, net retention, and top drop-off signals.',
+            assignedAgentId: 'data-analyst',
+            riskCategory: 'LOW',
+            requiresOwnerApproval: false,
+          },
+          {
+            title: 'Draft GDPR Data-Retention & Erasure Checklist',
+            description: 'Review Article 17 erasure obligations and data minimization rules.',
+            assignedAgentId: 'legal-privacy',
+            riskCategory: 'LOW',
+            requiresOwnerApproval: false,
+          },
+          {
+            title: 'Publish Q3 GDPR Customer Transparency Notice',
+            description: 'External publication of updated privacy notice requires owner approval.',
+            assignedAgentId: 'prod-docs',
+            riskCategory: 'EXTERNAL_COMMS',
+            requiresOwnerApproval: true,
+            targetResource: 'https://compliance.acme.local/gdpr-q3-notice',
+            command: 'corpos docs publish --target=gdpr-q3-notice',
+            diffLines: ['+ add Article 17 erasure SLA (30 days)', '+ add EU DPO contact'],
+          },
+        ]);
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: dynamicPlanJson }] } }],
+            usageMetadata: { promptTokenCount: 140, candidatesTokenCount: 110 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (promptText.includes('data-analyst')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: 'Q3 Cohort Findings: SMB monthly churn fell from 4.8% to 3.9%; onboarding drop-off concentrates in days 4–7.',
+                    },
+                  ],
+                },
+              },
+            ],
+            usageMetadata: { promptTokenCount: 90, candidatesTokenCount: 45 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: 'GDPR Checklist: Verify Article 17 deletion propagation, 90-day log retention cap, and DPA subprocessor register.',
+                  },
+                ],
+              },
+            },
+          ],
+          usageMetadata: { promptTokenCount: 95, candidatesTokenCount: 48 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const gw = new ModelGateway(
+      storage,
+      {
+        geminiApiKey: 'mock-live-gemini-key',
+      },
+      mockLiveFetch,
+    );
+    assert.equal(gw.getPrimaryProvider(), 'gemini_free');
+    assert.equal(gw.isLiveMode(), true);
+
+    const orch = new CorpOSOrchestrator(storage, gw);
+    const res = await orch.submitAndExecuteObjective({
+      title: 'Analyze Q3 Customer Churn & Draft GDPR Compliance Checklist',
+      description: 'Produce Q3 churn cohort analysis and GDPR compliance checklist for review.',
+    });
+
+    assert.equal(res.providerUsed, 'gemini_free');
+    assert.equal(res.degradedOffline, false);
+    assert.equal(calledPrompts.length, 3);
+    assert.equal(res.tasks.length, 3);
+
+    // Ensure zero hardcoded pocketpdf leakage
+    const serialized = JSON.stringify(res);
+    assert.doesNotMatch(serialized, /pocketpdf/i);
+
+    const biTask = res.tasks.find((t) => t.assignedAgentId === 'data-analyst');
+    assert.ok(biTask);
+    assert.equal(biTask.status, 'VERIFIED');
+    assert.match(biTask.artifact ?? '', /SMB monthly churn fell from 4\.8% to 3\.9%/);
+
+    const legalTask = res.tasks.find((t) => t.assignedAgentId === 'legal-privacy');
+    assert.ok(legalTask);
+    assert.equal(legalTask.status, 'VERIFIED');
+    assert.ok(legalTask.artifact?.startsWith(LEGAL_DISCLAIMER_STAMP));
+    assert.match(legalTask.artifact ?? '', /Article 17 deletion propagation/);
+
+    assert.equal(res.approvals.length, 1);
+    assert.equal(
+      res.approvals[0].targetResource,
+      'https://compliance.acme.local/gdpr-q3-notice',
+    );
+  } finally {
+    storage.close();
+  }
+});
+
+

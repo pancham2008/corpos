@@ -11,6 +11,8 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createDefaultRegistry } from '../core/registry.ts';
+import { createDefaultMcpTools } from '../core/security.ts';
 import { createBootstrapState } from './adapter.ts';
 
 const SCHEMA_SQL = `
@@ -277,8 +279,71 @@ export class SqliteStorageAdapter {
       await this.saveState(bootstrap);
     } else {
       this._cache = this._loadAllFromDb();
+      await this._migrateStage2Registry();
     }
     return this.getState();
+  }
+
+  /**
+   * Idempotent v1.0.0 -> v2.0.0 migration:
+   * - Upserts any missing agents from the 16-agent / 7-department Stage 2 registry
+   * - Upserts any missing default prompt versions and signed MCP tools (24 -> 32)
+   * - Updates exec-ceo / sec-ciso manifests if missing Stage 2 receivers/tools while preserving status & prompt version
+   * - Never deletes or mutates existing objectives, tasks, approvals, memory, or audit_log rows
+   */
+  async _migrateStage2Registry() {
+    const existingAgents = new Map(this._cache.agents.map((a) => [a.id, a]));
+    const existingToolNames = new Set(this._cache.mcpTools.map((t) => t.name));
+    const existingPromptIds = new Set(this._cache.promptVersions.map((p) => p.id));
+
+    const { agents: seedAgents, promptVersions: seedPrompts } =
+      await createDefaultRegistry();
+    const seedTools = await createDefaultMcpTools();
+
+    let mutated = false;
+
+    for (const seedAgent of seedAgents) {
+      const current = existingAgents.get(seedAgent.id);
+      if (!current) {
+        await this.upsertAgent(seedAgent);
+        mutated = true;
+      } else {
+        const missingReceivers = seedAgent.manifest.allowedReceivers.some(
+          (r) => !current.manifest.allowedReceivers.includes(r),
+        );
+        const missingTools = seedAgent.manifest.allowedTools.some(
+          (t) => !current.manifest.allowedTools.includes(t),
+        );
+        if (missingReceivers || missingTools) {
+          await this.upsertAgent({
+            ...seedAgent,
+            status: current.status,
+            activePromptVersion: current.activePromptVersion,
+            createdAt: current.createdAt,
+            updatedAt: new Date().toISOString(),
+          });
+          mutated = true;
+        }
+      }
+    }
+
+    for (const pv of seedPrompts) {
+      if (!existingPromptIds.has(pv.id)) {
+        await this.addPromptVersion(pv);
+        mutated = true;
+      }
+    }
+
+    for (const tool of seedTools) {
+      if (!existingToolNames.has(tool.name)) {
+        await this.upsertMcpTool(tool);
+        mutated = true;
+      }
+    }
+
+    if (mutated) {
+      this._cache = this._loadAllFromDb();
+    }
   }
 
   _loadAllFromDb() {

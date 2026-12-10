@@ -67,7 +67,23 @@ export type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-const DEFAULT_PROVIDER_ORDER: ProviderId[] = [
+export const LIVE_FREE_PROVIDER_PRIORITY: readonly ProviderId[] = [
+  'gemini_free',
+  'groq_free',
+  'cloudflare_ai',
+  'openrouter_free',
+];
+
+export const ALL_PROVIDER_IDS: readonly ProviderId[] = [
+  'deterministic_offline',
+  'gemini_free',
+  'groq_free',
+  'cloudflare_ai',
+  'openrouter_free',
+  'local_llamacpp',
+];
+
+const DEFAULT_OFFLINE_ORDER: ProviderId[] = [
   'deterministic_offline',
   'local_llamacpp',
   'gemini_free',
@@ -100,6 +116,58 @@ export function loadEnvByokConfig(): Partial<ProviderByokConfig> {
   return cfg;
 }
 
+/**
+ * Returns configured live cloud free-tier providers in priority order:
+ * gemini_free -> groq_free -> cloudflare_ai -> openrouter_free.
+ */
+export function detectConfiguredLiveProviders(
+  cfg: Partial<ProviderByokConfig>,
+): ProviderId[] {
+  const configured: ProviderId[] = [];
+  if (cfg.geminiApiKey?.trim()) configured.push('gemini_free');
+  if (cfg.groqApiKey?.trim()) configured.push('groq_free');
+  if (cfg.cloudflareAccountId?.trim() && cfg.cloudflareApiToken?.trim()) {
+    configured.push('cloudflare_ai');
+  }
+  if (cfg.openrouterApiKey?.trim()) configured.push('openrouter_free');
+  return configured;
+}
+
+/**
+ * Builds the effective provider failover chain.
+ * - Honors explicit `preferredOrder` when supplied (e.g. `--provider deterministic_offline`).
+ * - Otherwise auto-detects live free providers from env/config and appends `deterministic_offline` as failover.
+ * - Falls back to zero-key `deterministic_offline` primary when no live keys are configured.
+ */
+export function resolveProviderOrder(
+  cfg: Partial<ProviderByokConfig>,
+  explicitLocalLlamaConfigured = false,
+): ProviderId[] {
+  if (cfg.preferredOrder && cfg.preferredOrder.length > 0) {
+    const deduped = Array.from(new Set(cfg.preferredOrder));
+    if (!deduped.includes('deterministic_offline')) {
+      deduped.push('deterministic_offline');
+    }
+    return deduped;
+  }
+
+  const liveConfigured = detectConfiguredLiveProviders(cfg);
+  if (liveConfigured.length > 0) {
+    const order: ProviderId[] = [...liveConfigured];
+    if (explicitLocalLlamaConfigured && cfg.localLlamaUrl?.trim()) {
+      order.push('local_llamacpp');
+    }
+    order.push('deterministic_offline');
+    return order;
+  }
+
+  if (explicitLocalLlamaConfigured && cfg.localLlamaUrl?.trim()) {
+    return ['local_llamacpp', 'deterministic_offline'];
+  }
+
+  return [...DEFAULT_OFFLINE_ORDER];
+}
+
 export class ModelGateway {
   private readonly storage: StorageAdapter;
   private config: ProviderByokConfig;
@@ -112,25 +180,61 @@ export class ModelGateway {
   ) {
     this.storage = storage;
     const envCfg = loadEnvByokConfig();
-    this.config = {
-      preferredOrder: config?.preferredOrder ?? [...DEFAULT_PROVIDER_ORDER],
+    const mergedKeys: Partial<ProviderByokConfig> = {
+      preferredOrder: config?.preferredOrder,
       geminiApiKey: config?.geminiApiKey ?? envCfg.geminiApiKey,
-      geminiModel: config?.geminiModel ?? DEFAULT_PROVIDER_MODELS.gemini_free,
       groqApiKey: config?.groqApiKey ?? envCfg.groqApiKey,
-      groqModel: config?.groqModel ?? DEFAULT_PROVIDER_MODELS.groq_free,
       cloudflareAccountId: config?.cloudflareAccountId ?? envCfg.cloudflareAccountId,
       cloudflareApiToken: config?.cloudflareApiToken ?? envCfg.cloudflareApiToken,
+      openrouterApiKey: config?.openrouterApiKey ?? envCfg.openrouterApiKey,
+      localLlamaUrl: config?.localLlamaUrl ?? envCfg.localLlamaUrl,
+    };
+    const explicitLocalLlama = Boolean(
+      config?.localLlamaUrl?.trim() || envCfg.localLlamaUrl?.trim(),
+    );
+
+    this.config = {
+      preferredOrder: resolveProviderOrder(mergedKeys, explicitLocalLlama),
+      geminiApiKey: mergedKeys.geminiApiKey,
+      geminiModel: config?.geminiModel ?? DEFAULT_PROVIDER_MODELS.gemini_free,
+      groqApiKey: mergedKeys.groqApiKey,
+      groqModel: config?.groqModel ?? DEFAULT_PROVIDER_MODELS.groq_free,
+      cloudflareAccountId: mergedKeys.cloudflareAccountId,
+      cloudflareApiToken: mergedKeys.cloudflareApiToken,
       cloudflareModel:
         config?.cloudflareModel ?? DEFAULT_PROVIDER_MODELS.cloudflare_ai,
-      openrouterApiKey: config?.openrouterApiKey ?? envCfg.openrouterApiKey,
+      openrouterApiKey: mergedKeys.openrouterApiKey,
       openrouterModel:
         config?.openrouterModel ?? DEFAULT_PROVIDER_MODELS.openrouter_free,
       localLlamaUrl:
-        config?.localLlamaUrl ?? envCfg.localLlamaUrl ?? 'http://127.0.0.1:8080',
+        mergedKeys.localLlamaUrl ?? 'http://127.0.0.1:8080',
       localLlamaModel:
         config?.localLlamaModel ?? DEFAULT_PROVIDER_MODELS.local_llamacpp,
     };
     this.fetchImpl = fetchImpl ?? globalThis.fetch.bind(globalThis);
+
+    // Sync activeProvider in company state when storage is already initialized
+    try {
+      const state = this.storage.getState();
+      const primary = this.getPrimaryProvider();
+      if (state.company.activeProvider !== primary) {
+        state.company.activeProvider = primary;
+      }
+    } catch {
+      // Storage may not be initialized yet; ignored safely
+    }
+  }
+
+  getPrimaryProvider(): ProviderId {
+    return this.config.preferredOrder[0] ?? 'deterministic_offline';
+  }
+
+  isLiveMode(): boolean {
+    const primary = this.getPrimaryProvider();
+    if (primary === 'deterministic_offline') return false;
+    return this.config.preferredOrder.some(
+      (p) => p !== 'deterministic_offline' && this.isProviderConfigured(p),
+    );
   }
 
   getConfig(): ProviderByokConfig {
