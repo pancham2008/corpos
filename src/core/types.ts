@@ -1,0 +1,393 @@
+/**
+ * CorpOS v1.0.0 Core Domain Models (100% Isomorphic TypeScript).
+ */
+
+export type AutonomyLevel = 0 | 1 | 2 | 3 | 4;
+
+export type DepartmentId =
+  | 'executive'
+  | 'operations'
+  | 'cybersecurity'
+  | 'engineering'
+  | 'product_rnd';
+
+export type AgentStatus = 'ACTIVE' | 'PAUSED' | 'QUARANTINED';
+
+export type AgentTier = 1 | 2 | 3;
+
+export interface CapabilityManifest {
+  version: string;
+  agentId: string;
+  allowedTools: string[];
+  memoryNamespaces: string[];
+  allowedReceivers: string[];
+  perTaskTokenCap: number;
+  canVerifyOthers: boolean;
+  signatureSha256: string;
+}
+
+/**
+ * A2A (Agent-to-Agent) Protocol v1.0 AgentCard descriptor.
+ */
+export interface AgentCard {
+  protocolVersion: '1.0';
+  agentId: string;
+  name: string;
+  title: string;
+  department: DepartmentId;
+  description: string;
+  endpoint: string;
+  skills: Array<{
+    id: string;
+    name: string;
+    description: string;
+  }>;
+  authentication: {
+    scheme: 'corpos-task-token-sha256';
+    requiredScopes: string[];
+  };
+  manifestSha256: string;
+}
+
+export interface PromptVersion {
+  id: string;
+  agentId: string;
+  version: number;
+  label: string;
+  systemPrompt: string;
+  authoredBy: string;
+  createdAt: string;
+  promptSha256: string;
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  title: string;
+  department: DepartmentId;
+  departmentLabel: string;
+  managerId: string | null;
+  tier: AgentTier;
+  status: AgentStatus;
+  activePromptVersion: number;
+  manifest: CapabilityManifest;
+  agentCard: AgentCard;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type RiskCategory =
+  | 'LOW'
+  | 'MEDIUM'
+  | 'DEPLOY'
+  | 'SECURITY_POLICY'
+  | 'HIRE_AGENT'
+  | 'EXTERNAL_COMMS'
+  | 'DELETE'
+  | 'FINANCE';
+
+export const HIGH_RISK_CATEGORIES: ReadonlySet<RiskCategory> = new Set([
+  'DEPLOY',
+  'SECURITY_POLICY',
+  'HIRE_AGENT',
+  'EXTERNAL_COMMS',
+  'DELETE',
+  'FINANCE',
+]);
+
+export interface McpTool {
+  name: string;
+  description: string;
+  riskCategory: RiskCategory;
+  parametersSchema: Record<string, unknown>;
+  schemaSha256: string;
+  enabled: boolean;
+  registeredAt: string;
+}
+
+export interface ObjectiveSpec {
+  id: string;
+  idempotencyKey: string;
+  title: string;
+  description: string;
+  requestedBy: string;
+  priority: 'LOW' | 'NORMAL' | 'HIGH' | 'CRITICAL';
+  autonomySnapshot: AutonomyLevel;
+  status: 'ACTIVE' | 'AWAITING_APPROVAL' | 'COMPLETED' | 'HALTED';
+  specSha256: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TaskStatus =
+  | 'PROPOSED'
+  | 'APPROVED'
+  | 'QUEUED'
+  | 'IN_PROGRESS'
+  | 'COMPLETED'
+  | 'VERIFIED'
+  | 'FAILED'
+  | 'ESCALATED';
+
+export interface VerificationReceipt {
+  verifiedBy: string;
+  verifiedAt: string;
+  checksPassed: string[];
+  artifactSha256: string;
+  receiptSha256: string;
+  notes: string;
+}
+
+export interface Task {
+  id: string;
+  objectiveId: string;
+  idempotencyKey: string;
+  title: string;
+  description: string;
+  department: DepartmentId;
+  assignedAgentId: string;
+  createdByAgentId: string;
+  status: TaskStatus;
+  riskCategory: RiskCategory;
+  tokenBudget: number;
+  tokensUsed: number;
+  artifact: string | null;
+  artifactSha256: string | null;
+  verificationReceipt: VerificationReceipt | null;
+  approvalTicketId: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentMessage {
+  id: string;
+  correlationId: string;
+  fromAgentId: string;
+  toAgentId: string;
+  intent: 'DELEGATE' | 'REPORT' | 'VERIFY_REQUEST' | 'SECURITY_ALERT' | 'BRIEF';
+  payload: string;
+  hopCount: number;
+  maxHops: number;
+  tokenCost: number;
+  status: 'DELIVERED' | 'BLOCKED_LOOP' | 'BLOCKED_RBAC' | 'BLOCKED_BUDGET';
+  createdAt: string;
+}
+
+export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface ApprovalTicket {
+  id: string;
+  taskId: string;
+  objectiveId: string;
+  requestedByAgentId: string;
+  riskCategory: RiskCategory;
+  /** Editable/generated natural-language explanation from the requesting agent */
+  agentSummary: string;
+  /** Runtime-generated exact diff/command/URI uneditable by any LLM (ASI09) */
+  rawActionPreview: string;
+  rawPreviewSha256: string;
+  targetResource: string;
+  status: ApprovalStatus;
+  decidedBy: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+}
+
+export interface MeetingSnapshot {
+  capturedAt: string;
+  totalAgents: number;
+  activeAgents: number;
+  quarantinedAgents: number;
+  tasksByStatus: Record<TaskStatus, number>;
+  pendingApprovals: number;
+  securityDenies24h: number;
+  dlpBlocks24h: number;
+  quotaUsedPercent: number;
+  degradedOffline: boolean;
+  llmTokensUsedForSnapshot: 0;
+}
+
+export interface MeetingBrief {
+  agentId: string;
+  agentName: string;
+  department: DepartmentId;
+  summary: string;
+  blockers: string[];
+  proposedActions: string[];
+  tokensUsed: number;
+}
+
+export interface Meeting {
+  id: string;
+  type: 'DAILY_STANDUP' | 'EXECUTIVE_REVIEW';
+  title: string;
+  snapshot: MeetingSnapshot;
+  briefs: MeetingBrief[];
+  ceoMinutes: string;
+  decisions: string[];
+  createdTaskIds: string[];
+  totalTokensUsed: number;
+  createdAt: string;
+}
+
+export type MemoryTrustLevel =
+  | 'VERIFIED_INTERNAL'
+  | 'AGENT_DRAFT'
+  | 'EXTERNAL_UNTRUSTED';
+
+export interface MemoryEntry {
+  id: string;
+  namespace: string;
+  authorAgentId: string;
+  title: string;
+  content: string;
+  trustLevel: MemoryTrustLevel;
+  tags: string[];
+  expiresAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ProviderId =
+  | 'deterministic_offline'
+  | 'gemini_free'
+  | 'groq_free'
+  | 'cloudflare_ai'
+  | 'openrouter_free'
+  | 'local_llamacpp';
+
+export interface QuotaRecord {
+  id: string;
+  providerId: ProviderId;
+  dateKey: string;
+  requestsUsed: number;
+  dailyRequestLimit: number;
+  tokensUsed: number;
+  dailyTokenLimit: number;
+  departmentTokens: Record<DepartmentId, number>;
+  lastError: string | null;
+  rateLimitedUntil: string | null;
+  updatedAt: string;
+}
+
+export type AuditEventType =
+  | 'SYSTEM_INIT'
+  | 'OBJECTIVE_CREATED'
+  | 'TASK_TRANSITION'
+  | 'TOOL_ALLOW'
+  | 'SECURITY_DENY'
+  | 'SELF_VERIFY_BLOCK'
+  | 'TOOL_TAMPER_DETECTED'
+  | 'DLP_BLOCK'
+  | 'MEMORY_DENY'
+  | 'LOOP_CIRCUIT_BREAK'
+  | 'GATEWAY_FAILOVER'
+  | 'APPROVAL_PAUSED'
+  | 'APPROVAL_DECIDED'
+  | 'AGENT_STATUS_CHANGE'
+  | 'PROMPT_ROLLBACK'
+  | 'MEETING_COMPLETED'
+  | 'OWNER_OVERRIDE'
+  | 'AUTONOMY_CHANGED'
+  | 'BACKUP_CREATED';
+
+export interface AuditEntry {
+  seq: number;
+  id: string;
+  timestamp: string;
+  actorId: string;
+  eventType: AuditEventType;
+  targetId: string;
+  outcome: 'ALLOW' | 'DENY' | 'PAUSED' | 'INFO';
+  details: string;
+  prevHash: string;
+  entryHash: string;
+}
+
+export interface CompanyState {
+  id: 'singleton';
+  companyName: string;
+  autonomyLevel: AutonomyLevel;
+  emergencyStopped: boolean;
+  emergencyReason: string | null;
+  degradedOfflineMode: boolean;
+  activeProvider: ProviderId;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskExecutionToken {
+  tokenId: string;
+  agentId: string;
+  taskId: string;
+  allowedTools: string[];
+  issuedAt: number;
+  expiresAt: number;
+  signatureSha256: string;
+}
+
+export interface SecretFinding {
+  ruleId: string;
+  label: string;
+  maskedSample: string;
+  index: number;
+}
+
+export interface SecretScanResult {
+  clean: boolean;
+  findings: SecretFinding[];
+  redactedText: string;
+}
+
+export interface AuditChainVerification {
+  valid: boolean;
+  checkedEntries: number;
+  brokenAtSeq: number | null;
+  reason: string | null;
+  headHash: string;
+}
+
+export interface OwaspControlStatus {
+  code:
+    | 'ASI01'
+    | 'ASI02'
+    | 'ASI03'
+    | 'ASI04'
+    | 'ASI05'
+    | 'ASI06'
+    | 'ASI07'
+    | 'ASI08'
+    | 'ASI09'
+    | 'ASI10';
+  name: string;
+  enforcementMechanism: string;
+  status: 'ENFORCED' | 'ALERT' | 'HALTED';
+  metricLabel: string;
+}
+
+export interface ProviderByokConfig {
+  geminiApiKey?: string;
+  groqApiKey?: string;
+  cloudflareAccountId?: string;
+  cloudflareApiToken?: string;
+  openrouterApiKey?: string;
+  localLlamaUrl?: string;
+  preferredOrder: ProviderId[];
+}
+
+export interface PersistedCorpState {
+  company: CompanyState;
+  agents: Agent[];
+  promptVersions: PromptVersion[];
+  mcpTools: McpTool[];
+  objectives: ObjectiveSpec[];
+  tasks: Task[];
+  messages: AgentMessage[];
+  meetings: Meeting[];
+  approvals: ApprovalTicket[];
+  memoryEntries: MemoryEntry[];
+  quotaRecords: QuotaRecord[];
+  auditLog: AuditEntry[];
+}

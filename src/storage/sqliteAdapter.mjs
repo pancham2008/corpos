@@ -1,0 +1,1014 @@
+/**
+ * CorpOS Node.js 24 Built-In `node:sqlite` (`DatabaseSync`) Storage Adapter.
+ * - Zero native C++ addons (no better-sqlite3, no sqlite3)
+ * - WAL mode, foreign keys ON, busy_timeout = 5000ms
+ * - All STRICT tables + memory_fts FTS5 virtual table with AFTER INSERT/UPDATE/DELETE triggers
+ * - Queue & quota indexes
+ * - Online backup via VACUUM INTO + AES-256-GCM encryption via node:crypto
+ */
+
+import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createBootstrapState } from './adapter.ts';
+
+const SCHEMA_SQL = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
+
+CREATE TABLE IF NOT EXISTS company_state (
+  id TEXT PRIMARY KEY,
+  company_name TEXT NOT NULL,
+  autonomy_level INTEGER NOT NULL,
+  emergency_stopped INTEGER NOT NULL,
+  emergency_reason TEXT,
+  degraded_offline_mode INTEGER NOT NULL,
+  active_provider TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS agents (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  title TEXT NOT NULL,
+  department TEXT NOT NULL,
+  department_label TEXT NOT NULL,
+  manager_id TEXT,
+  tier INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  active_prompt_version INTEGER NOT NULL,
+  manifest_json TEXT NOT NULL,
+  agent_card_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS agent_prompt_versions (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  system_prompt TEXT NOT NULL,
+  authored_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  prompt_sha256 TEXT NOT NULL,
+  FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mcp_tools (
+  name TEXT PRIMARY KEY,
+  description TEXT NOT NULL,
+  risk_category TEXT NOT NULL,
+  parameters_schema_json TEXT NOT NULL,
+  schema_sha256 TEXT NOT NULL,
+  enabled INTEGER NOT NULL,
+  registered_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS objectives (
+  id TEXT PRIMARY KEY,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  priority TEXT NOT NULL,
+  autonomy_snapshot INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  spec_sha256 TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY,
+  objective_id TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  department TEXT NOT NULL,
+  assigned_agent_id TEXT NOT NULL,
+  created_by_agent_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  risk_category TEXT NOT NULL,
+  token_budget INTEGER NOT NULL,
+  tokens_used INTEGER NOT NULL,
+  artifact TEXT,
+  artifact_sha256 TEXT,
+  verification_receipt_json TEXT,
+  approval_ticket_id TEXT,
+  error_message TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (objective_id) REFERENCES objectives(id) ON DELETE CASCADE,
+  FOREIGN KEY (assigned_agent_id) REFERENCES agents(id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  correlation_id TEXT NOT NULL,
+  from_agent_id TEXT NOT NULL,
+  to_agent_id TEXT NOT NULL,
+  intent TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  hop_count INTEGER NOT NULL,
+  max_hops INTEGER NOT NULL,
+  token_cost INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS meetings (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  snapshot_json TEXT NOT NULL,
+  briefs_json TEXT NOT NULL,
+  ceo_minutes TEXT NOT NULL,
+  decisions_json TEXT NOT NULL,
+  created_task_ids_json TEXT NOT NULL,
+  total_tokens_used INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS approvals (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  objective_id TEXT NOT NULL,
+  requested_by_agent_id TEXT NOT NULL,
+  risk_category TEXT NOT NULL,
+  agent_summary TEXT NOT NULL,
+  raw_action_preview TEXT NOT NULL,
+  raw_preview_sha256 TEXT NOT NULL,
+  target_resource TEXT NOT NULL,
+  status TEXT NOT NULL,
+  decided_by TEXT,
+  decision_note TEXT,
+  created_at TEXT NOT NULL,
+  decided_at TEXT,
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS memory_entries (
+  id TEXT PRIMARY KEY,
+  namespace TEXT NOT NULL,
+  author_agent_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  trust_level TEXT NOT NULL,
+  tags_json TEXT NOT NULL,
+  expires_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+  entry_id UNINDEXED,
+  namespace,
+  title,
+  content,
+  tags
+);
+
+CREATE TRIGGER IF NOT EXISTS memory_entries_ai AFTER INSERT ON memory_entries BEGIN
+  INSERT INTO memory_fts(entry_id, namespace, title, content, tags)
+  VALUES (new.id, new.namespace, new.title, new.content, new.tags_json);
+END;
+
+CREATE TRIGGER IF NOT EXISTS memory_entries_au AFTER UPDATE ON memory_entries BEGIN
+  DELETE FROM memory_fts WHERE entry_id = old.id;
+  INSERT INTO memory_fts(entry_id, namespace, title, content, tags)
+  VALUES (new.id, new.namespace, new.title, new.content, new.tags_json);
+END;
+
+CREATE TRIGGER IF NOT EXISTS memory_entries_ad AFTER DELETE ON memory_entries BEGIN
+  DELETE FROM memory_fts WHERE entry_id = old.id;
+END;
+
+CREATE TABLE IF NOT EXISTS quota_ledger (
+  id TEXT PRIMARY KEY,
+  provider_id TEXT NOT NULL,
+  date_key TEXT NOT NULL,
+  requests_used INTEGER NOT NULL,
+  daily_request_limit INTEGER NOT NULL,
+  tokens_used INTEGER NOT NULL,
+  daily_token_limit INTEGER NOT NULL,
+  department_tokens_json TEXT NOT NULL,
+  last_error TEXT,
+  rate_limited_until TEXT,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  timestamp TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  details TEXT NOT NULL,
+  prev_hash TEXT NOT NULL,
+  entry_hash TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_tasks_queue_status ON tasks(status, department, updated_at);
+CREATE INDEX IF NOT EXISTS idx_tasks_objective ON tasks(objective_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_quota_provider_date ON quota_ledger(provider_id, date_key);
+CREATE INDEX IF NOT EXISTS idx_memory_namespace ON memory_entries(namespace, trust_level);
+CREATE INDEX IF NOT EXISTS idx_audit_event_actor ON audit_log(event_type, actor_id);
+`;
+
+export class SqliteStorageAdapter {
+  /** @param {string} dbPath */
+  constructor(dbPath = ':memory:') {
+    this.dbPath = dbPath;
+    if (dbPath !== ':memory:') {
+      fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+    }
+    this.db = new DatabaseSync(dbPath);
+    this.db.exec(SCHEMA_SQL);
+    this._cache = null;
+  }
+
+  getPragmas() {
+    const journalMode = this.db.prepare('PRAGMA journal_mode').get();
+    const foreignKeys = this.db.prepare('PRAGMA foreign_keys').get();
+    const busyTimeout = this.db.prepare('PRAGMA busy_timeout').get();
+    return {
+      journal_mode: journalMode?.journal_mode ?? Object.values(journalMode || {})[0],
+      foreign_keys: foreignKeys?.foreign_keys ?? Object.values(foreignKeys || {})[0],
+      busy_timeout: busyTimeout?.timeout ?? Object.values(busyTimeout || {})[0],
+    };
+  }
+
+  async init() {
+    const existingCompany = this.db
+      .prepare('SELECT id FROM company_state WHERE id = ?')
+      .get('singleton');
+    if (!existingCompany) {
+      const bootstrap = await createBootstrapState();
+      await this.saveState(bootstrap);
+    } else {
+      this._cache = this._loadAllFromDb();
+    }
+    return this.getState();
+  }
+
+  _loadAllFromDb() {
+    const c = this.db
+      .prepare('SELECT * FROM company_state WHERE id = ?')
+      .get('singleton');
+
+    const company = {
+      id: 'singleton',
+      companyName: c.company_name,
+      autonomyLevel: c.autonomy_level,
+      emergencyStopped: Boolean(c.emergency_stopped),
+      emergencyReason: c.emergency_reason,
+      degradedOfflineMode: Boolean(c.degraded_offline_mode),
+      activeProvider: c.active_provider,
+      createdAt: c.created_at,
+      updatedAt: c.updated_at,
+    };
+
+    const agents = this.db
+      .prepare('SELECT * FROM agents ORDER BY tier ASC, id ASC')
+      .all()
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        title: r.title,
+        department: r.department,
+        departmentLabel: r.department_label,
+        managerId: r.manager_id,
+        tier: r.tier,
+        status: r.status,
+        activePromptVersion: r.active_prompt_version,
+        manifest: JSON.parse(r.manifest_json),
+        agentCard: JSON.parse(r.agent_card_json),
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+
+    const promptVersions = this.db
+      .prepare('SELECT * FROM agent_prompt_versions ORDER BY agent_id ASC, version ASC')
+      .all()
+      .map((r) => ({
+        id: r.id,
+        agentId: r.agent_id,
+        version: r.version,
+        label: r.label,
+        systemPrompt: r.system_prompt,
+        authoredBy: r.authored_by,
+        createdAt: r.created_at,
+        promptSha256: r.prompt_sha256,
+      }));
+
+    const mcpTools = this.db
+      .prepare('SELECT * FROM mcp_tools ORDER BY name ASC')
+      .all()
+      .map((r) => ({
+        name: r.name,
+        description: r.description,
+        riskCategory: r.risk_category,
+        parametersSchema: JSON.parse(r.parameters_schema_json),
+        schemaSha256: r.schema_sha256,
+        enabled: Boolean(r.enabled),
+        registeredAt: r.registered_at,
+      }));
+
+    const objectives = this.db
+      .prepare('SELECT * FROM objectives ORDER BY created_at DESC')
+      .all()
+      .map((r) => ({
+        id: r.id,
+        idempotencyKey: r.idempotency_key,
+        title: r.title,
+        description: r.description,
+        requestedBy: r.requested_by,
+        priority: r.priority,
+        autonomySnapshot: r.autonomy_snapshot,
+        status: r.status,
+        specSha256: r.spec_sha256,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+
+    const tasks = this.db
+      .prepare('SELECT * FROM tasks ORDER BY created_at ASC')
+      .all()
+      .map((r) => ({
+        id: r.id,
+        objectiveId: r.objective_id,
+        idempotencyKey: r.idempotency_key,
+        title: r.title,
+        description: r.description,
+        department: r.department,
+        assignedAgentId: r.assigned_agent_id,
+        createdByAgentId: r.created_by_agent_id,
+        status: r.status,
+        riskCategory: r.risk_category,
+        tokenBudget: r.token_budget,
+        tokensUsed: r.tokens_used,
+        artifact: r.artifact,
+        artifactSha256: r.artifact_sha256,
+        verificationReceipt: r.verification_receipt_json
+          ? JSON.parse(r.verification_receipt_json)
+          : null,
+        approvalTicketId: r.approval_ticket_id,
+        errorMessage: r.error_message,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+
+    const messages = this.db
+      .prepare('SELECT * FROM messages ORDER BY created_at ASC')
+      .all()
+      .map((r) => ({
+        id: r.id,
+        correlationId: r.correlation_id,
+        fromAgentId: r.from_agent_id,
+        toAgentId: r.to_agent_id,
+        intent: r.intent,
+        payload: r.payload,
+        hopCount: r.hop_count,
+        maxHops: r.max_hops,
+        tokenCost: r.token_cost,
+        status: r.status,
+        createdAt: r.created_at,
+      }));
+
+    const meetings = this.db
+      .prepare('SELECT * FROM meetings ORDER BY created_at DESC')
+      .all()
+      .map((r) => ({
+        id: r.id,
+        type: r.type,
+        title: r.title,
+        snapshot: JSON.parse(r.snapshot_json),
+        briefs: JSON.parse(r.briefs_json),
+        ceoMinutes: r.ceo_minutes,
+        decisions: JSON.parse(r.decisions_json),
+        createdTaskIds: JSON.parse(r.created_task_ids_json),
+        totalTokensUsed: r.total_tokens_used,
+        createdAt: r.created_at,
+      }));
+
+    const approvals = this.db
+      .prepare('SELECT * FROM approvals ORDER BY created_at DESC')
+      .all()
+      .map((r) => ({
+        id: r.id,
+        taskId: r.task_id,
+        objectiveId: r.objective_id,
+        requestedByAgentId: r.requested_by_agent_id,
+        riskCategory: r.risk_category,
+        agentSummary: r.agent_summary,
+        rawActionPreview: r.raw_action_preview,
+        rawPreviewSha256: r.raw_preview_sha256,
+        targetResource: r.target_resource,
+        status: r.status,
+        decidedBy: r.decided_by,
+        decisionNote: r.decision_note,
+        createdAt: r.created_at,
+        decidedAt: r.decided_at,
+      }));
+
+    const memoryEntries = this.db
+      .prepare('SELECT * FROM memory_entries ORDER BY created_at DESC')
+      .all()
+      .map((r) => ({
+        id: r.id,
+        namespace: r.namespace,
+        authorAgentId: r.author_agent_id,
+        title: r.title,
+        content: r.content,
+        trustLevel: r.trust_level,
+        tags: JSON.parse(r.tags_json),
+        expiresAt: r.expires_at,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+
+    const quotaRecords = this.db
+      .prepare('SELECT * FROM quota_ledger ORDER BY id ASC')
+      .all()
+      .map((r) => ({
+        id: r.id,
+        providerId: r.provider_id,
+        dateKey: r.date_key,
+        requestsUsed: r.requests_used,
+        dailyRequestLimit: r.daily_request_limit,
+        tokensUsed: r.tokens_used,
+        dailyTokenLimit: r.daily_token_limit,
+        departmentTokens: JSON.parse(r.department_tokens_json),
+        lastError: r.last_error,
+        rateLimitedUntil: r.rate_limited_until,
+        updatedAt: r.updated_at,
+      }));
+
+    const auditLog = this.db
+      .prepare('SELECT * FROM audit_log ORDER BY seq ASC')
+      .all()
+      .map((r) => ({
+        seq: r.seq,
+        id: r.id,
+        timestamp: r.timestamp,
+        actorId: r.actor_id,
+        eventType: r.event_type,
+        targetId: r.target_id,
+        outcome: r.outcome,
+        details: r.details,
+        prevHash: r.prev_hash,
+        entryHash: r.entry_hash,
+      }));
+
+    return {
+      company,
+      agents,
+      promptVersions,
+      mcpTools,
+      objectives,
+      tasks,
+      messages,
+      meetings,
+      approvals,
+      memoryEntries,
+      quotaRecords,
+      auditLog,
+    };
+  }
+
+  getState() {
+    if (!this._cache) {
+      throw new Error('SqliteStorageAdapter not initialized. Call init() first.');
+    }
+    return this._cache;
+  }
+
+  async saveState(next) {
+    this._cache = next;
+    await this.saveCompany(next.company);
+    for (const a of next.agents) await this.upsertAgent(a);
+    for (const pv of next.promptVersions) await this.addPromptVersion(pv);
+    for (const t of next.mcpTools) await this.upsertMcpTool(t);
+    for (const o of next.objectives) await this.upsertObjective(o);
+    for (const tk of next.tasks) await this.upsertTask(tk);
+    for (const m of next.messages) await this.appendMessage(m);
+    for (const mt of next.meetings) await this.appendMeeting(mt);
+    for (const ap of next.approvals) await this.upsertApproval(ap);
+    for (const mem of next.memoryEntries) await this.upsertMemory(mem);
+    for (const q of next.quotaRecords) await this.upsertQuota(q);
+    for (const aud of next.auditLog) await this.appendAudit(aud);
+    this._cache = this._loadAllFromDb();
+  }
+
+  async saveCompany(company) {
+    this.db
+      .prepare(
+        `INSERT INTO company_state (
+          id, company_name, autonomy_level, emergency_stopped, emergency_reason,
+          degraded_offline_mode, active_provider, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          company_name = excluded.company_name,
+          autonomy_level = excluded.autonomy_level,
+          emergency_stopped = excluded.emergency_stopped,
+          emergency_reason = excluded.emergency_reason,
+          degraded_offline_mode = excluded.degraded_offline_mode,
+          active_provider = excluded.active_provider,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        company.id,
+        company.companyName,
+        company.autonomyLevel,
+        company.emergencyStopped ? 1 : 0,
+        company.emergencyReason,
+        company.degradedOfflineMode ? 1 : 0,
+        company.activeProvider,
+        company.createdAt,
+        company.updatedAt,
+      );
+    if (this._cache) this._cache.company = company;
+  }
+
+  async upsertAgent(agent) {
+    this.db
+      .prepare(
+        `INSERT INTO agents (
+          id, name, title, department, department_label, manager_id, tier, status,
+          active_prompt_version, manifest_json, agent_card_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          status = excluded.status,
+          active_prompt_version = excluded.active_prompt_version,
+          manifest_json = excluded.manifest_json,
+          agent_card_json = excluded.agent_card_json,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        agent.id,
+        agent.name,
+        agent.title,
+        agent.department,
+        agent.departmentLabel,
+        agent.managerId,
+        agent.tier,
+        agent.status,
+        agent.activePromptVersion,
+        JSON.stringify(agent.manifest),
+        JSON.stringify(agent.agentCard),
+        agent.createdAt,
+        agent.updatedAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.agents.findIndex((a) => a.id === agent.id);
+      if (idx >= 0) this._cache.agents[idx] = agent;
+      else this._cache.agents.push(agent);
+    }
+  }
+
+  async addPromptVersion(pv) {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO agent_prompt_versions (
+          id, agent_id, version, label, system_prompt, authored_by, created_at, prompt_sha256
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        pv.id,
+        pv.agentId,
+        pv.version,
+        pv.label,
+        pv.systemPrompt,
+        pv.authoredBy,
+        pv.createdAt,
+        pv.promptSha256,
+      );
+    if (this._cache && !this._cache.promptVersions.some((p) => p.id === pv.id)) {
+      this._cache.promptVersions.push(pv);
+    }
+  }
+
+  async upsertMcpTool(tool) {
+    this.db
+      .prepare(
+        `INSERT INTO mcp_tools (
+          name, description, risk_category, parameters_schema_json, schema_sha256, enabled, registered_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(name) DO UPDATE SET
+          description = excluded.description,
+          risk_category = excluded.risk_category,
+          parameters_schema_json = excluded.parameters_schema_json,
+          schema_sha256 = excluded.schema_sha256,
+          enabled = excluded.enabled`,
+      )
+      .run(
+        tool.name,
+        tool.description,
+        tool.riskCategory,
+        JSON.stringify(tool.parametersSchema),
+        tool.schemaSha256,
+        tool.enabled ? 1 : 0,
+        tool.registeredAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.mcpTools.findIndex((t) => t.name === tool.name);
+      if (idx >= 0) this._cache.mcpTools[idx] = tool;
+      else this._cache.mcpTools.push(tool);
+    }
+  }
+
+  async upsertObjective(obj) {
+    this.db
+      .prepare(
+        `INSERT INTO objectives (
+          id, idempotency_key, title, description, requested_by, priority,
+          autonomy_snapshot, status, spec_sha256, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          status = excluded.status,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        obj.id,
+        obj.idempotencyKey,
+        obj.title,
+        obj.description,
+        obj.requestedBy,
+        obj.priority,
+        obj.autonomySnapshot,
+        obj.status,
+        obj.specSha256,
+        obj.createdAt,
+        obj.updatedAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.objectives.findIndex((o) => o.id === obj.id);
+      if (idx >= 0) this._cache.objectives[idx] = obj;
+      else this._cache.objectives.unshift(obj);
+    }
+  }
+
+  async upsertTask(task) {
+    this.db
+      .prepare(
+        `INSERT INTO tasks (
+          id, objective_id, idempotency_key, title, description, department,
+          assigned_agent_id, created_by_agent_id, status, risk_category,
+          token_budget, tokens_used, artifact, artifact_sha256,
+          verification_receipt_json, approval_ticket_id, error_message,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          status = excluded.status,
+          tokens_used = excluded.tokens_used,
+          artifact = excluded.artifact,
+          artifact_sha256 = excluded.artifact_sha256,
+          verification_receipt_json = excluded.verification_receipt_json,
+          approval_ticket_id = excluded.approval_ticket_id,
+          error_message = excluded.error_message,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        task.id,
+        task.objectiveId,
+        task.idempotencyKey,
+        task.title,
+        task.description,
+        task.department,
+        task.assignedAgentId,
+        task.createdByAgentId,
+        task.status,
+        task.riskCategory,
+        task.tokenBudget,
+        task.tokensUsed,
+        task.artifact,
+        task.artifactSha256,
+        task.verificationReceipt ? JSON.stringify(task.verificationReceipt) : null,
+        task.approvalTicketId,
+        task.errorMessage,
+        task.createdAt,
+        task.updatedAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.tasks.findIndex((t) => t.id === task.id);
+      if (idx >= 0) this._cache.tasks[idx] = task;
+      else this._cache.tasks.push(task);
+    }
+  }
+
+  async appendMessage(msg) {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO messages (
+          id, correlation_id, from_agent_id, to_agent_id, intent, payload,
+          hop_count, max_hops, token_cost, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        msg.id,
+        msg.correlationId,
+        msg.fromAgentId,
+        msg.toAgentId,
+        msg.intent,
+        msg.payload,
+        msg.hopCount,
+        msg.maxHops,
+        msg.tokenCost,
+        msg.status,
+        msg.createdAt,
+      );
+    if (this._cache && !this._cache.messages.some((m) => m.id === msg.id)) {
+      this._cache.messages.push(msg);
+    }
+  }
+
+  async appendMeeting(meeting) {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO meetings (
+          id, type, title, snapshot_json, briefs_json, ceo_minutes,
+          decisions_json, created_task_ids_json, total_tokens_used, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        meeting.id,
+        meeting.type,
+        meeting.title,
+        JSON.stringify(meeting.snapshot),
+        JSON.stringify(meeting.briefs),
+        meeting.ceoMinutes,
+        JSON.stringify(meeting.decisions),
+        JSON.stringify(meeting.createdTaskIds),
+        meeting.totalTokensUsed,
+        meeting.createdAt,
+      );
+    if (this._cache && !this._cache.meetings.some((m) => m.id === meeting.id)) {
+      this._cache.meetings.unshift(meeting);
+    }
+  }
+
+  async upsertApproval(ticket) {
+    this.db
+      .prepare(
+        `INSERT INTO approvals (
+          id, task_id, objective_id, requested_by_agent_id, risk_category,
+          agent_summary, raw_action_preview, raw_preview_sha256, target_resource,
+          status, decided_by, decision_note, created_at, decided_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          status = excluded.status,
+          decided_by = excluded.decided_by,
+          decision_note = excluded.decision_note,
+          decided_at = excluded.decided_at`,
+      )
+      .run(
+        ticket.id,
+        ticket.taskId,
+        ticket.objectiveId,
+        ticket.requestedByAgentId,
+        ticket.riskCategory,
+        ticket.agentSummary,
+        ticket.rawActionPreview,
+        ticket.rawPreviewSha256,
+        ticket.targetResource,
+        ticket.status,
+        ticket.decidedBy,
+        ticket.decisionNote,
+        ticket.createdAt,
+        ticket.decidedAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.approvals.findIndex((a) => a.id === ticket.id);
+      if (idx >= 0) this._cache.approvals[idx] = ticket;
+      else this._cache.approvals.unshift(ticket);
+    }
+  }
+
+  async upsertMemory(entry) {
+    this.db
+      .prepare(
+        `INSERT INTO memory_entries (
+          id, namespace, author_agent_id, title, content, trust_level,
+          tags_json, expires_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          title = excluded.title,
+          content = excluded.content,
+          trust_level = excluded.trust_level,
+          tags_json = excluded.tags_json,
+          expires_at = excluded.expires_at,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        entry.id,
+        entry.namespace,
+        entry.authorAgentId,
+        entry.title,
+        entry.content,
+        entry.trustLevel,
+        JSON.stringify(entry.tags),
+        entry.expiresAt,
+        entry.createdAt,
+        entry.updatedAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.memoryEntries.findIndex((m) => m.id === entry.id);
+      if (idx >= 0) this._cache.memoryEntries[idx] = entry;
+      else this._cache.memoryEntries.unshift(entry);
+    }
+  }
+
+  deleteMemory(id) {
+    this.db.prepare('DELETE FROM memory_entries WHERE id = ?').run(id);
+    if (this._cache) {
+      this._cache.memoryEntries = this._cache.memoryEntries.filter(
+        (m) => m.id !== id,
+      );
+    }
+  }
+
+  searchMemory(query) {
+    const clean = query.trim().replace(/["'*]/g, '');
+    if (!clean) return [...this.getState().memoryEntries];
+    const rows = this.db
+      .prepare(
+        `SELECT m.* FROM memory_fts f
+         JOIN memory_entries m ON m.id = f.entry_id
+         WHERE memory_fts MATCH ?
+         ORDER BY bm25(memory_fts) ASC`,
+      )
+      .all(clean);
+    return rows.map((r) => ({
+      id: r.id,
+      namespace: r.namespace,
+      authorAgentId: r.author_agent_id,
+      title: r.title,
+      content: r.content,
+      trustLevel: r.trust_level,
+      tags: JSON.parse(r.tags_json),
+      expiresAt: r.expires_at,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  async upsertQuota(quota) {
+    this.db
+      .prepare(
+        `INSERT INTO quota_ledger (
+          id, provider_id, date_key, requests_used, daily_request_limit,
+          tokens_used, daily_token_limit, department_tokens_json,
+          last_error, rate_limited_until, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          requests_used = excluded.requests_used,
+          tokens_used = excluded.tokens_used,
+          department_tokens_json = excluded.department_tokens_json,
+          last_error = excluded.last_error,
+          rate_limited_until = excluded.rate_limited_until,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        quota.id,
+        quota.providerId,
+        quota.dateKey,
+        quota.requestsUsed,
+        quota.dailyRequestLimit,
+        quota.tokensUsed,
+        quota.dailyTokenLimit,
+        JSON.stringify(quota.departmentTokens),
+        quota.lastError,
+        quota.rateLimitedUntil,
+        quota.updatedAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.quotaRecords.findIndex((q) => q.id === quota.id);
+      if (idx >= 0) this._cache.quotaRecords[idx] = quota;
+      else this._cache.quotaRecords.push(quota);
+    }
+  }
+
+  async appendAudit(entry) {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO audit_log (
+          seq, id, timestamp, actor_id, event_type, target_id,
+          outcome, details, prev_hash, entry_hash
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        entry.seq,
+        entry.id,
+        entry.timestamp,
+        entry.actorId,
+        entry.eventType,
+        entry.targetId,
+        entry.outcome,
+        entry.details,
+        entry.prevHash,
+        entry.entryHash,
+      );
+    if (this._cache && !this._cache.auditLog.some((a) => a.seq === entry.seq)) {
+      this._cache.auditLog.push(entry);
+    }
+  }
+
+  /**
+   * Reloads fresh audit_log rows directly from SQLite (used for tamper verification).
+   */
+  readAuditLogFromDisk() {
+    return this.db
+      .prepare('SELECT * FROM audit_log ORDER BY seq ASC')
+      .all()
+      .map((r) => ({
+        seq: r.seq,
+        id: r.id,
+        timestamp: r.timestamp,
+        actorId: r.actor_id,
+        eventType: r.event_type,
+        targetId: r.target_id,
+        outcome: r.outcome,
+        details: r.details,
+        prevHash: r.prev_hash,
+        entryHash: r.entry_hash,
+      }));
+  }
+
+  /**
+   * Online backup using SQLite `VACUUM INTO` + AES-256-GCM encryption via `node:crypto`.
+   * File format: [16-byte salt][12-byte iv][16-byte authTag][ciphertext]
+   */
+  createEncryptedBackup(outputEncPath, passphrase) {
+    const resolvedOut = path.resolve(outputEncPath);
+    fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
+    const tempSnapshot = `${resolvedOut}.tmp.sqlite`;
+    if (fs.existsSync(tempSnapshot)) fs.unlinkSync(tempSnapshot);
+
+    const escapedPath = tempSnapshot.replace(/'/g, "''");
+    this.db.exec(`VACUUM INTO '${escapedPath}'`);
+
+    try {
+      const plaintext = fs.readFileSync(tempSnapshot);
+      const salt = crypto.randomBytes(16);
+      const iv = crypto.randomBytes(12);
+      const key = crypto.scryptSync(passphrase, salt, 32);
+      const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+      const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+      const authTag = cipher.getAuthTag();
+      const bundle = Buffer.concat([salt, iv, authTag, encrypted]);
+      fs.writeFileSync(resolvedOut, bundle);
+      const sha256 = crypto.createHash('sha256').update(bundle).digest('hex');
+      return {
+        path: resolvedOut,
+        bytes: bundle.length,
+        sha256,
+        algorithm: 'aes-256-gcm',
+      };
+    } finally {
+      if (fs.existsSync(tempSnapshot)) fs.unlinkSync(tempSnapshot);
+    }
+  }
+
+  static decryptBackup(encryptedPath, passphrase) {
+    const bundle = fs.readFileSync(path.resolve(encryptedPath));
+    const salt = bundle.subarray(0, 16);
+    const iv = bundle.subarray(16, 28);
+    const authTag = bundle.subarray(28, 44);
+    const ciphertext = bundle.subarray(44);
+    const key = crypto.scryptSync(passphrase, salt, 32);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(authTag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  }
+
+  async reset() {
+    this.db.exec(`
+      DELETE FROM approvals;
+      DELETE FROM tasks;
+      DELETE FROM objectives;
+      DELETE FROM messages;
+      DELETE FROM meetings;
+      DELETE FROM memory_entries;
+      DELETE FROM quota_ledger;
+      DELETE FROM audit_log;
+      DELETE FROM agent_prompt_versions;
+      DELETE FROM agents;
+      DELETE FROM mcp_tools;
+      DELETE FROM company_state;
+    `);
+    const fresh = await createBootstrapState();
+    await this.saveState(fresh);
+    return this.getState();
+  }
+
+  close() {
+    this.db.close();
+  }
+}

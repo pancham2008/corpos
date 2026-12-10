@@ -1,0 +1,350 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState } from 'react';
+import {
+  CalendarClock,
+  CheckSquare,
+  LayoutDashboard,
+  ListChecks,
+  Network,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
+import { ApprovalCenterView } from './components/ApprovalCenterView.tsx';
+import { MeetingsView } from './components/MeetingsView.tsx';
+import { ObjectivesTasksView } from './components/ObjectivesTasksView.tsx';
+import { OrgAgentsView } from './components/OrgAgentsView.tsx';
+import { OverviewView } from './components/OverviewView.tsx';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { SecurityAuditView } from './components/SecurityAuditView.tsx';
+import { useCorpOS } from './hooks/useCorpOS.ts';
+
+type TabId =
+  | 'overview'
+  | 'agents'
+  | 'objectives'
+  | 'approvals'
+  | 'meetings'
+  | 'security';
+
+const NAV_ITEMS: ReadonlyArray<{
+  id: TabId;
+  label: string;
+  shortLabel: string;
+  title: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  {
+    id: 'overview',
+    label: 'Command Overview',
+    shortLabel: 'Overview',
+    title: 'Command Overview',
+    icon: LayoutDashboard,
+  },
+  {
+    id: 'agents',
+    label: 'Org & Agents',
+    shortLabel: 'Agents',
+    title: 'Organization & Agent Roster',
+    icon: Network,
+  },
+  {
+    id: 'objectives',
+    label: 'Objectives & Tasks',
+    shortLabel: 'Tasks',
+    title: 'Objectives & Deterministic Pipeline',
+    icon: ListChecks,
+  },
+  {
+    id: 'approvals',
+    label: 'Approval Center',
+    shortLabel: 'Approvals',
+    title: 'Anti-Spoofing Approval Center',
+    icon: CheckSquare,
+  },
+  {
+    id: 'meetings',
+    label: 'Blackboard Meetings',
+    shortLabel: 'Meetings',
+    title: 'Blackboard Meetings',
+    icon: CalendarClock,
+  },
+  {
+    id: 'security',
+    label: 'Security & Audit',
+    shortLabel: 'Security',
+    title: 'Security & SHA-256 Audit Center',
+    icon: ShieldCheck,
+  },
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const corp = useCorpOS();
+
+  if (!corp.ready || !corp.state || !corp.chainStatus) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#090D16] p-6 text-slate-300">
+        <div className="w-full max-w-sm rounded-xl border border-slate-800 bg-[#0F1624] p-6">
+          <div className="text-base font-semibold text-slate-100">
+            Initializing CorpOS v1.0.0
+          </div>
+          <p className="mt-2 text-xs text-slate-400">
+            Verifying signed agent capability manifests, MCP tool hashes, and
+            SHA-256 audit chain...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const pendingApprovals = corp.state.approvals.filter(
+    (a) => a.status === 'PENDING',
+  ).length;
+  const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
+
+  return (
+    <div className="min-h-screen bg-[#090D16] text-[#E2E8F0]">
+      <div className="flex min-h-screen">
+        {/* Desktop Sidebar (256px) */}
+        <aside className="hidden w-64 shrink-0 flex-col justify-between border-r border-slate-800 bg-[#0B111D] lg:flex">
+          <div>
+            <div className="flex h-14 items-center border-b border-slate-800 px-6">
+              <span className="font-display text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap">
+                CorpOS
+              </span>
+            </div>
+
+            <nav aria-label="Primary Sidebar Navigation" className="space-y-1 p-3">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => setActiveTab(item.id)}
+                    className={`flex min-h-[42px] w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap ${
+                      isActive
+                        ? 'bg-slate-800/80 text-slate-100'
+                        : 'text-slate-400 hover:bg-slate-800/40 hover:text-slate-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${
+                          isActive ? 'text-sky-400' : 'text-slate-500'
+                        }`}
+                      />
+                      <span>{item.label}</span>
+                    </span>
+                    {item.id === 'approvals' && pendingApprovals > 0 && (
+                      <span className="font-mono text-xs font-semibold tabular-nums text-amber-400">
+                        {pendingApprovals}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          <div className="border-t border-slate-800 p-4 text-xs">
+            <div className="flex items-center justify-between text-slate-400">
+              <span>Autonomy</span>
+              <span className="font-mono tabular-nums text-slate-200">
+                Level {corp.state.company.autonomyLevel}
+              </span>
+            </div>
+            <div className="mt-1.5 flex items-center justify-between text-slate-400">
+              <span>Audit Chain</span>
+              <span
+                className={`font-mono ${
+                  corp.chainStatus.valid ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {corp.chainStatus.valid ? 'Verified' : 'Tampered'}
+              </span>
+            </div>
+            <div className="mt-1.5 flex items-center justify-between text-slate-400">
+              <span>Runtime Cost</span>
+              <span className="font-mono tabular-nums text-emerald-400">
+                ₹0 / mo
+              </span>
+            </div>
+          </div>
+        </aside>
+
+        {/* Main Viewport Column */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Compact Top Header (52px on mobile, 56px on desktop) */}
+          <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between gap-4 border-b border-slate-800 bg-[#090D16]/95 px-4 backdrop-blur-md lg:h-14 lg:px-8">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="font-display text-base font-bold tracking-tight text-slate-100 whitespace-nowrap lg:hidden">
+                CorpOS
+              </span>
+              <span
+                aria-hidden="true"
+                className="text-slate-600 lg:hidden"
+              >
+                /
+              </span>
+              <h1 className="truncate text-sm font-semibold text-slate-100 lg:text-base">
+                {activeNav.title}
+              </h1>
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              <PWAInstallButton />
+              <button
+                type="button"
+                disabled={corp.busy}
+                onClick={() => corp.toggleKillSwitch()}
+                aria-label={
+                  corp.state.company.emergencyStopped
+                    ? 'Resume operations'
+                    : 'Engage emergency kill switch'
+                }
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${
+                  corp.state.company.emergencyStopped
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                    : 'border border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
+                }`}
+              >
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {corp.state.company.emergencyStopped
+                    ? 'Resume Ops'
+                    : 'Kill Switch'}
+                </span>
+              </button>
+            </div>
+          </header>
+
+          {/* Runtime Error Banner */}
+          {corp.error && (
+            <div
+              role="alert"
+              className="mx-4 mt-4 flex items-center justify-between gap-3 rounded-lg border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-xs text-rose-200 lg:mx-8"
+            >
+              <span>{corp.error}</span>
+              <button
+                type="button"
+                onClick={corp.clearError}
+                className="font-semibold text-rose-300 hover:text-white whitespace-nowrap"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* Scrollable Main Content */}
+          <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-24 pt-6 lg:px-8 lg:pb-12">
+            {activeTab === 'overview' && (
+              <OverviewView
+                state={corp.state}
+                chainStatus={corp.chainStatus}
+                byokConfig={corp.byokConfig}
+                busy={corp.busy}
+                onSetAutonomy={corp.setAutonomyLevel}
+                onToggleKillSwitch={corp.toggleKillSwitch}
+                onUpdateByok={corp.updateByokConfig}
+                onNavigate={setActiveTab}
+                onReset={corp.resetWorkspace}
+              />
+            )}
+
+            {activeTab === 'agents' && (
+              <OrgAgentsView
+                state={corp.state}
+                busy={corp.busy}
+                onSetAgentStatus={corp.setAgentStatus}
+                onRollbackPrompt={corp.rollbackAgentPrompt}
+              />
+            )}
+
+            {activeTab === 'objectives' && (
+              <ObjectivesTasksView
+                state={corp.state}
+                busy={corp.busy}
+                onSubmitObjective={corp.submitObjective}
+                onTestSelfVerify={corp.testSelfVerificationBlock}
+                onGoToApprovals={() => setActiveTab('approvals')}
+              />
+            )}
+
+            {activeTab === 'approvals' && (
+              <ApprovalCenterView
+                state={corp.state}
+                busy={corp.busy}
+                onDecide={corp.decideApproval}
+                onGoToObjectives={() => setActiveTab('objectives')}
+              />
+            )}
+
+            {activeTab === 'meetings' && (
+              <MeetingsView
+                state={corp.state}
+                busy={corp.busy}
+                onRunMeeting={corp.runMeeting}
+                onGoToTasks={() => setActiveTab('objectives')}
+              />
+            )}
+
+            {activeTab === 'security' && (
+              <SecurityAuditView
+                state={corp.state}
+                chainStatus={corp.chainStatus}
+                owaspMatrix={corp.owaspMatrix}
+                tamperSimulated={corp.tamperSimulated}
+                onVerifyChain={corp.verifyAuditNow}
+                onSimulateTamperToggle={corp.simulateAuditTamperToggle}
+                onRunSecretScanner={corp.runSecretScanner}
+              />
+            )}
+          </main>
+        </div>
+      </div>
+
+      {/* Mobile Fixed Bottom Navigation (60px height; 52 + 60 = 112px <= 13.3% of 844px mobile viewport) */}
+      <nav
+        aria-label="Mobile Bottom Navigation"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-800 bg-[#0B111D]/95 backdrop-blur-md pb-safe lg:hidden"
+      >
+        <div className="grid h-[60px] grid-cols-6 items-center">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => setActiveTab(item.id)}
+                className={`relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 px-1 ${
+                  isActive ? 'text-sky-400' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Icon className="h-[18px] w-[18px]" />
+                <span className="text-[10px] font-medium tracking-tight whitespace-nowrap">
+                  {item.shortLabel}
+                </span>
+                {item.id === 'approvals' && pendingApprovals > 0 && (
+                  <span className="absolute right-2 top-1 font-mono text-[10px] font-bold tabular-nums text-amber-400">
+                    {pendingApprovals}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <OfflineIndicator />
+    </div>
+  );
+}

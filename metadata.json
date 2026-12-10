@@ -1,0 +1,6 @@
+{
+  "name": "CorpOS — Autonomous AI Corporation OS",
+  "description": "Local-first, zero-cost deterministic multi-agent Corporation OS with OWASP ASI01–ASI10 security controls, SHA-256 audit chains, and mobile-first command center.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

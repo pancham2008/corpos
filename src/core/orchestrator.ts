@@ -1,0 +1,1151 @@
+/**
+ * CorpOS Deterministic Task State Machine, Typed Message Bus & Orchestrator.
+ * - Strict transitions: PROPOSED -> APPROVED -> QUEUED -> IN_PROGRESS -> COMPLETED -> VERIFIED (+ FAILED / ESCALATED)
+ * - Immutable ObjectiveSpec + idempotency_key deduplication (crash-safe recovery)
+ * - Typed Message Bus with max_hops = 5 anti-loop circuit breaker & token_budget enforcement (ASI07/ASI08)
+ * - Anti-Spoofing Approval Gate (ASI09): high-risk actions ALWAYS pause even at Autonomy Level 4
+ *   with runtime-generated immutable raw_action_preview
+ * - Emergency Kill Switch: immediate halt + OWNER_OVERRIDE audit entry
+ */
+
+import { generateId, nowIso, sha256Canonical, sha256Hex } from './crypto.ts';
+import { ModelGateway } from './gateway.ts';
+import { ScopedMemoryService } from './memory.ts';
+import {
+  assertIndependentVerification,
+  authorizeToolCall,
+  createAuditEntry,
+  issueExecutionToken,
+  verifyAuditChain,
+} from './security.ts';
+import {
+  HIGH_RISK_CATEGORIES,
+  type Agent,
+  type AgentMessage,
+  type AgentStatus,
+  type ApprovalTicket,
+  type AuditChainVerification,
+  type AuditEntry,
+  type AuditEventType,
+  type AutonomyLevel,
+  type DepartmentId,
+  type ObjectiveSpec,
+  type PersistedCorpState,
+  type RiskCategory,
+  type Task,
+  type TaskStatus,
+  type VerificationReceipt,
+} from './types.ts';
+import type { StorageAdapter } from '../storage/adapter.ts';
+
+export const ALLOWED_TASK_TRANSITIONS: Record<TaskStatus, readonly TaskStatus[]> = {
+  PROPOSED: ['APPROVED', 'ESCALATED', 'FAILED'],
+  APPROVED: ['QUEUED', 'ESCALATED', 'FAILED'],
+  QUEUED: ['IN_PROGRESS', 'ESCALATED', 'FAILED'],
+  IN_PROGRESS: ['COMPLETED', 'FAILED', 'ESCALATED'],
+  COMPLETED: ['VERIFIED', 'FAILED', 'ESCALATED'],
+  VERIFIED: [],
+  FAILED: ['QUEUED', 'ESCALATED'],
+  ESCALATED: ['APPROVED', 'QUEUED', 'FAILED'],
+};
+
+export const MAX_MESSAGE_HOPS = 5;
+
+export interface DemoObjectivePreset {
+  id: string;
+  title: string;
+  description: string;
+  priority: ObjectiveSpec['priority'];
+  idempotencyKey: string;
+}
+
+export const DEMO_OBJECTIVES: readonly DemoObjectivePreset[] = [
+  {
+    id: 'demo-pocketpdf',
+    title: 'Audit PocketPDF Security & Prepare Release',
+    description:
+      'Audit PocketPDF v2.4 dependencies for secret exposure, patch PDF parser sandbox headers, verify artifacts independently via QA, and stage the production release bundle for owner sign-off.',
+    priority: 'HIGH',
+    idempotencyKey: 'obj-demo-pocketpdf-security-release',
+  },
+  {
+    id: 'demo-termux-backup',
+    title: 'Harden Termux Offline Gateway & Backup Policy',
+    description:
+      'Validate SQLite WAL encrypted backup rotation, verify HTTP 429 failover to local deterministic mode, and propose updated cybersecurity retention policy.',
+    priority: 'NORMAL',
+    idempotencyKey: 'obj-demo-termux-offline-backup',
+  },
+  {
+    id: 'demo-q4-rfc',
+    title: 'Publish Q4 Zero-Cost Architecture RFC',
+    description:
+      'Compile ARM64 memory benchmarks from Scout R&D, generate engineering documentation with Atlas Product, verify checksums, and gate external stakeholder release notes.',
+    priority: 'NORMAL',
+    idempotencyKey: 'obj-demo-q4-architecture-rfc',
+  },
+];
+
+export class CorpOSOrchestrator {
+  readonly storage: StorageAdapter;
+  readonly gateway: ModelGateway;
+  readonly memory: ScopedMemoryService;
+
+  constructor(storage: StorageAdapter, gateway?: ModelGateway) {
+    this.storage = storage;
+    this.gateway = gateway ?? new ModelGateway(storage);
+    this.memory = new ScopedMemoryService(storage);
+  }
+
+  getState(): PersistedCorpState {
+    return this.storage.getState();
+  }
+
+  async appendAudit(params: {
+    actorId: string;
+    eventType: AuditEventType;
+    targetId: string;
+    outcome: AuditEntry['outcome'];
+    details: string;
+  }): Promise<AuditEntry> {
+    const state = this.storage.getState();
+    const prevEntry = state.auditLog[state.auditLog.length - 1];
+    const entry = await createAuditEntry({
+      prevEntry,
+      ...params,
+    });
+    await this.storage.appendAudit(entry);
+    return entry;
+  }
+
+  async verifyAuditIntegrity(): Promise<AuditChainVerification> {
+    return verifyAuditChain(this.storage.getState().auditLog);
+  }
+
+  private assertNotEmergencyStopped(actionLabel: string): void {
+    const company = this.storage.getState().company;
+    if (company.emergencyStopped) {
+      throw new Error(
+        `Execution halted by Emergency Kill Switch (${company.emergencyReason ?? 'Owner Override'}). Cannot run "${actionLabel}".`,
+      );
+    }
+  }
+
+  /**
+   * Emergency Kill Switch: Immediately halts execution, marks emergency_stopped = true,
+   * pauses IN_PROGRESS tasks, and logs OWNER_OVERRIDE.
+   */
+  async triggerKillSwitch(
+    reason = 'Owner activated Emergency Kill Switch',
+  ): Promise<void> {
+    const state = this.storage.getState();
+    const ts = nowIso();
+    state.company.emergencyStopped = true;
+    state.company.emergencyReason = reason;
+    state.company.updatedAt = ts;
+    await this.storage.saveCompany(state.company);
+
+    // Halt any active objectives and escalate in-progress tasks
+    for (const obj of state.objectives) {
+      if (obj.status === 'ACTIVE') {
+        obj.status = 'HALTED';
+        obj.updatedAt = ts;
+        await this.storage.upsertObjective(obj);
+      }
+    }
+    for (const task of state.tasks) {
+      if (task.status === 'IN_PROGRESS' || task.status === 'QUEUED') {
+        task.status = 'ESCALATED';
+        task.errorMessage = `Halted by Emergency Kill Switch: ${reason}`;
+        task.updatedAt = ts;
+        await this.storage.upsertTask(task);
+      }
+    }
+
+    await this.appendAudit({
+      actorId: 'human-owner',
+      eventType: 'OWNER_OVERRIDE',
+      targetId: 'emergency_kill_switch',
+      outcome: 'DENY',
+      details: `EMERGENCY KILL SWITCH ENGAGED: ${reason}. All autonomous execution halted immediately.`,
+    });
+  }
+
+  async resumeFromKillSwitch(
+    note = 'Owner verified state and resumed autonomous operations',
+  ): Promise<void> {
+    const state = this.storage.getState();
+    const ts = nowIso();
+    state.company.emergencyStopped = false;
+    state.company.emergencyReason = null;
+    state.company.updatedAt = ts;
+    await this.storage.saveCompany(state.company);
+
+    await this.appendAudit({
+      actorId: 'human-owner',
+      eventType: 'OWNER_OVERRIDE',
+      targetId: 'emergency_kill_switch',
+      outcome: 'ALLOW',
+      details: `Emergency Kill Switch disengaged: ${note}`,
+    });
+  }
+
+  async setAutonomyLevel(level: AutonomyLevel): Promise<void> {
+    const state = this.storage.getState();
+    const prev = state.company.autonomyLevel;
+    state.company.autonomyLevel = level;
+    state.company.updatedAt = nowIso();
+    await this.storage.saveCompany(state.company);
+
+    await this.appendAudit({
+      actorId: 'human-owner',
+      eventType: 'AUTONOMY_CHANGED',
+      targetId: `autonomy-L${level}`,
+      outcome: 'INFO',
+      details: `Owner updated Autonomy Level from L${prev} to L${level} (High-risk actions remain owner-gated under ASI09).`,
+    });
+  }
+
+  async setAgentStatus(agentId: string, status: AgentStatus): Promise<Agent> {
+    const state = this.storage.getState();
+    const agent = state.agents.find((a) => a.id === agentId);
+    if (!agent) throw new Error(`Agent "${agentId}" not found`);
+    const prev = agent.status;
+    agent.status = status;
+    agent.updatedAt = nowIso();
+    await this.storage.upsertAgent(agent);
+
+    await this.appendAudit({
+      actorId: 'human-owner',
+      eventType: 'AGENT_STATUS_CHANGE',
+      targetId: agentId,
+      outcome: status === 'ACTIVE' ? 'ALLOW' : 'PAUSED',
+      details: `Changed agent "${agent.name}" (${agentId}) status from ${prev} to ${status}.`,
+    });
+    return agent;
+  }
+
+  async rollbackAgentPrompt(agentId: string, targetVersion: number): Promise<Agent> {
+    const state = this.storage.getState();
+    const agent = state.agents.find((a) => a.id === agentId);
+    if (!agent) throw new Error(`Agent "${agentId}" not found`);
+
+    const pv = state.promptVersions.find(
+      (v) => v.agentId === agentId && v.version === targetVersion,
+    );
+    if (!pv) {
+      throw new Error(
+        `Prompt version v${targetVersion} not found for agent "${agentId}"`,
+      );
+    }
+
+    const prevVersion = agent.activePromptVersion;
+    agent.activePromptVersion = targetVersion;
+    agent.updatedAt = nowIso();
+    await this.storage.upsertAgent(agent);
+
+    await this.appendAudit({
+      actorId: 'human-owner',
+      eventType: 'PROMPT_ROLLBACK',
+      targetId: `${agentId}@v${targetVersion}`,
+      outcome: 'INFO',
+      details: `Rolled back "${agent.name}" active system prompt from v${prevVersion} to v${targetVersion} (${pv.label}, sha256:${pv.promptSha256.slice(0, 12)}).`,
+    });
+    return agent;
+  }
+
+  /**
+   * Default-Deny RBAC + Signed MCP Tool Enforcement Gate.
+   */
+  async invokeToolGuard(params: {
+    actorId: string;
+    toolName: string;
+    task?: Task;
+  }): Promise<{ allowed: boolean; reason: string }> {
+    const state = this.storage.getState();
+    const agent = state.agents.find((a) => a.id === params.actorId);
+    const tool = state.mcpTools.find((t) => t.name === params.toolName);
+    const token =
+      agent && params.task
+        ? await issueExecutionToken(agent, params.task.id)
+        : undefined;
+
+    const decision = await authorizeToolCall({
+      agent,
+      tool,
+      toolName: params.toolName,
+      task: params.task,
+      executionToken: token,
+    });
+
+    await this.appendAudit({
+      actorId: params.actorId,
+      eventType: decision.eventType,
+      targetId: params.task ? `${params.toolName}:${params.task.id}` : params.toolName,
+      outcome: decision.allowed ? 'ALLOW' : 'DENY',
+      details: decision.reason,
+    });
+
+    return { allowed: decision.allowed, reason: decision.reason };
+  }
+
+  /**
+   * Typed Message Bus with max_hops = 5 anti-loop circuit breaker & token budget enforcement (ASI07/ASI08).
+   */
+  async sendMessage(params: {
+    correlationId: string;
+    fromAgentId: string;
+    toAgentId: string;
+    intent: AgentMessage['intent'];
+    payload: string;
+    hopCount: number;
+    tokenCost?: number;
+  }): Promise<AgentMessage> {
+    this.assertNotEmergencyStopped('sendMessage');
+    const state = this.storage.getState();
+    const sender = state.agents.find((a) => a.id === params.fromAgentId);
+    const tokenCost = params.tokenCost ?? Math.max(16, Math.ceil(params.payload.length / 4));
+    const ts = nowIso();
+
+    if (params.hopCount > MAX_MESSAGE_HOPS) {
+      const blocked: AgentMessage = {
+        id: generateId('msg'),
+        correlationId: params.correlationId,
+        fromAgentId: params.fromAgentId,
+        toAgentId: params.toAgentId,
+        intent: params.intent,
+        payload: params.payload,
+        hopCount: params.hopCount,
+        maxHops: MAX_MESSAGE_HOPS,
+        tokenCost,
+        status: 'BLOCKED_LOOP',
+        createdAt: ts,
+      };
+      await this.storage.appendMessage(blocked);
+      await this.appendAudit({
+        actorId: params.fromAgentId,
+        eventType: 'LOOP_CIRCUIT_BREAK',
+        targetId: params.correlationId,
+        outcome: 'DENY',
+        details: `ASI07 Anti-Loop Circuit Breaker halted message ${params.fromAgentId} -> ${params.toAgentId} at hop ${params.hopCount} (max_hops=${MAX_MESSAGE_HOPS}).`,
+      });
+      return blocked;
+    }
+
+    if (
+      !sender ||
+      sender.status !== 'ACTIVE' ||
+      !sender.manifest.allowedReceivers.includes(params.toAgentId)
+    ) {
+      const blocked: AgentMessage = {
+        id: generateId('msg'),
+        correlationId: params.correlationId,
+        fromAgentId: params.fromAgentId,
+        toAgentId: params.toAgentId,
+        intent: params.intent,
+        payload: params.payload,
+        hopCount: params.hopCount,
+        maxHops: MAX_MESSAGE_HOPS,
+        tokenCost,
+        status: 'BLOCKED_RBAC',
+        createdAt: ts,
+      };
+      await this.storage.appendMessage(blocked);
+      await this.appendAudit({
+        actorId: params.fromAgentId,
+        eventType: 'SECURITY_DENY',
+        targetId: `${params.fromAgentId}->${params.toAgentId}`,
+        outcome: 'DENY',
+        details: `ASI07 Message Bus denied unauthorized receiver "${params.toAgentId}" from "${params.fromAgentId}".`,
+      });
+      return blocked;
+    }
+
+    if (tokenCost > sender.manifest.perTaskTokenCap) {
+      const blocked: AgentMessage = {
+        id: generateId('msg'),
+        correlationId: params.correlationId,
+        fromAgentId: params.fromAgentId,
+        toAgentId: params.toAgentId,
+        intent: params.intent,
+        payload: params.payload,
+        hopCount: params.hopCount,
+        maxHops: MAX_MESSAGE_HOPS,
+        tokenCost,
+        status: 'BLOCKED_BUDGET',
+        createdAt: ts,
+      };
+      await this.storage.appendMessage(blocked);
+      await this.appendAudit({
+        actorId: params.fromAgentId,
+        eventType: 'SECURITY_DENY',
+        targetId: params.correlationId,
+        outcome: 'DENY',
+        details: `ASI08 Token Budget exceeded (${tokenCost} > ${sender.manifest.perTaskTokenCap}) for "${params.fromAgentId}".`,
+      });
+      return blocked;
+    }
+
+    const delivered: AgentMessage = {
+      id: generateId('msg'),
+      correlationId: params.correlationId,
+      fromAgentId: params.fromAgentId,
+      toAgentId: params.toAgentId,
+      intent: params.intent,
+      payload: params.payload,
+      hopCount: params.hopCount,
+      maxHops: MAX_MESSAGE_HOPS,
+      tokenCost,
+      status: 'DELIVERED',
+      createdAt: ts,
+    };
+    await this.storage.appendMessage(delivered);
+    return delivered;
+  }
+
+  /**
+   * Idempotent task creation (deduplicates on idempotencyKey for crash-safe recovery).
+   */
+  async createTask(params: {
+    objectiveId: string;
+    idempotencyKey: string;
+    title: string;
+    description: string;
+    department: DepartmentId;
+    assignedAgentId: string;
+    createdByAgentId: string;
+    riskCategory: RiskCategory;
+    tokenBudget?: number;
+  }): Promise<{ task: Task; deduplicated: boolean }> {
+    const state = this.storage.getState();
+    const existing = state.tasks.find(
+      (t) => t.idempotencyKey === params.idempotencyKey,
+    );
+    if (existing) {
+      return { task: existing, deduplicated: true };
+    }
+
+    const assignee = state.agents.find((a) => a.id === params.assignedAgentId);
+    const budgetCap = assignee?.manifest.perTaskTokenCap ?? 4000;
+    const ts = nowIso();
+    const task: Task = {
+      id: generateId('tsk'),
+      objectiveId: params.objectiveId,
+      idempotencyKey: params.idempotencyKey,
+      title: params.title,
+      description: params.description,
+      department: params.department,
+      assignedAgentId: params.assignedAgentId,
+      createdByAgentId: params.createdByAgentId,
+      status: 'PROPOSED',
+      riskCategory: params.riskCategory,
+      tokenBudget: Math.min(params.tokenBudget ?? budgetCap, budgetCap),
+      tokensUsed: 0,
+      artifact: null,
+      artifactSha256: null,
+      verificationReceipt: null,
+      approvalTicketId: null,
+      errorMessage: null,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    await this.storage.upsertTask(task);
+    await this.appendAudit({
+      actorId: params.createdByAgentId,
+      eventType: 'TASK_TRANSITION',
+      targetId: task.id,
+      outcome: 'INFO',
+      details: `Created task "${task.title}" (status=PROPOSED, assignee=${task.assignedAgentId}, risk=${task.riskCategory}, idempotency=${task.idempotencyKey}).`,
+    });
+    return { task, deduplicated: false };
+  }
+
+  /**
+   * Deterministic state transition validator.
+   */
+  async transitionTask(
+    taskId: string,
+    nextStatus: TaskStatus,
+    actorId: string,
+    note?: string,
+  ): Promise<Task> {
+    this.assertNotEmergencyStopped('transitionTask');
+    const state = this.storage.getState();
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task) throw new Error(`Task "${taskId}" not found`);
+
+    const allowed = ALLOWED_TASK_TRANSITIONS[task.status];
+    if (!allowed.includes(nextStatus)) {
+      throw new Error(
+        `Invalid deterministic task transition: ${task.status} -> ${nextStatus} for task "${taskId}"`,
+      );
+    }
+
+    const prev = task.status;
+    task.status = nextStatus;
+    task.updatedAt = nowIso();
+    if (nextStatus === 'FAILED' && note) {
+      task.errorMessage = note;
+    }
+    await this.storage.upsertTask(task);
+    await this.appendAudit({
+      actorId,
+      eventType: 'TASK_TRANSITION',
+      targetId: task.id,
+      outcome: 'INFO',
+      details: `Task "${task.title}" transitioned ${prev} -> ${nextStatus}${note ? ` (${note})` : ''}.`,
+    });
+    return task;
+  }
+
+  /**
+   * Anti-Spoofing Approval Gate (ASI09):
+   * High-risk actions (DEPLOY, SECURITY_POLICY, HIRE_AGENT, EXTERNAL_COMMS, DELETE, FINANCE)
+   * ALWAYS pause — even at Autonomy Level 4 — and attach a runtime-generated, immutable rawActionPreview.
+   */
+  async gateActionForApproval(params: {
+    task: Task;
+    requestedByAgentId: string;
+    riskCategory: RiskCategory;
+    agentSummary: string;
+    targetResource: string;
+    runtimeActionPayload: {
+      command?: string;
+      uri?: string;
+      diffLines?: string[];
+      parameters?: Record<string, unknown>;
+    };
+  }): Promise<{ paused: boolean; ticket?: ApprovalTicket }> {
+    const state = this.storage.getState();
+    const isHighRisk = HIGH_RISK_CATEGORIES.has(params.riskCategory);
+    const requiresApprovalByAutonomy =
+      state.company.autonomyLevel === 0 ||
+      (state.company.autonomyLevel === 1 && params.riskCategory !== 'LOW');
+
+    if (!isHighRisk && !requiresApprovalByAutonomy) {
+      return { paused: false };
+    }
+
+    // Build runtime-generated raw action preview uneditable by any LLM
+    const previewLines: string[] = [
+      `RISK_CLASS: ${params.riskCategory}`,
+      `TARGET_URI: ${params.targetResource}`,
+      `TASK_ID:    ${params.task.id}`,
+      `AUTONOMY:   L${state.company.autonomyLevel} (${isHighRisk ? 'MANDATORY_HUMAN_GATE_ASI09' : 'AUTONOMY_POLICY_GATE'})`,
+    ];
+    if (params.runtimeActionPayload.command) {
+      previewLines.push(`EXEC_CMD:   ${params.runtimeActionPayload.command}`);
+    }
+    if (params.runtimeActionPayload.uri) {
+      previewLines.push(`ENDPOINT:   ${params.runtimeActionPayload.uri}`);
+    }
+    if (params.runtimeActionPayload.parameters) {
+      previewLines.push(
+        `PARAMETERS: ${JSON.stringify(params.runtimeActionPayload.parameters, null, 2)}`,
+      );
+    }
+    if (params.runtimeActionPayload.diffLines?.length) {
+      previewLines.push('--- RUNTIME DIFF PREVIEW (IMMUTABLE) ---');
+      previewLines.push(...params.runtimeActionPayload.diffLines);
+    }
+
+    const rawActionPreview = previewLines.join('\n');
+    const rawPreviewSha256 = await sha256Hex(rawActionPreview);
+    const ts = nowIso();
+
+    const ticket: ApprovalTicket = {
+      id: generateId('apr'),
+      taskId: params.task.id,
+      objectiveId: params.task.objectiveId,
+      requestedByAgentId: params.requestedByAgentId,
+      riskCategory: params.riskCategory,
+      agentSummary: params.agentSummary,
+      rawActionPreview,
+      rawPreviewSha256,
+      targetResource: params.targetResource,
+      status: 'PENDING',
+      decidedBy: null,
+      decisionNote: null,
+      createdAt: ts,
+      decidedAt: null,
+    };
+
+    params.task.approvalTicketId = ticket.id;
+    params.task.updatedAt = ts;
+    await this.storage.upsertTask(params.task);
+    await this.storage.upsertApproval(ticket);
+
+    await this.appendAudit({
+      actorId: params.requestedByAgentId,
+      eventType: 'APPROVAL_PAUSED',
+      targetId: ticket.id,
+      outcome: 'PAUSED',
+      details: `ASI09 Anti-Spoofing Gate paused ${params.riskCategory} action for task "${params.task.title}" (rawPreviewSha256=${rawPreviewSha256.slice(0, 12)}).`,
+    });
+
+    return { paused: true, ticket };
+  }
+
+  /**
+   * Independent QA Verification with ASI03 Self-Verification Blocker.
+   */
+  async verifyTaskArtifact(params: {
+    taskId: string;
+    verifierAgentId: string;
+    checksPassed?: string[];
+    notes?: string;
+  }): Promise<{ ok: boolean; receipt?: VerificationReceipt; reason: string }> {
+    this.assertNotEmergencyStopped('verifyTaskArtifact');
+    const state = this.storage.getState();
+    const task = state.tasks.find((t) => t.id === params.taskId);
+    if (!task) {
+      return { ok: false, reason: `Task "${params.taskId}" not found` };
+    }
+    const verifier = state.agents.find((a) => a.id === params.verifierAgentId);
+    if (!verifier) {
+      return { ok: false, reason: `Verifier "${params.verifierAgentId}" not found` };
+    }
+
+    // Explicit ASI03 self-verification check before RBAC tool execution
+    const selfCheck = assertIndependentVerification(task, verifier);
+    if (!selfCheck.allowed) {
+      await this.appendAudit({
+        actorId: params.verifierAgentId,
+        eventType: 'SELF_VERIFY_BLOCK',
+        targetId: task.id,
+        outcome: 'DENY',
+        details: selfCheck.reason,
+      });
+      return { ok: false, reason: selfCheck.reason };
+    }
+
+    const guard = await this.invokeToolGuard({
+      actorId: params.verifierAgentId,
+      toolName: 'task.mark_verified',
+      task,
+    });
+    if (!guard.allowed) {
+      return { ok: false, reason: guard.reason };
+    }
+
+    if (!task.artifact || !task.artifactSha256) {
+      return {
+        ok: false,
+        reason: 'Cannot verify task without a signed artifact checksum',
+      };
+    }
+
+    if (task.status !== 'COMPLETED') {
+      return {
+        ok: false,
+        reason: `Task must be COMPLETED before verification (current status: ${task.status})`,
+      };
+    }
+
+    const checksPassed = params.checksPassed ?? [
+      'artifact_sha256_verified',
+      'dlp_zero_secrets_confirmed',
+      'schema_contract_validated',
+      'independent_verifier_confirmed',
+    ];
+    const verifiedAt = nowIso();
+    const notes =
+      params.notes ??
+      `Independently verified by ${verifier.name} (${verifier.id}) with zero secret leaks and valid artifact digest.`;
+    const receiptSha256 = await sha256Canonical({
+      taskId: task.id,
+      verifiedBy: verifier.id,
+      verifiedAt,
+      checksPassed,
+      artifactSha256: task.artifactSha256,
+    });
+
+    const receipt: VerificationReceipt = {
+      verifiedBy: verifier.id,
+      verifiedAt,
+      checksPassed,
+      artifactSha256: task.artifactSha256,
+      receiptSha256,
+      notes,
+    };
+
+    task.verificationReceipt = receipt;
+    await this.transitionTask(
+      task.id,
+      'VERIFIED',
+      verifier.id,
+      `receipt:${receiptSha256.slice(0, 12)}`,
+    );
+    await this.storage.upsertTask(task);
+
+    return {
+      ok: true,
+      receipt,
+      reason: `Task verified with receipt ${receiptSha256.slice(0, 12)}`,
+    };
+  }
+
+  /**
+   * Owner decides a pending Anti-Spoofing Approval ticket.
+   */
+  async decideApproval(
+    ticketId: string,
+    decision: 'APPROVED' | 'REJECTED',
+    note = '',
+  ): Promise<ApprovalTicket> {
+    const state = this.storage.getState();
+    const ticket = state.approvals.find((a) => a.id === ticketId);
+    if (!ticket) throw new Error(`Approval ticket "${ticketId}" not found`);
+    if (ticket.status !== 'PENDING') return ticket;
+
+    const ts = nowIso();
+    ticket.status = decision;
+    ticket.decidedBy = 'human-owner';
+    ticket.decisionNote =
+      note.trim() ||
+      (decision === 'APPROVED'
+        ? 'Owner verified raw action preview and approved.'
+        : 'Owner rejected high-risk action after preview inspection.');
+    ticket.decidedAt = ts;
+    await this.storage.upsertApproval(ticket);
+
+    await this.appendAudit({
+      actorId: 'human-owner',
+      eventType: 'APPROVAL_DECIDED',
+      targetId: ticket.id,
+      outcome: decision === 'APPROVED' ? 'ALLOW' : 'DENY',
+      details: `Owner ${decision} ${ticket.riskCategory} ticket (${ticket.targetResource}): ${ticket.decisionNote}`,
+    });
+
+    const task = state.tasks.find((t) => t.id === ticket.taskId);
+    if (task && !state.company.emergencyStopped) {
+      if (decision === 'APPROVED') {
+        if (task.status === 'PROPOSED') {
+          await this.transitionTask(task.id, 'APPROVED', 'human-owner', 'owner_approved');
+        }
+        if (task.status === 'APPROVED') {
+          await this.transitionTask(task.id, 'QUEUED', 'ops-coo', 'queued_post_approval');
+        }
+        if (task.status === 'QUEUED') {
+          await this.transitionTask(task.id, 'IN_PROGRESS', task.assignedAgentId, 'executing_approved_action');
+        }
+        const artifact = [
+          `[OWNER-APPROVED EXECUTION RECEIPT]`,
+          `Ticket: ${ticket.id}`,
+          `Risk Category: ${ticket.riskCategory}`,
+          `Target: ${ticket.targetResource}`,
+          `Raw Preview Digest: ${ticket.rawPreviewSha256}`,
+          `Result: Executed deterministically under owner authorization.`,
+        ].join('\n');
+        task.artifact = artifact;
+        task.artifactSha256 = await sha256Hex(artifact);
+        task.tokensUsed = Math.max(task.tokensUsed, 110);
+        await this.transitionTask(task.id, 'COMPLETED', task.assignedAgentId, 'approved_action_completed');
+        await this.verifyTaskArtifact({
+          taskId: task.id,
+          verifierAgentId: task.assignedAgentId === 'eng-qa' ? 'sec-ciso' : 'eng-qa',
+          notes: `Verified owner-approved ${ticket.riskCategory} execution against immutable preview digest ${ticket.rawPreviewSha256.slice(0, 12)}.`,
+        });
+      } else {
+        if (task.status !== 'FAILED' && task.status !== 'VERIFIED') {
+          await this.transitionTask(
+            task.id,
+            'FAILED',
+            'human-owner',
+            `Rejected by owner: ${ticket.decisionNote}`,
+          );
+        }
+      }
+    }
+
+    // Update parent objective status if all tasks resolved
+    const objective = state.objectives.find((o) => o.id === ticket.objectiveId);
+    if (objective) {
+      const objTasks = state.tasks.filter((t) => t.objectiveId === objective.id);
+      const anyPendingApproval = state.approvals.some(
+        (a) => a.objectiveId === objective.id && a.status === 'PENDING',
+      );
+      if (!anyPendingApproval && objTasks.every((t) => t.status === 'VERIFIED')) {
+        objective.status = 'COMPLETED';
+        objective.updatedAt = nowIso();
+        await this.storage.upsertObjective(objective);
+      } else if (!anyPendingApproval && objTasks.some((t) => t.status === 'FAILED')) {
+        objective.status = 'HALTED';
+        objective.updatedAt = nowIso();
+        await this.storage.upsertObjective(objective);
+      }
+    }
+
+    return ticket;
+  }
+
+  /**
+   * Submits an immutable ObjectiveSpec and runs the full deterministic multi-agent pipeline:
+   * exec-ceo decomposes -> eng-dev / sec-ciso / prod-docs produce artifacts ->
+   * eng-qa independently verifies -> high-risk release/policy pauses in Approval Center.
+   */
+  async submitAndExecuteObjective(input: {
+    title: string;
+    description: string;
+    priority?: ObjectiveSpec['priority'];
+    idempotencyKey?: string;
+    requestedBy?: string;
+  }): Promise<{
+    objective: ObjectiveSpec;
+    tasks: Task[];
+    approvals: ApprovalTicket[];
+    deduplicated: boolean;
+  }> {
+    this.assertNotEmergencyStopped('submitAndExecuteObjective');
+
+    const cleanTitle = input.title.trim();
+    const cleanDesc = input.description.trim();
+    if (!cleanTitle) {
+      throw new Error('Objective title is required.');
+    }
+
+    const state = this.storage.getState();
+    const slug = cleanTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '')
+      .slice(0, 48);
+    const idempotencyKey = input.idempotencyKey ?? `obj-${slug}-${Date.now()}`;
+
+    // Idempotent objective deduplication
+    const existingObj = state.objectives.find(
+      (o) => o.idempotencyKey === idempotencyKey,
+    );
+    if (existingObj) {
+      return {
+        objective: existingObj,
+        tasks: state.tasks.filter((t) => t.objectiveId === existingObj.id),
+        approvals: state.approvals.filter((a) => a.objectiveId === existingObj.id),
+        deduplicated: true,
+      };
+    }
+
+    const ts = nowIso();
+    const id = generateId('obj');
+    const priority = input.priority ?? 'HIGH';
+    const requestedBy = input.requestedBy ?? 'human-owner';
+    const specSha256 = await sha256Canonical({
+      id,
+      idempotencyKey,
+      title: cleanTitle,
+      description: cleanDesc,
+      priority,
+      requestedBy,
+    });
+
+    const objective: ObjectiveSpec = {
+      id,
+      idempotencyKey,
+      title: cleanTitle,
+      description: cleanDesc || `Execute deterministic workflow for "${cleanTitle}"`,
+      requestedBy,
+      priority,
+      autonomySnapshot: state.company.autonomyLevel,
+      status: 'ACTIVE',
+      specSha256,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    await this.storage.upsertObjective(objective);
+    await this.appendAudit({
+      actorId: requestedBy,
+      eventType: 'OBJECTIVE_CREATED',
+      targetId: objective.id,
+      outcome: 'INFO',
+      details: `Signed immutable ObjectiveSpec "${objective.title}" (sha256:${specSha256.slice(0, 12)}, autonomy=L${objective.autonomySnapshot}).`,
+    });
+
+    // Step 1: exec-ceo decomposes objective via RBAC-checked tool + Model Gateway
+    const ceoGuard = await this.invokeToolGuard({
+      actorId: 'exec-ceo',
+      toolName: 'objective.decompose',
+    });
+    if (!ceoGuard.allowed) {
+      throw new Error(`CEO decomposition denied: ${ceoGuard.reason}`);
+    }
+
+    await this.gateway.complete({
+      actorId: 'exec-ceo',
+      department: 'executive',
+      purpose: `decompose:${objective.id}`,
+      prompt: `Decompose objective "${objective.title}": ${objective.description}`,
+      deterministicFallback: () =>
+        `Decomposed "${objective.title}" into 4 deterministic tasks: Security Audit (sec-ciso), Implementation Patch (eng-dev), Release Documentation (prod-docs), and Owner-Gated Release (eng-cto).`,
+    });
+
+    const lower = `${cleanTitle} ${cleanDesc}`.toLowerCase();
+    const isPolicyHeavy = lower.includes('policy') || lower.includes('backup');
+    const isExternalComms = lower.includes('publish') || lower.includes('rfc');
+
+    const shortTitle = (text: string, maxLen: number): string => {
+      if (text.length <= maxLen) return text;
+      const cut = text.slice(0, maxLen).replace(/\s+\S*$/, '').trim();
+      return cut ? `${cut}…` : `${text.slice(0, maxLen).trim()}…`;
+    };
+    const titleMedium = shortTitle(cleanTitle, 38);
+    const titleCompact = shortTitle(cleanTitle, 30);
+
+    const plannedTasks: Array<{
+      keySuffix: string;
+      title: string;
+      description: string;
+      department: DepartmentId;
+      assignedAgentId: string;
+      riskCategory: RiskCategory;
+      runImmediately: boolean;
+      targetResource?: string;
+      command?: string;
+      diffLines?: string[];
+    }> = [
+      {
+        keySuffix: 'sec-audit',
+        title: `Security & DLP Threat Audit — ${titleMedium}`,
+        description: `Aegis CISO scans inputs, verifies MCP tool schema hashes, and audits OWASP ASI01–ASI10 posture for "${cleanTitle}".`,
+        department: 'cybersecurity',
+        assignedAgentId: 'sec-ciso',
+        riskCategory: 'LOW',
+        runImmediately: true,
+      },
+      {
+        keySuffix: 'eng-build',
+        title: `Build & Patch Deliverable — ${titleMedium}`,
+        description: `Builder Dev produces deterministic code artifact, runs self-checks, and packages SHA-256 build manifest for independent QA verification.`,
+        department: 'engineering',
+        assignedAgentId: 'eng-dev',
+        riskCategory: 'MEDIUM',
+        runImmediately: true,
+      },
+      {
+        keySuffix: 'prod-notes',
+        title: `Release Runbook & Summary — ${titleMedium}`,
+        description: `Atlas Product drafts factual runbook grounded in verified artifacts for "${cleanTitle}".`,
+        department: 'product_rnd',
+        assignedAgentId: 'prod-docs',
+        riskCategory: 'LOW',
+        runImmediately: true,
+      },
+      {
+        keySuffix: 'gated-release',
+        title: isPolicyHeavy
+          ? `Apply Hardened Backup Policy — ${titleCompact}`
+          : isExternalComms
+            ? `Publish Architecture RFC — ${titleCompact}`
+            : `Stage & Deploy Release — ${titleCompact}`,
+        description: `High-risk final stage requires explicit human owner sign-off after inspecting runtime-generated raw action preview.`,
+        department: isPolicyHeavy
+          ? 'cybersecurity'
+          : isExternalComms
+            ? 'product_rnd'
+            : 'engineering',
+        assignedAgentId: isPolicyHeavy
+          ? 'sec-ciso'
+          : isExternalComms
+            ? 'prod-docs'
+            : 'eng-cto',
+        riskCategory: isPolicyHeavy
+          ? 'SECURITY_POLICY'
+          : isExternalComms
+            ? 'EXTERNAL_COMMS'
+            : 'DEPLOY',
+        runImmediately: false,
+        targetResource: isPolicyHeavy
+          ? 'corpos://policy/termux-sqlite-backup.json'
+          : isExternalComms
+            ? 'https://docs.corpos.local/rfc/q4-architecture'
+            : 'release://pocketpdf/v2.4.1-arm64.tar.gz',
+        command: isPolicyHeavy
+          ? 'corpos policy apply --backup-cipher=aes-256-gcm --wal-checkpoint=TRUNCATE'
+          : isExternalComms
+            ? 'corpos docs publish --channel=external-rfc --verify-receipt=strict'
+            : 'corpos release promote --artifact=pocketpdf-v2.4.1 --sign-sha256',
+        diffLines: isPolicyHeavy
+          ? [
+              '- backup.encryption = "none"',
+              '+ backup.encryption = "aes-256-gcm"',
+              '+ sqlite.journal_mode = "WAL"',
+              '+ gateway.failover_429 = "deterministic_offline"',
+            ]
+          : isExternalComms
+            ? [
+                '+ channel: external-stakeholders',
+                '+ attachment: q4-zero-cost-architecture-rfc.md',
+                '+ dlp_scan: CLEAN (0 secrets)',
+              ]
+            : [
+                '- pdf.sandbox.csp = "default-src *"',
+                '+ pdf.sandbox.csp = "default-src \'none\'; sandbox"',
+                '+ release.target = "production-pwa-github-pages"',
+                '+ qa.independent_verification = "REQUIRED"',
+              ],
+      },
+    ];
+
+    const createdTasks: Task[] = [];
+    const createdApprovals: ApprovalTicket[] = [];
+
+    for (const plan of plannedTasks) {
+      const { task } = await this.createTask({
+        objectiveId: objective.id,
+        idempotencyKey: `${idempotencyKey}:${plan.keySuffix}`,
+        title: plan.title,
+        description: plan.description,
+        department: plan.department,
+        assignedAgentId: plan.assignedAgentId,
+        createdByAgentId: 'exec-ceo',
+        riskCategory: plan.riskCategory,
+      });
+
+      // Notify department lead via typed message bus (hop 1)
+      const receiver =
+        plan.assignedAgentId === 'eng-dev' ? 'eng-cto' : plan.assignedAgentId;
+      await this.sendMessage({
+        correlationId: objective.id,
+        fromAgentId: 'exec-ceo',
+        toAgentId: receiver,
+        intent: 'DELEGATE',
+        payload: `Assigned task ${task.id}: ${task.title}`,
+        hopCount: 1,
+      });
+
+      if (!plan.runImmediately) {
+        // High-risk task pauses cleanly in Approval Center (ASI09)
+        const gate = await this.gateActionForApproval({
+          task,
+          requestedByAgentId: plan.assignedAgentId,
+          riskCategory: plan.riskCategory,
+          agentSummary: `${plan.assignedAgentId} requests owner authorization to execute "${plan.title}" after independent QA checks pass.`,
+          targetResource: plan.targetResource ?? `corpos://tasks/${task.id}`,
+          runtimeActionPayload: {
+            command: plan.command,
+            uri: plan.targetResource,
+            diffLines: plan.diffLines,
+            parameters: {
+              objectiveId: objective.id,
+              taskId: task.id,
+              riskCategory: plan.riskCategory,
+            },
+          },
+        });
+        if (gate.ticket) {
+          createdApprovals.push(gate.ticket);
+        }
+        createdTasks.push(task);
+        continue;
+      }
+
+      // Check assignee status before executing
+      const assignee = state.agents.find((a) => a.id === task.assignedAgentId);
+      if (!assignee || assignee.status !== 'ACTIVE') {
+        await this.transitionTask(
+          task.id,
+          'ESCALATED',
+          'ops-coo',
+          `Assignee "${task.assignedAgentId}" is ${assignee?.status ?? 'MISSING'}`,
+        );
+        createdTasks.push(task);
+        continue;
+      }
+
+      // Deterministic transitions: PROPOSED -> APPROVED -> QUEUED -> IN_PROGRESS -> COMPLETED -> VERIFIED
+      await this.transitionTask(task.id, 'APPROVED', 'exec-ceo', 'auto_approved_low_med_risk');
+      await this.transitionTask(task.id, 'QUEUED', 'ops-coo', 'scheduled');
+      await this.transitionTask(task.id, 'IN_PROGRESS', task.assignedAgentId, 'started');
+
+      const toolForAgent =
+        task.assignedAgentId === 'eng-dev'
+          ? 'code.build_artifact'
+          : task.assignedAgentId === 'sec-ciso'
+            ? 'security.audit'
+            : 'docs.author';
+
+      const toolGuard = await this.invokeToolGuard({
+        actorId: task.assignedAgentId,
+        toolName: toolForAgent,
+        task,
+      });
+
+      if (!toolGuard.allowed) {
+        await this.transitionTask(task.id, 'FAILED', task.assignedAgentId, toolGuard.reason);
+        createdTasks.push(task);
+        continue;
+      }
+
+      const completion = await this.gateway.complete({
+        actorId: task.assignedAgentId,
+        department: task.department,
+        purpose: `task:${task.id}`,
+        prompt: `${task.title}\n${task.description}`,
+        deterministicFallback: () => {
+          if (task.assignedAgentId === 'eng-dev') {
+            return [
+              `[Builder Dev Artifact — ${task.id}]`,
+              `Target: ${cleanTitle}`,
+              `Changes:`,
+              `  1. Applied strict sandbox CSP & removed unpinned transitive parsers.`,
+              `  2. Verified zero embedded API keys via Pre-Model DLP scanner.`,
+              `  3. Built deterministic release manifest ready for Verifier QA.`,
+            ].join('\n');
+          }
+          if (task.assignedAgentId === 'sec-ciso') {
+            return [
+              `[Aegis CISO Audit Report — ${task.id}]`,
+              `Scope: ${cleanTitle}`,
+              `Findings: 0 critical secret leaks, 24/24 MCP tool schemas SHA-256 intact, RBAC default-deny verified.`,
+            ].join('\n');
+          }
+          return [
+            `[Atlas Product Runbook — ${task.id}]`,
+            `Title: ${cleanTitle}`,
+            `Summary: Documented rollback procedure, SHA-256 verification checksums, and owner approval gate requirements.`,
+          ].join('\n');
+        },
+      });
+
+      task.artifact = completion.text;
+      task.artifactSha256 = await sha256Hex(completion.text);
+      task.tokensUsed = completion.tokensUsed;
+      await this.storage.upsertTask(task);
+      await this.transitionTask(task.id, 'COMPLETED', task.assignedAgentId, 'artifact_submitted');
+
+      // Independent verification by Verifier QA (eng-qa)
+      if (task.assignedAgentId === 'eng-dev') {
+        await this.sendMessage({
+          correlationId: objective.id,
+          fromAgentId: 'eng-dev',
+          toAgentId: 'eng-qa',
+          intent: 'VERIFY_REQUEST',
+          payload: `Request independent QA verification for task ${task.id} (artifact=${task.artifactSha256.slice(0, 12)})`,
+          hopCount: 2,
+        });
+      }
+
+      const qaAgent = state.agents.find((a) => a.id === 'eng-qa');
+      if (qaAgent?.status === 'ACTIVE') {
+        await this.verifyTaskArtifact({
+          taskId: task.id,
+          verifierAgentId: 'eng-qa',
+          notes: `Verifier QA independently validated ${task.assignedAgentId} artifact (${task.artifactSha256.slice(0, 12)}) for "${cleanTitle}".`,
+        });
+      }
+
+      createdTasks.push(task);
+    }
+
+    objective.status =
+      createdApprovals.length > 0 ? 'AWAITING_APPROVAL' : 'COMPLETED';
+    objective.updatedAt = nowIso();
+    await this.storage.upsertObjective(objective);
+
+    return {
+      objective,
+      tasks: createdTasks,
+      approvals: createdApprovals,
+      deduplicated: false,
+    };
+  }
+}

@@ -1,0 +1,34 @@
+name: CorpOS CI (Node 24 LTS)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Type-check TypeScript
+        run: npm run lint
+
+      - name: Build Browser PWA (GitHub Pages ready)
+        run: npm run build
+
+      - name: Run OWASP ASI01-ASI10 & SQLite automated tests
+        run: npm test
+
+      - name: Run Termux ARM64 / Node benchmark
+        run: npm run bench
