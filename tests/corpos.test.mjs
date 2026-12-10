@@ -1,7 +1,25 @@
 /**
- * CorpOS v2.0.0 Automated Security & Architecture Test Suite (21 Tests)
+ * CorpOS v2.0.0 Automated Security & Architecture Test Suite (25 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
+
+// Hermetic test isolation: strip any developer-exported live provider keys and
+// model overrides before running the suite so zero accidental live network calls
+// occur even when keys are exported in the developer's shell.
+for (const envKey of [
+  'CORPOS_GEMINI_KEY',
+  'CORPOS_GROQ_KEY',
+  'CORPOS_CF_TOKEN',
+  'CORPOS_CF_ACCOUNT_ID',
+  'CORPOS_OPENROUTER_KEY',
+  'CORPOS_LLAMACPP_URL',
+  'CORPOS_GEMINI_MODEL',
+  'CORPOS_GROQ_MODEL',
+  'CORPOS_CF_MODEL',
+  'CORPOS_OPENROUTER_MODEL',
+]) {
+  delete process.env[envKey];
+}
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,6 +54,16 @@ function makeTempDbPath(label) {
   return { dir, dbPath: path.join(dir, 'corpos.sqlite') };
 }
 
+function createOfflineGateway(storage) {
+  return new ModelGateway(storage, {
+    preferredOrder: ['deterministic_offline'],
+  });
+}
+
+function createOfflineOrchestrator(storage) {
+  return new CorpOSOrchestrator(storage, createOfflineGateway(storage));
+}
+
 test('1. node:sqlite STRICT schema, WAL mode, foreign keys, and FTS5 sync triggers', async () => {
   const { dir, dbPath } = makeTempDbPath('sqlite-fts');
   const storage = new SqliteStorageAdapter(dbPath);
@@ -57,7 +85,7 @@ test('1. node:sqlite STRICT schema, WAL mode, foreign keys, and FTS5 sync trigge
     });
 
     // FTS5 AFTER INSERT trigger test
-    const orchestrator = new CorpOSOrchestrator(storage);
+    const orchestrator = createOfflineOrchestrator(storage);
     const entry = await orchestrator.memory.write({
       actorId: 'eng-cto',
       namespace: 'dept_shared:engineering',
@@ -90,7 +118,7 @@ test('2. Idempotent task deduplication (idempotency_key) simulating crash recove
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
 
     const first = await orch.submitAndExecuteObjective({
       title: 'Audit PocketPDF Security & Prepare Release',
@@ -143,7 +171,7 @@ test('3. Default-deny RBAC blocks unauthorized tool calls and logs SECURITY_DENY
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
 
     // eng-dev is NOT authorized to call release.prepare or finance.budget_review
     const decision = await orch.invokeToolGuard({
@@ -170,7 +198,7 @@ test('4. ASI03 self-verification block prevents eng-dev from verifying its own t
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
 
     const objRes = await orch.submitAndExecuteObjective({
       title: 'Test Independent Verification',
@@ -228,7 +256,7 @@ test('5. ASI04 tampered MCP tool schema hash is rejected before invocation', asy
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
 
     const tool = storage
       .getState()
@@ -263,7 +291,7 @@ test('6. ASI01/ASI06 Pre-Model Secret Scanner catches and blocks leaked API keys
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const gateway = new ModelGateway(storage);
+    const gateway = createOfflineGateway(storage);
 
     const leakedPrompt =
       'Please summarize config GEMINI_API_KEY=AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz123456 and gsk_1234567890abcdefghijklmno and ghp_abcdef1234567890abcdef1234567890abcd';
@@ -297,7 +325,7 @@ test('7. ASI06 scoped memory isolation blocks cross-agent private reads & tags E
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
 
     // sec-ciso writes private memory
     await orch.memory.write({
@@ -345,7 +373,7 @@ test('8. ASI07 anti-loop message bus halts cleanly at max_hops = 5', async () =>
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
 
     // Hop 5 succeeds
     const okMsg = await orch.sendMessage({
@@ -428,7 +456,7 @@ test('10. ASI09 high-risk action pauses even at Autonomy Level 4 with immutable 
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
 
     // Raise autonomy to maximum Level 4
     await orch.setAutonomyLevel(4);
@@ -465,7 +493,7 @@ test('11. ASI10 SHA-256 audit chain passes normally and fails immediately when a
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
 
     await orch.setAutonomyLevel(3);
     await orch.invokeToolGuard({ actorId: 'eng-dev', toolName: 'finance.budget_review' });
@@ -493,7 +521,7 @@ test('12. Blackboard Meeting engine + Emergency Kill Switch halting execution', 
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
     const meetings = new BlackboardMeetingEngine(orch);
 
     const mtg = await meetings.runMeeting('DAILY_STANDUP');
@@ -569,7 +597,7 @@ test('14. Agent Quarantine & Prompt Version History 1-Click Rollback', async () 
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
 
     await orch.setAgentStatus('eng-dev', 'QUARANTINED');
     const deniedWhileQuarantined = await orch.invokeToolGuard({
@@ -626,7 +654,7 @@ test('16. Mandatory Legal Guardrail stamps every legal-* agent output determinis
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
 
     for (const agentId of ['legal-manager', 'legal-privacy', 'legal-policy']) {
       const result = await orch.runLegalAssessment({
@@ -675,7 +703,7 @@ test('17. Data & BI Operational Analyst & Data Quality Auditor compute real tele
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
 
     await orch.submitAndExecuteObjective({
       title: 'Telemetry Pipeline Benchmark',
@@ -825,7 +853,7 @@ test('19. Termux Local Control Server (127.0.0.1): Bearer auth, CORS allowlist, 
   let serverInstance = null;
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
     const meetings = new BlackboardMeetingEngine(orch);
 
     // Must refuse binding to 0.0.0.0
@@ -999,6 +1027,7 @@ test('21. CLI v2.0.0 approvals, approve, reject, and scan licenses commands work
 
     const objRes = runCli(['objective', 'Audit PocketPDF Security & Prepare Release']);
     assert.equal(objRes.status, 0, objRes.stderr);
+    assert.match(objRes.stdout, /Provider:\s+deterministic_offline/);
     assert.match(objRes.stdout, /Paused for Human Approval/);
 
     const listRes = runCli(['approvals']);
@@ -1038,7 +1067,7 @@ test('22. Idempotent v1.0.0 -> v2.0.0 SQLite DB migration upgrades 10-agent DB t
   let storage = new SqliteStorageAdapter(dbPath);
   try {
     await storage.init();
-    const orch = new CorpOSOrchestrator(storage);
+    const orch = createOfflineOrchestrator(storage);
     await orch.submitAndExecuteObjective({
       title: 'Existing v1 Workload Preservation Check',
       description: 'Must remain intact after Stage 2 upgrade',
@@ -1115,11 +1144,31 @@ test('23. Auto-detect live free keys from process.env and support CLI --provider
   try {
     await storage.init();
 
+    const mockAutoDetectFetch = async (url) => {
+      const target = String(url);
+      if (target.includes('generativelanguage.googleapis.com')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: 'Mock Gemini env auto-detect OK.' }] } }],
+            usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 8 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Mock Groq env auto-detect OK.' } }],
+          usage: { prompt_tokens: 11, completion_tokens: 7 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
     // Case A: Only Groq + OpenRouter configured -> groq_free primary, openrouter_free secondary, deterministic_offline failover
     delete process.env.CORPOS_GEMINI_KEY;
     process.env.CORPOS_GROQ_KEY = 'mock-groq-env-key';
     process.env.CORPOS_OPENROUTER_KEY = 'mock-or-env-key';
-    const gwGroq = new ModelGateway(storage);
+    const gwGroq = new ModelGateway(storage, {}, mockAutoDetectFetch);
     assert.equal(gwGroq.getPrimaryProvider(), 'groq_free');
     assert.equal(gwGroq.isLiveMode(), true);
     assert.deepEqual(gwGroq.getConfig().preferredOrder, [
@@ -1127,10 +1176,18 @@ test('23. Auto-detect live free keys from process.env and support CLI --provider
       'openrouter_free',
       'deterministic_offline',
     ]);
+    const groqRes = await gwGroq.complete({
+      actorId: 'exec-ceo',
+      department: 'executive',
+      purpose: 'env-autodetect-groq',
+      prompt: 'Verify Groq auto-detect via mocked fetch.',
+    });
+    assert.equal(groqRes.ok, true);
+    assert.equal(groqRes.providerUsed, 'groq_free');
 
     // Case B: Gemini key added -> gemini_free becomes primary ahead of groq_free
     process.env.CORPOS_GEMINI_KEY = 'mock-gemini-env-key';
-    const gwGemini = new ModelGateway(storage);
+    const gwGemini = new ModelGateway(storage, {}, mockAutoDetectFetch);
     assert.equal(gwGemini.getPrimaryProvider(), 'gemini_free');
     assert.deepEqual(gwGemini.getConfig().preferredOrder, [
       'gemini_free',
@@ -1138,6 +1195,14 @@ test('23. Auto-detect live free keys from process.env and support CLI --provider
       'openrouter_free',
       'deterministic_offline',
     ]);
+    const gemRes = await gwGemini.complete({
+      actorId: 'exec-ceo',
+      department: 'executive',
+      purpose: 'env-autodetect-gemini',
+      prompt: 'Verify Gemini auto-detect via mocked fetch.',
+    });
+    assert.equal(gemRes.ok, true);
+    assert.equal(gemRes.providerUsed, 'gemini_free');
 
     // Case C: Explicitly forced deterministic_offline ignores live env keys
     const gwForcedOffline = new ModelGateway(storage, {
