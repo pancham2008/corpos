@@ -1,10 +1,11 @@
 /**
- * CorpOS v1.0.0 Automated Security & Architecture Test Suite
+ * CorpOS v2.0.0 Automated Security & Architecture Test Suite (21 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +15,16 @@ import { CorpOSOrchestrator } from '../src/core/orchestrator.ts';
 import { BlackboardMeetingEngine } from '../src/core/meetings.ts';
 import { ModelGateway } from '../src/core/gateway.ts';
 import { MemoryAccessError } from '../src/core/memory.ts';
+import { LEGAL_DISCLAIMER_STAMP } from '../src/core/analytics.ts';
+import { CORE_DEPARTMENTS, verifyCapabilityManifest } from '../src/core/registry.ts';
 import { scanForSecrets, verifyAuditChain } from '../src/core/security.ts';
+import { createLocalControlServer } from '../src/server/localServer.mjs';
+import {
+  PathJailError,
+  resolveJailedPath,
+  scanWorkspaceLicenses,
+  scanWorkspaceSecrets,
+} from '../src/tools/workspaceScanner.mjs';
 
 function makeTempDbPath(label) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `corpos-${label}-`));
@@ -31,8 +41,8 @@ test('1. node:sqlite STRICT schema, WAL mode, foreign keys, and FTS5 sync trigge
     assert.equal(pragmas.journal_mode.toLowerCase(), 'wal');
     assert.equal(pragmas.foreign_keys, 1);
     assert.equal(pragmas.busy_timeout, 5000);
-    assert.equal(state.agents.length, 10);
-    assert.equal(state.mcpTools.length, 24);
+    assert.equal(state.agents.length, 16);
+    assert.equal(state.mcpTools.length, 32);
 
     // STRICT table type enforcement test: inserting non-integer into autonomy_level must throw
     assert.throws(() => {
@@ -575,3 +585,446 @@ test('14. Agent Quarantine & Prompt Version History 1-Click Rollback', async () 
     storage.close();
   }
 });
+
+test('15. Stage 2 Expansion: 7 departments, 16 agents, signed manifests & A2A v1.0 AgentCards', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    const state = await storage.init();
+    assert.equal(CORE_DEPARTMENTS.length, 7);
+    assert.equal(state.agents.length, 16);
+
+    const expectedStage2Ids = [
+      'data-cdo',
+      'data-analyst',
+      'data-quality',
+      'legal-manager',
+      'legal-privacy',
+      'legal-policy',
+    ];
+    for (const id of expectedStage2Ids) {
+      const agent = state.agents.find((a) => a.id === id);
+      assert.ok(agent, `Missing Stage 2 agent ${id}`);
+      assert.equal(agent.agentCard.protocolVersion, '1.0');
+      assert.equal(await verifyCapabilityManifest(agent.manifest), true);
+    }
+
+    // Verify every single one of the 16 agents has a valid cryptographic manifest signature
+    for (const agent of state.agents) {
+      assert.equal(await verifyCapabilityManifest(agent.manifest), true);
+    }
+  } finally {
+    storage.close();
+  }
+});
+
+test('16. Mandatory Legal Guardrail stamps every legal-* agent output deterministically', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const orch = new CorpOSOrchestrator(storage);
+
+    for (const agentId of ['legal-manager', 'legal-privacy', 'legal-policy']) {
+      const result = await orch.runLegalAssessment({
+        agentId,
+        topic: `Policy Check (${agentId})`,
+        findingsSummary: 'Zero copyleft violations and strict PII namespace isolation.',
+      });
+      assert.ok(
+        result.assessment.startsWith(LEGAL_DISCLAIMER_STAMP),
+        `Expected ${agentId} output to start with mandatory legal disclaimer stamp`,
+      );
+      assert.equal(result.digestSha256.length, 64);
+    }
+
+    // Verify direct gateway completion for legal-* also stamps even when remote LLM omits it
+    const mockFetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Raw model legal opinion without disclaimer.' } }],
+          usage: { prompt_tokens: 20, completion_tokens: 15 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    const gw = new ModelGateway(
+      storage,
+      {
+        groqApiKey: 'test-groq-key-value',
+        preferredOrder: ['groq_free', 'deterministic_offline'],
+      },
+      mockFetch,
+    );
+    const resp = await gw.complete({
+      actorId: 'legal-policy',
+      department: 'legal_compliance',
+      purpose: 'policy-check',
+      prompt: 'Check compliance clause.',
+    });
+    assert.equal(resp.ok, true);
+    assert.ok(resp.text.startsWith(LEGAL_DISCLAIMER_STAMP));
+  } finally {
+    storage.close();
+  }
+});
+
+test('17. Data & BI Operational Analyst & Data Quality Auditor compute real telemetry and anomalies', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const orch = new CorpOSOrchestrator(storage);
+
+    await orch.submitAndExecuteObjective({
+      title: 'Telemetry Pipeline Benchmark',
+      description: 'Generate real verified tasks and quota records for BI calculation',
+    });
+
+    const bi = await orch.computeOperationalBi();
+    assert.equal(bi.generatedBy, 'data-analyst');
+    assert.ok(bi.totalTasks >= 4);
+    assert.ok(bi.verifiedTasks >= 3);
+    assert.ok(bi.verificationRatePercent > 0);
+    assert.ok(bi.totalTokensBurned > 0);
+    assert.ok(bi.totalPromptTokens > 0);
+    assert.ok(bi.totalCompletionTokens > 0);
+
+    // Seed an anomalous task (exceeding 85% budget + COMPLETED without receipt)
+    const objId = storage.getState().objectives[0].id;
+    const { task: badTask } = await orch.createTask({
+      objectiveId: objId,
+      idempotencyKey: 'bi-anomaly-task-01',
+      title: 'Anomalous High-Burn Unverified Task',
+      description: 'Test data quality auditor anomaly detection',
+      department: 'data_bi',
+      assignedAgentId: 'data-analyst',
+      createdByAgentId: 'data-cdo',
+      riskCategory: 'LOW',
+      tokenBudget: 1000,
+    });
+    badTask.status = 'COMPLETED';
+    badTask.tokensUsed = 950;
+    await storage.upsertTask(badTask);
+
+    const dq = await orch.auditDataQuality();
+    assert.equal(dq.auditedBy, 'data-quality');
+    assert.equal(dq.healthy, false);
+    assert.ok(dq.anomalousTokenTasks.some((t) => t.taskId === badTask.id));
+    assert.ok(dq.missingReceiptTasks.some((t) => t.taskId === badTask.id));
+  } finally {
+    storage.close();
+  }
+});
+
+test('18. Real fetch() Model Gateway v2.0 adapters record prompt/completion tokens, latency & HTTP status', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const captured = [];
+
+    const mockFetch = async (url, init) => {
+      captured.push({ url: String(url), headers: init?.headers || {} });
+      if (String(url).includes('generativelanguage.googleapis.com')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: 'Gemini v2 live response.' }] } }],
+            usageMetadata: { promptTokenCount: 42, candidatesTokenCount: 18 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (String(url).includes('api.groq.com')) {
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: 'Groq llama-3.3-70b live response.' } }],
+            usage: { prompt_tokens: 31, completion_tokens: 19 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (String(url).includes('api.cloudflare.com')) {
+        return new Response(
+          JSON.stringify({
+            result: {
+              response: 'Cloudflare Workers AI live response.',
+              usage: { prompt_tokens: 25, completion_tokens: 15 },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'OpenRouter/local live response.' } }],
+          usage: { prompt_tokens: 20, completion_tokens: 10 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const gw = new ModelGateway(
+      storage,
+      {
+        geminiApiKey: 'test-gemini-token-mock',
+        groqApiKey: 'test-groq-token-mock',
+        cloudflareAccountId: 'acct-123',
+        cloudflareApiToken: 'cf-token-mock',
+        openrouterApiKey: 'or-token-mock',
+        localLlamaUrl: 'http://127.0.0.1:8080',
+        preferredOrder: [
+          'gemini_free',
+          'groq_free',
+          'cloudflare_ai',
+          'openrouter_free',
+          'local_llamacpp',
+          'deterministic_offline',
+        ],
+      },
+      mockFetch,
+    );
+
+    const gemResp = await gw.complete({
+      actorId: 'exec-ceo',
+      department: 'executive',
+      purpose: 'gemini-probe',
+      prompt: 'Summarize Q4 status.',
+    });
+    assert.equal(gemResp.ok, true);
+    assert.equal(gemResp.providerUsed, 'gemini_free');
+    assert.equal(gemResp.promptTokens, 42);
+    assert.equal(gemResp.completionTokens, 18);
+    assert.equal(gemResp.httpStatus, 200);
+    assert.ok(gemResp.latencyMs >= 1);
+    assert.equal(captured[0].headers['x-goog-api-key'], 'test-gemini-token-mock');
+
+    const quotaRow = storage
+      .getState()
+      .quotaRecords.find((q) => q.providerId === 'gemini_free');
+    assert.equal(quotaRow?.promptTokens, 42);
+    assert.equal(quotaRow?.completionTokens, 18);
+    assert.equal(quotaRow?.lastHttpStatus, 200);
+    assert.ok((quotaRow?.lastLatencyMs ?? 0) >= 1);
+
+    // Test direct connectivity helper on Groq & Cloudflare & Local llama.cpp
+    const groqProbe = await gw.testProviderConnection('groq_free');
+    const cfProbe = await gw.testProviderConnection('cloudflare_ai');
+    const llamaProbe = await gw.testProviderConnection('local_llamacpp');
+    assert.equal(groqProbe.ok, true);
+    assert.equal(cfProbe.ok, true);
+    assert.equal(llamaProbe.ok, true);
+  } finally {
+    storage.close();
+  }
+});
+
+test('19. Termux Local Control Server (127.0.0.1): Bearer auth, CORS allowlist, REST controls & SSE stream', async () => {
+  const { dir, dbPath } = makeTempDbPath('local-server');
+  const storage = new SqliteStorageAdapter(dbPath);
+  let serverInstance = null;
+  try {
+    await storage.init();
+    const orch = new CorpOSOrchestrator(storage);
+    const meetings = new BlackboardMeetingEngine(orch);
+
+    // Must refuse binding to 0.0.0.0
+    assert.throws(() => {
+      createLocalControlServer({
+        storage,
+        orchestrator: orch,
+        meetings,
+        host: '0.0.0.0',
+        port: 0,
+      });
+    }, /non-loopback/i);
+
+    serverInstance = createLocalControlServer({
+      storage,
+      orchestrator: orch,
+      meetings,
+      host: '127.0.0.1',
+      port: 0,
+      backupDir: path.join(dir, 'backups'),
+    });
+    const { port, ownerToken } = await serverInstance.start();
+    const base = `http://127.0.0.1:${port}`;
+
+    // 1. Unauthorized request -> 401
+    const unauth = await fetch(`${base}/api/overview`);
+    assert.equal(unauth.status, 401);
+
+    // 2. Disallowed CORS origin -> 403 and NO wildcard Access-Control-Allow-Origin
+    const evilOrigin = await fetch(`${base}/api/overview`, {
+      headers: {
+        Authorization: `Bearer ${ownerToken}`,
+        Origin: 'https://attacker.example',
+      },
+    });
+    assert.equal(evilOrigin.status, 403);
+    assert.equal(evilOrigin.headers.get('access-control-allow-origin'), null);
+
+    // 3. Allowed CORS origin (GitHub Pages + localhost)
+    const ghOrigin = await fetch(`${base}/api/overview`, {
+      headers: {
+        Authorization: `Bearer ${ownerToken}`,
+        Origin: 'https://praduman-supanekar.github.io',
+      },
+    });
+    assert.equal(ghOrigin.status, 200);
+    assert.equal(
+      ghOrigin.headers.get('access-control-allow-origin'),
+      'https://praduman-supanekar.github.io',
+    );
+    const overview = await ghOrigin.json();
+    assert.equal(overview.state.agents.length, 16);
+    assert.equal(overview.departments.length, 7);
+
+    // 4. Open SSE stream and verify live state_updated event on mutation
+    const sseAbort = new AbortController();
+    const sseRes = await fetch(`${base}/api/events/stream`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+      signal: sseAbort.signal,
+    });
+    assert.equal(sseRes.status, 200);
+    const reader = sseRes.body.getReader();
+    const decoder = new TextDecoder();
+    const firstChunk = await reader.read();
+    assert.match(decoder.decode(firstChunk.value), /event: connected/);
+
+    // 5. Exercise REST mutations
+    const authHeaders = {
+      Authorization: `Bearer ${ownerToken}`,
+      'Content-Type': 'application/json',
+    };
+    const objRes = await fetch(`${base}/api/objectives`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        title: 'Server API Objective Test',
+        description: 'Validate full REST + SSE workflow',
+      }),
+    });
+    assert.equal(objRes.status, 201);
+
+    const sseMutationChunk = await reader.read();
+    assert.match(decoder.decode(sseMutationChunk.value), /event: state_updated/);
+    sseAbort.abort();
+
+    const approvalsRes = await fetch(`${base}/api/approvals`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    const approvalsJson = await approvalsRes.json();
+    assert.equal(approvalsJson.pending.length, 1);
+
+    const decideRes = await fetch(
+      `${base}/api/approvals/${approvalsJson.pending[0].id}/decide`,
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ decision: 'APPROVED', note: 'Verified via HTTP API' }),
+      },
+    );
+    assert.equal(decideRes.status, 200);
+
+    const auditRes = await fetch(`${base}/api/audit/verify`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    const auditJson = await auditRes.json();
+    assert.equal(auditJson.valid, true);
+
+    const backupRes = await fetch(`${base}/api/system/backup`, {
+      method: 'POST',
+      headers: authHeaders,
+    });
+    assert.equal(backupRes.status, 201);
+  } finally {
+    if (serverInstance) await serverInstance.stop();
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('20. Path-Jailed Workspace & License Scanner blocks traversal/symlink escapes and detects secrets', async () => {
+  const tmpWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-jail-'));
+  const outsideFile = path.join(os.tmpdir(), `corpos-outside-${Date.now()}.txt`);
+  try {
+    fs.writeFileSync(outsideFile, 'OUTSIDE_SECRET_DATA', 'utf8');
+    fs.writeFileSync(
+      path.join(tmpWorkspace, 'config.env'),
+      'LEAKED_KEY=AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz999999\n',
+      'utf8',
+    );
+    // Create a symlink inside tmpWorkspace pointing outside the jail
+    const symlinkPath = path.join(tmpWorkspace, 'escape-link.txt');
+    fs.symlinkSync(outsideFile, symlinkPath);
+
+    // Traversal and absolute path MUST throw PathJailError
+    assert.throws(() => resolveJailedPath(tmpWorkspace, '../etc/passwd'), PathJailError);
+    assert.throws(() => resolveJailedPath(tmpWorkspace, '/etc/passwd'), PathJailError);
+    assert.throws(() => resolveJailedPath(tmpWorkspace, 'escape-link.txt'), PathJailError);
+
+    // Secret scanner detects seeded secret inside jail and masks it (no raw secret leaked)
+    const secScan = scanWorkspaceSecrets(tmpWorkspace, '.');
+    assert.equal(secScan.clean, false);
+    assert.ok(secScan.findings.length >= 1);
+    assert.equal(secScan.findings[0].file, 'config.env');
+    assert.doesNotMatch(secScan.findings[0].maskedSample, /999999/);
+
+    // License scanner reads real repository package.json and stamps Legal Guardrail
+    const licScan = scanWorkspaceLicenses(process.cwd(), 'package.json');
+    assert.equal(licScan.packageName, 'corpos-mvp');
+    assert.ok(licScan.summary.totalDependencies >= 4);
+    assert.ok(licScan.assessment.startsWith(LEGAL_DISCLAIMER_STAMP));
+  } finally {
+    fs.rmSync(tmpWorkspace, { recursive: true, force: true });
+    if (fs.existsSync(outsideFile)) fs.unlinkSync(outsideFile);
+  }
+});
+
+test('21. CLI v2.0.0 approvals, approve, reject, and scan licenses commands work end-to-end', () => {
+  const { dir, dbPath } = makeTempDbPath('cli-v2');
+  const env = { ...process.env, CORPOS_DB_PATH: dbPath };
+  const runCli = (args) =>
+    spawnSync(process.execPath, ['cli.mjs', ...args], {
+      cwd: process.cwd(),
+      env,
+      encoding: 'utf8',
+    });
+
+  try {
+    const initRes = runCli(['init']);
+    assert.equal(initRes.status, 0, initRes.stderr);
+    assert.match(initRes.stdout, /7 departments, 16 agents, 32 signed MCP tools/);
+
+    const objRes = runCli(['objective', 'Audit PocketPDF Security & Prepare Release']);
+    assert.equal(objRes.status, 0, objRes.stderr);
+    assert.match(objRes.stdout, /Paused for Human Approval/);
+
+    const listRes = runCli(['approvals']);
+    assert.equal(listRes.status, 0, listRes.stderr);
+    const idMatch = /Ticket:\s+(apr[-_][a-zA-Z0-9_-]+)/.exec(listRes.stdout);
+    assert.ok(idMatch, `Expected pending approval ticket in output:\n${listRes.stdout}`);
+    const ticketId = idMatch[1];
+
+    const approveRes = runCli(['approve', ticketId, 'Verified via CLI']);
+    assert.equal(approveRes.status, 0, approveRes.stderr);
+    assert.match(approveRes.stdout, new RegExp(`${ticketId} -> APPROVED`));
+
+    // Submit a second objective and verify `cli.mjs reject`
+    const obj2Res = runCli(['objective', 'Harden Termux Offline Gateway & Backup Policy']);
+    assert.equal(obj2Res.status, 0, obj2Res.stderr);
+    const list2Res = runCli(['approvals']);
+    const id2Match = /Ticket:\s+(apr[-_][a-zA-Z0-9_-]+)/.exec(list2Res.stdout);
+    assert.ok(id2Match, `Expected second pending approval ticket:\n${list2Res.stdout}`);
+    const rejectRes = runCli(['reject', id2Match[1], 'Deferred to next window']);
+    assert.equal(rejectRes.status, 0, rejectRes.stderr);
+    assert.match(rejectRes.stdout, new RegExp(`${id2Match[1]} -> REJECTED`));
+
+    const verifyRes = runCli(['audit', 'verify']);
+    assert.equal(verifyRes.status, 0, verifyRes.stderr);
+    assert.match(verifyRes.stdout, /"valid": true/);
+
+    const scanRes = runCli(['scan', 'licenses']);
+    assert.equal(scanRes.status, 0, scanRes.stderr);
+    assert.ok(scanRes.stdout.includes(LEGAL_DISCLAIMER_STAMP));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+

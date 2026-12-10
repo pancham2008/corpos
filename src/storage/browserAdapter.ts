@@ -152,9 +152,9 @@ export class BrowserStorageAdapter implements StorageAdapter {
   async init(): Promise<PersistedCorpState> {
     if (this.state) return this.state;
 
-    // 1. Try IndexedDB first
+    // 1. Try IndexedDB first (must be v2 16-agent schema)
     const idbState = await readFromIdb();
-    if (idbState && Array.isArray(idbState.agents) && idbState.agents.length === 10) {
+    if (idbState && Array.isArray(idbState.agents) && idbState.agents.length === 16) {
       this.state = idbState;
       this.persistSyncMirror(this.state);
       return this.state;
@@ -166,7 +166,7 @@ export class BrowserStorageAdapter implements StorageAdapter {
         const raw = localStorage.getItem(LS_STATE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as PersistedCorpState;
-          if (parsed && Array.isArray(parsed.agents) && parsed.agents.length === 10) {
+          if (parsed && Array.isArray(parsed.agents) && parsed.agents.length === 16) {
             this.state = parsed;
             await writeToIdb(this.state);
             return this.state;
@@ -177,7 +177,7 @@ export class BrowserStorageAdapter implements StorageAdapter {
       }
     }
 
-    // 3. First run bootstrap
+    // 3. First run or v1->v2 upgrade bootstrap
     this.state = await createBootstrapState();
     await this.persist();
     return this.state;

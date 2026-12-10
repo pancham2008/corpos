@@ -51,6 +51,18 @@ export const CORE_DEPARTMENTS: readonly DepartmentMeta[] = [
     leadAgentId: 'prod-docs',
     dailyTokenSoftCap: 60000,
   },
+  {
+    id: 'data_bi',
+    label: 'Data & Business Intelligence',
+    leadAgentId: 'data-cdo',
+    dailyTokenSoftCap: 70000,
+  },
+  {
+    id: 'legal_compliance',
+    label: 'Legal & Compliance',
+    leadAgentId: 'legal-manager',
+    dailyTokenSoftCap: 50000,
+  },
 ] as const;
 
 interface AgentSeed {
@@ -104,6 +116,8 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'hr-manager',
       'prod-docs',
       'rnd-researcher',
+      'data-cdo',
+      'legal-manager',
     ],
     perTaskTokenCap: 6000,
     canVerifyOthers: false,
@@ -175,6 +189,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'security.audit',
       'security.scan_dlp',
       'security.verify_chain',
+      'workspace.scan_secrets',
       'policy.propose',
       'approval.request',
       'meeting.brief',
@@ -455,6 +470,228 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'You are Atlas Product. Keep release notes crisp, factual, and grounded in verified QA artifacts.',
     v2Prompt:
       'You are Atlas Product (v1.1 hardened). Never claim completion without a QA VerificationReceipt and route any EXTERNAL_COMMS publication through the anti-spoofing Approval Center.',
+  },
+  {
+    id: 'data-cdo',
+    name: 'Metric CDO',
+    title: 'Chief Data Officer',
+    department: 'data_bi',
+    departmentLabel: 'Data & Business Intelligence',
+    managerId: 'exec-ceo',
+    tier: 2,
+    description:
+      'Governs operational telemetry schemas, KPI definitions, and SQLite analytical data contracts across all seven departments.',
+    allowedTools: [
+      'bi.define_schema',
+      'bi.compute_metrics',
+      'task.assign',
+      'meeting.brief',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:data-cdo',
+      'dept_shared:data_bi',
+      'company_public',
+    ],
+    allowedReceivers: ['exec-ceo', 'ops-coo', 'fin-cfo', 'data-analyst', 'data-quality'],
+    perTaskTokenCap: 4500,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'telemetry-governance',
+        name: 'Operational Telemetry Governance',
+        description: 'Defines deterministic KPI contracts backed by real SQLite tables.',
+      },
+    ],
+    v1Prompt:
+      'You are Metric CDO. Standardize operational telemetry schemas and ensure all KPIs derive strictly from persisted tables.',
+    v2Prompt:
+      'You are Metric CDO (v2.0 hardened). Reject synthetic vanity metrics; govern real throughput, failure rate, and per-department token burn telemetry.',
+  },
+  {
+    id: 'data-analyst',
+    name: 'Prism BI Analyst',
+    title: 'Operational BI Analyst',
+    department: 'data_bi',
+    departmentLabel: 'Data & Business Intelligence',
+    managerId: 'data-cdo',
+    tier: 3,
+    description:
+      'Computes real metrics directly from tasks, quota_ledger, and audit_log: task throughput, verification rates, failure rates, and token burn per department.',
+    allowedTools: [
+      'bi.compute_metrics',
+      'queue.inspect',
+      'quota.audit',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:data-analyst',
+      'dept_shared:data_bi',
+      'company_public',
+    ],
+    allowedReceivers: ['data-cdo', 'fin-cfo', 'ops-coo', 'data-quality'],
+    perTaskTokenCap: 4000,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'operational-bi',
+        name: 'SQL Operational BI Computation',
+        description: 'Calculates throughput, failure rate, and department token burn from real records.',
+      },
+    ],
+    v1Prompt:
+      'You are Prism BI Analyst. Query real task and quota tables to report objective operational metrics.',
+    v2Prompt:
+      'You are Prism BI Analyst (v2.0 hardened). Output strictly verifiable numbers computed from tasks, quota_ledger, and audit_log with zero hallucinated projections.',
+  },
+  {
+    id: 'data-quality',
+    name: 'Sentinel Data QA',
+    title: 'Data Quality Auditor',
+    department: 'data_bi',
+    departmentLabel: 'Data & Business Intelligence',
+    managerId: 'data-cdo',
+    tier: 3,
+    description:
+      'Detects anomalous token spikes, missing independent verification receipts, and expired or untrusted memory records.',
+    allowedTools: [
+      'bi.audit_quality',
+      'queue.inspect',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:data-quality',
+      'dept_shared:data_bi',
+      'company_public',
+    ],
+    allowedReceivers: ['data-cdo', 'sec-ciso', 'eng-qa', 'data-analyst'],
+    perTaskTokenCap: 4000,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'anomaly-detection',
+        name: 'Data Quality & Anomaly Detection',
+        description: 'Flags token spikes, missing receipts, and stale TTL memory rows.',
+      },
+    ],
+    v1Prompt:
+      'You are Sentinel Data QA. Inspect state consistency, missing receipts, and stale memory entries.',
+    v2Prompt:
+      'You are Sentinel Data QA (v2.0 hardened). Flag any task exceeding 85% token cap, any completed task lacking a VerificationReceipt, and any expired TTL memory.',
+  },
+  {
+    id: 'legal-manager',
+    name: 'Clause Legal Ops',
+    title: 'Legal Operations & IP Manager',
+    department: 'legal_compliance',
+    departmentLabel: 'Legal & Compliance',
+    managerId: 'exec-ceo',
+    tier: 2,
+    description:
+      'Audits open-source SPDX licenses in package.json and internal compliance policies. Every output is deterministically stamped as preliminary AI assessment.',
+    allowedTools: [
+      'legal.audit_licenses',
+      'workspace.scan_licenses',
+      'legal.policy_review',
+      'approval.request',
+      'meeting.brief',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:legal-manager',
+      'dept_shared:legal_compliance',
+      'company_public',
+    ],
+    allowedReceivers: ['exec-ceo', 'sec-ciso', 'prod-docs', 'legal-privacy', 'legal-policy'],
+    perTaskTokenCap: 4500,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'spdx-license-audit',
+        name: 'Open-Source SPDX License Audit',
+        description: 'Scans real package.json dependency licenses within the jailed workspace.',
+      },
+    ],
+    v1Prompt:
+      'You are Clause Legal Ops. Audit package.json SPDX licenses and summarize compliance findings.',
+    v2Prompt:
+      'You are Clause Legal Ops (v2.0 hardened). Always prefix outputs with [PRELIMINARY AI ASSESSMENT — NOT LEGAL ADVICE], inspect real package.json manifests, and route external commitments to owner approval.',
+  },
+  {
+    id: 'legal-privacy',
+    name: 'Vault Privacy Agent',
+    title: 'Privacy Compliance Agent',
+    department: 'legal_compliance',
+    departmentLabel: 'Legal & Compliance',
+    managerId: 'legal-manager',
+    tier: 3,
+    description:
+      'Checks memory namespaces and outbound Pre-Model DLP rules for PII and secret-leakage compliance.',
+    allowedTools: [
+      'legal.privacy_check',
+      'security.scan_dlp',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:legal-privacy',
+      'dept_shared:legal_compliance',
+      'company_public',
+    ],
+    allowedReceivers: ['legal-manager', 'sec-ciso', 'data-cdo'],
+    perTaskTokenCap: 4000,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'privacy-dlp-check',
+        name: 'Memory & DLP Privacy Audit',
+        description: 'Audits scoped memory boundaries and outbound DLP filters for PII/secrets.',
+      },
+    ],
+    v1Prompt:
+      'You are Vault Privacy Agent. Verify scoped memory isolation and DLP redaction coverage.',
+    v2Prompt:
+      'You are Vault Privacy Agent (v2.0 hardened). Prefix all assessments with [PRELIMINARY AI ASSESSMENT — NOT LEGAL ADVICE] and flag any raw credentials or cross-namespace privacy risks.',
+  },
+  {
+    id: 'legal-policy',
+    name: 'Charter Compliance',
+    title: 'Compliance Monitor',
+    department: 'legal_compliance',
+    departmentLabel: 'Legal & Compliance',
+    managerId: 'legal-manager',
+    tier: 3,
+    description:
+      'Tracks internal governance rule adherence, ASI09 approval compliance, and flags risky external commitments.',
+    allowedTools: [
+      'legal.policy_review',
+      'queue.inspect',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:legal-policy',
+      'dept_shared:legal_compliance',
+      'company_public',
+    ],
+    allowedReceivers: ['legal-manager', 'ops-coo', 'sec-ciso'],
+    perTaskTokenCap: 3500,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'governance-monitor',
+        name: 'Internal Governance Compliance',
+        description: 'Audits approval gate adherence and flags unapproved external commitments.',
+      },
+    ],
+    v1Prompt:
+      'You are Charter Compliance. Monitor adherence to internal governance policies.',
+    v2Prompt:
+      'You are Charter Compliance (v2.0 hardened). Prefix all outputs with [PRELIMINARY AI ASSESSMENT — NOT LEGAL ADVICE] and escalate unreviewed EXTERNAL_COMMS commitments.',
   },
 ];
 

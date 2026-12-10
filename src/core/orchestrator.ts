@@ -8,6 +8,11 @@
  * - Emergency Kill Switch: immediate halt + OWNER_OVERRIDE audit entry
  */
 
+import {
+  computeOperationalBiReport,
+  runDataQualityAudit,
+  stampLegalOutput,
+} from './analytics.ts';
 import { generateId, nowIso, sha256Canonical, sha256Hex } from './crypto.ts';
 import { ModelGateway } from './gateway.ts';
 import { ScopedMemoryService } from './memory.ts';
@@ -28,8 +33,10 @@ import {
   type AuditEntry,
   type AuditEventType,
   type AutonomyLevel,
+  type DataQualityReport,
   type DepartmentId,
   type ObjectiveSpec,
+  type OperationalBiReport,
   type PersistedCorpState,
   type RiskCategory,
   type Task,
@@ -120,6 +127,81 @@ export class CorpOSOrchestrator {
 
   async verifyAuditIntegrity(): Promise<AuditChainVerification> {
     return verifyAuditChain(this.storage.getState().auditLog);
+  }
+
+  /**
+   * Operational BI Analyst (data-analyst) real computation over tasks, quota_ledger, and audit_log.
+   */
+  async computeOperationalBi(): Promise<OperationalBiReport> {
+    const guard = await this.invokeToolGuard({
+      actorId: 'data-analyst',
+      toolName: 'bi.compute_metrics',
+    });
+    if (!guard.allowed) {
+      throw new Error(`BI computation denied: ${guard.reason}`);
+    }
+    return computeOperationalBiReport(this.storage.getState());
+  }
+
+  /**
+   * Data Quality Auditor (data-quality) inspection for token spikes, missing receipts, and stale memory.
+   */
+  async auditDataQuality(): Promise<DataQualityReport> {
+    const guard = await this.invokeToolGuard({
+      actorId: 'data-quality',
+      toolName: 'bi.audit_quality',
+    });
+    if (!guard.allowed) {
+      throw new Error(`Data quality audit denied: ${guard.reason}`);
+    }
+    return runDataQualityAudit(this.storage.getState());
+  }
+
+  /**
+   * Executes a legal-* compliance assessment and enforces the mandatory runtime disclaimer stamp.
+   */
+  async runLegalAssessment(params: {
+    agentId: 'legal-manager' | 'legal-privacy' | 'legal-policy';
+    topic: string;
+    findingsSummary: string;
+  }): Promise<{ agentId: string; assessment: string; digestSha256: string }> {
+    this.assertNotEmergencyStopped('runLegalAssessment');
+    const toolName =
+      params.agentId === 'legal-privacy'
+        ? 'legal.privacy_check'
+        : params.agentId === 'legal-manager'
+          ? 'legal.audit_licenses'
+          : 'legal.policy_review';
+
+    const guard = await this.invokeToolGuard({
+      actorId: params.agentId,
+      toolName,
+    });
+    if (!guard.allowed) {
+      throw new Error(`Legal assessment denied: ${guard.reason}`);
+    }
+
+    const resp = await this.gateway.complete({
+      actorId: params.agentId,
+      department: 'legal_compliance',
+      purpose: `legal_assessment:${params.topic}`,
+      prompt: `Review "${params.topic}": ${params.findingsSummary}`,
+      deterministicFallback: () =>
+        `Assessment by ${params.agentId} for "${params.topic}": ${params.findingsSummary}`,
+    });
+
+    const assessment = stampLegalOutput(params.agentId, resp.text);
+    const digestSha256 = await sha256Hex(assessment);
+
+    await this.appendAudit({
+      actorId: params.agentId,
+      eventType: 'LEGAL_ASSESSMENT',
+      targetId: params.topic,
+      outcome: 'INFO',
+      details: `Issued stamped legal assessment (${digestSha256.slice(0, 12)}) for "${params.topic}".`,
+    });
+
+    return { agentId: params.agentId, assessment, digestSha256 };
   }
 
   private assertNotEmergencyStopped(actionLabel: string): void {
@@ -1106,8 +1188,12 @@ export class CorpOSOrchestrator {
         },
       });
 
-      task.artifact = completion.text;
-      task.artifactSha256 = await sha256Hex(completion.text);
+      const stampedArtifact = stampLegalOutput(
+        task.assignedAgentId,
+        completion.text,
+      );
+      task.artifact = stampedArtifact;
+      task.artifactSha256 = await sha256Hex(stampedArtifact);
       task.tokensUsed = completion.tokensUsed;
       await this.storage.upsertTask(task);
       await this.transitionTask(task.id, 'COMPLETED', task.assignedAgentId, 'artifact_submitted');

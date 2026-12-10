@@ -9,7 +9,9 @@ export type DepartmentId =
   | 'operations'
   | 'cybersecurity'
   | 'engineering'
-  | 'product_rnd';
+  | 'product_rnd'
+  | 'data_bi'
+  | 'legal_compliance';
 
 export type AgentStatus = 'ACTIVE' | 'PAUSED' | 'QUARANTINED';
 
@@ -265,8 +267,12 @@ export interface QuotaRecord {
   requestsUsed: number;
   dailyRequestLimit: number;
   tokensUsed: number;
+  promptTokens: number;
+  completionTokens: number;
   dailyTokenLimit: number;
   departmentTokens: Record<DepartmentId, number>;
+  lastLatencyMs: number | null;
+  lastHttpStatus: number | null;
   lastError: string | null;
   rateLimitedUntil: string | null;
   updatedAt: string;
@@ -291,7 +297,9 @@ export type AuditEventType =
   | 'MEETING_COMPLETED'
   | 'OWNER_OVERRIDE'
   | 'AUTONOMY_CHANGED'
-  | 'BACKUP_CREATED';
+  | 'BACKUP_CREATED'
+  | 'WORKSPACE_SCAN'
+  | 'LEGAL_ASSESSMENT';
 
 export interface AuditEntry {
   seq: number;
@@ -369,12 +377,51 @@ export interface OwaspControlStatus {
 
 export interface ProviderByokConfig {
   geminiApiKey?: string;
+  geminiModel?: string;
   groqApiKey?: string;
+  groqModel?: string;
   cloudflareAccountId?: string;
   cloudflareApiToken?: string;
+  cloudflareModel?: string;
   openrouterApiKey?: string;
+  openrouterModel?: string;
   localLlamaUrl?: string;
+  localLlamaModel?: string;
   preferredOrder: ProviderId[];
+}
+
+export interface OperationalBiReport {
+  generatedAt: string;
+  generatedBy: 'data-analyst';
+  totalTasks: number;
+  verifiedTasks: number;
+  failedOrEscalatedTasks: number;
+  verificationRatePercent: number;
+  failureRatePercent: number;
+  totalTokensBurned: number;
+  totalPromptTokens: number;
+  totalCompletionTokens: number;
+  tokensByDepartment: Record<DepartmentId, number>;
+  tasksByDepartment: Record<DepartmentId, number>;
+  auditEventsCount: number;
+  securityInterventions: number;
+}
+
+export interface DataQualityReport {
+  generatedAt: string;
+  auditedBy: 'data-quality';
+  healthy: boolean;
+  anomalousTokenTasks: Array<{ taskId: string; title: string; tokensUsed: number; budget: number }>;
+  missingReceiptTasks: Array<{ taskId: string; title: string; status: TaskStatus }>;
+  expiredMemoryCount: number;
+  untrustedMemoryCount: number;
+  findings: string[];
+}
+
+export interface KernelConnectionConfig {
+  mode: 'browser_sandbox' | 'termux_kernel';
+  baseUrl: string;
+  bearerToken: string;
 }
 
 export interface PersistedCorpState {

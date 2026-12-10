@@ -73,6 +73,8 @@ export function createInitialQuotaRecords(timestamp = nowIso()): QuotaRecord[] {
     cybersecurity: 0,
     engineering: 0,
     product_rnd: 0,
+    data_bi: 0,
+    legal_compliance: 0,
   };
   return (Object.keys(PROVIDER_DAILY_LIMITS) as ProviderId[]).map((providerId) => ({
     id: `${providerId}:${dateKey}`,
@@ -81,8 +83,12 @@ export function createInitialQuotaRecords(timestamp = nowIso()): QuotaRecord[] {
     requestsUsed: 0,
     dailyRequestLimit: PROVIDER_DAILY_LIMITS[providerId].requests,
     tokensUsed: 0,
+    promptTokens: 0,
+    completionTokens: 0,
     dailyTokenLimit: PROVIDER_DAILY_LIMITS[providerId].tokens,
     departmentTokens: { ...emptyDepts },
+    lastLatencyMs: null,
+    lastHttpStatus: null,
     lastError: null,
     rateLimitedUntil: null,
     updatedAt: timestamp,
@@ -113,10 +119,10 @@ export async function createBootstrapState(
     prevEntry: undefined,
     actorId: 'system',
     eventType: 'SYSTEM_INIT',
-    targetId: 'corpos-v1.0.0',
+    targetId: 'corpos-v2.0.0',
     outcome: 'INFO',
     details:
-      'Initialized CorpOS v1.0.0 with 5 departments, 10 signed agents, 24 signed MCP tools, and zero-cost Deterministic Offline Mode.',
+      'Initialized CorpOS v2.0.0 with 7 departments, 16 signed agents, 32 signed MCP tools, and zero-cost Deterministic Offline Mode.',
     timestamp,
   });
 

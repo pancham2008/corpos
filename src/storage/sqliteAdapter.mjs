@@ -194,8 +194,12 @@ CREATE TABLE IF NOT EXISTS quota_ledger (
   requests_used INTEGER NOT NULL,
   daily_request_limit INTEGER NOT NULL,
   tokens_used INTEGER NOT NULL,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
   daily_token_limit INTEGER NOT NULL,
   department_tokens_json TEXT NOT NULL,
+  last_latency_ms INTEGER,
+  last_http_status INTEGER,
   last_error TEXT,
   rate_limited_until TEXT,
   updated_at TEXT NOT NULL
@@ -231,7 +235,26 @@ export class SqliteStorageAdapter {
     }
     this.db = new DatabaseSync(dbPath);
     this.db.exec(SCHEMA_SQL);
+    this._migrateQuotaColumns();
     this._cache = null;
+  }
+
+  _migrateQuotaColumns() {
+    const cols = new Set(
+      this.db.prepare('PRAGMA table_info(quota_ledger)').all().map((c) => c.name),
+    );
+    if (!cols.has('prompt_tokens')) {
+      this.db.exec('ALTER TABLE quota_ledger ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!cols.has('completion_tokens')) {
+      this.db.exec('ALTER TABLE quota_ledger ADD COLUMN completion_tokens INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!cols.has('last_latency_ms')) {
+      this.db.exec('ALTER TABLE quota_ledger ADD COLUMN last_latency_ms INTEGER');
+    }
+    if (!cols.has('last_http_status')) {
+      this.db.exec('ALTER TABLE quota_ledger ADD COLUMN last_http_status INTEGER');
+    }
   }
 
   getPragmas() {
@@ -444,8 +467,12 @@ export class SqliteStorageAdapter {
         requestsUsed: r.requests_used,
         dailyRequestLimit: r.daily_request_limit,
         tokensUsed: r.tokens_used,
+        promptTokens: r.prompt_tokens ?? 0,
+        completionTokens: r.completion_tokens ?? 0,
         dailyTokenLimit: r.daily_token_limit,
         departmentTokens: JSON.parse(r.department_tokens_json),
+        lastLatencyMs: r.last_latency_ms ?? null,
+        lastHttpStatus: r.last_http_status ?? null,
         lastError: r.last_error,
         rateLimitedUntil: r.rate_limited_until,
         updatedAt: r.updated_at,
@@ -864,13 +891,18 @@ export class SqliteStorageAdapter {
       .prepare(
         `INSERT INTO quota_ledger (
           id, provider_id, date_key, requests_used, daily_request_limit,
-          tokens_used, daily_token_limit, department_tokens_json,
+          tokens_used, prompt_tokens, completion_tokens, daily_token_limit,
+          department_tokens_json, last_latency_ms, last_http_status,
           last_error, rate_limited_until, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           requests_used = excluded.requests_used,
           tokens_used = excluded.tokens_used,
+          prompt_tokens = excluded.prompt_tokens,
+          completion_tokens = excluded.completion_tokens,
           department_tokens_json = excluded.department_tokens_json,
+          last_latency_ms = excluded.last_latency_ms,
+          last_http_status = excluded.last_http_status,
           last_error = excluded.last_error,
           rate_limited_until = excluded.rate_limited_until,
           updated_at = excluded.updated_at`,
@@ -882,8 +914,12 @@ export class SqliteStorageAdapter {
         quota.requestsUsed,
         quota.dailyRequestLimit,
         quota.tokensUsed,
+        quota.promptTokens ?? 0,
+        quota.completionTokens ?? 0,
         quota.dailyTokenLimit,
         JSON.stringify(quota.departmentTokens),
+        quota.lastLatencyMs ?? null,
+        quota.lastHttpStatus ?? null,
         quota.lastError,
         quota.rateLimitedUntil,
         quota.updatedAt,

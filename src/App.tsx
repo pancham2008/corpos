@@ -10,10 +10,12 @@ import {
   LayoutDashboard,
   ListChecks,
   Network,
+  Server,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
 import { ApprovalCenterView } from './components/ApprovalCenterView.tsx';
+import { GatewayKernelDrawer } from './components/GatewayKernelDrawer.tsx';
 import { MeetingsView } from './components/MeetingsView.tsx';
 import { ObjectivesTasksView } from './components/ObjectivesTasksView.tsx';
 import { OrgAgentsView } from './components/OrgAgentsView.tsx';
@@ -83,6 +85,7 @@ const NAV_ITEMS: ReadonlyArray<{
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const [gatewayDrawerOpen, setGatewayDrawerOpen] = useState(false);
   const corp = useCorpOS();
 
   if (!corp.ready || !corp.state || !corp.chainStatus) {
@@ -90,11 +93,11 @@ export default function App() {
       <div className="flex min-h-screen items-center justify-center bg-[#090D16] p-6 text-slate-300">
         <div className="w-full max-w-sm rounded-xl border border-slate-800 bg-[#0F1624] p-6">
           <div className="text-base font-semibold text-slate-100">
-            Initializing CorpOS v1.0.0
+            Initializing CorpOS v2.0.0
           </div>
           <p className="mt-2 text-xs text-slate-400">
-            Verifying signed agent capability manifests, MCP tool hashes, and
-            SHA-256 audit chain...
+            Verifying 16 signed agent manifests, 32 MCP tool hashes, and SHA-256
+            audit chain...
           </p>
         </div>
       </div>
@@ -112,10 +115,11 @@ export default function App() {
         {/* Desktop Sidebar (256px) */}
         <aside className="hidden w-64 shrink-0 flex-col justify-between border-r border-slate-800 bg-[#0B111D] lg:flex">
           <div>
-            <div className="flex h-14 items-center border-b border-slate-800 px-6">
+            <div className="flex h-14 items-center justify-between border-b border-slate-800 px-6">
               <span className="font-display text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap">
                 CorpOS
               </span>
+              <span className="font-mono text-[11px] text-slate-500">v2.0</span>
             </div>
 
             <nav aria-label="Primary Sidebar Navigation" className="space-y-1 p-3">
@@ -155,6 +159,18 @@ export default function App() {
 
           <div className="border-t border-slate-800 p-4 text-xs">
             <div className="flex items-center justify-between text-slate-400">
+              <span>Runtime</span>
+              <span
+                className={`font-mono ${
+                  corp.kernelStatus === 'connected'
+                    ? 'text-emerald-400'
+                    : 'text-slate-200'
+                }`}
+              >
+                {corp.kernelStatus === 'connected' ? 'Termux Live' : 'Sandbox'}
+              </span>
+            </div>
+            <div className="mt-1.5 flex items-center justify-between text-slate-400">
               <span>Autonomy</span>
               <span className="font-mono tabular-nums text-slate-200">
                 Level {corp.state.company.autonomyLevel}
@@ -182,15 +198,12 @@ export default function App() {
         {/* Main Viewport Column */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Compact Top Header (52px on mobile, 56px on desktop) */}
-          <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between gap-4 border-b border-slate-800 bg-[#090D16]/95 px-4 backdrop-blur-md lg:h-14 lg:px-8">
-            <div className="flex min-w-0 items-center gap-3">
+          <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between gap-3 border-b border-slate-800 bg-[#090D16]/95 px-4 backdrop-blur-md lg:h-14 lg:px-8">
+            <div className="flex min-w-0 items-center gap-2.5">
               <span className="font-display text-base font-bold tracking-tight text-slate-100 whitespace-nowrap lg:hidden">
                 CorpOS
               </span>
-              <span
-                aria-hidden="true"
-                className="text-slate-600 lg:hidden"
-              >
+              <span aria-hidden="true" className="text-slate-600 lg:hidden">
                 /
               </span>
               <h1 className="truncate text-sm font-semibold text-slate-100 lg:text-base">
@@ -198,8 +211,28 @@ export default function App() {
               </h1>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <PWAInstallButton />
+              <button
+                type="button"
+                onClick={() => setGatewayDrawerOpen(true)}
+                aria-label="Open Model Gateway and Termux Kernel settings"
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+                  corp.kernelStatus === 'connected'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                    : 'border-slate-700 bg-[#0F1624] text-slate-200 hover:border-slate-600'
+                }`}
+              >
+                <Server className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">
+                  {corp.kernelStatus === 'connected'
+                    ? 'Kernel Live'
+                    : 'Gateway / Kernel'}
+                </span>
+                <span className="sm:hidden">
+                  {corp.kernelStatus === 'connected' ? 'Live' : 'Gateway'}
+                </span>
+              </button>
               <button
                 type="button"
                 disabled={corp.busy}
@@ -209,7 +242,7 @@ export default function App() {
                     ? 'Resume operations'
                     : 'Engage emergency kill switch'
                 }
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${
                   corp.state.company.emergencyStopped
                     ? 'bg-emerald-600 text-white hover:bg-emerald-500'
                     : 'border border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
@@ -248,11 +281,11 @@ export default function App() {
               <OverviewView
                 state={corp.state}
                 chainStatus={corp.chainStatus}
-                byokConfig={corp.byokConfig}
+                kernelStatus={corp.kernelStatus}
                 busy={corp.busy}
                 onSetAutonomy={corp.setAutonomyLevel}
                 onToggleKillSwitch={corp.toggleKillSwitch}
-                onUpdateByok={corp.updateByokConfig}
+                onOpenGatewayDrawer={() => setGatewayDrawerOpen(true)}
                 onNavigate={setActiveTab}
                 onReset={corp.resetWorkspace}
               />
@@ -261,9 +294,12 @@ export default function App() {
             {activeTab === 'agents' && (
               <OrgAgentsView
                 state={corp.state}
+                biReport={corp.biReport}
+                dataQuality={corp.dataQuality}
                 busy={corp.busy}
                 onSetAgentStatus={corp.setAgentStatus}
                 onRollbackPrompt={corp.rollbackAgentPrompt}
+                onRunLegalSampleAudit={corp.runLegalSampleAudit}
               />
             )}
 
@@ -309,6 +345,21 @@ export default function App() {
           </main>
         </div>
       </div>
+
+      {/* Model Gateway & Termux Kernel Settings Drawer */}
+      <GatewayKernelDrawer
+        open={gatewayDrawerOpen}
+        onClose={() => setGatewayDrawerOpen(false)}
+        state={corp.state}
+        byokConfig={corp.byokConfig}
+        kernelConfig={corp.kernelConfig}
+        kernelStatus={corp.kernelStatus}
+        kernelError={corp.kernelError}
+        onUpdateByok={corp.updateByokConfig}
+        onTestProvider={corp.testProvider}
+        onConnectKernel={corp.connectTermuxKernel}
+        onDisconnectKernel={corp.disconnectTermuxKernel}
+      />
 
       {/* Mobile Fixed Bottom Navigation (60px height; 52 + 60 = 112px <= 13.3% of 844px mobile viewport) */}
       <nav

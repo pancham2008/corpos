@@ -1,13 +1,20 @@
 /**
- * CorpOS Multi-Provider Free Model Gateway (ASI01/ASI06/ASI08).
- * - Zero paid APIs, standard fetch() ONLY (no @google/genai)
- * - Supports gemini_free, groq_free, cloudflare_ai, openrouter_free, local_llamacpp,
- *   and deterministic_offline (default zero-key engine)
+ * CorpOS v2.0.0 Multi-Provider Free Model Gateway (ASI01/ASI06/ASI08).
+ * - Zero paid APIs, standard fetch() ONLY (zero @google/genai)
+ * - Real live fetch() adapters for:
+ *     1. Google Gemini Free Tier (generativelanguage.googleapis.com, gemini-2.5-flash)
+ *     2. Groq Free Plan (api.groq.com/openai/v1/chat/completions, llama-3.3-70b-versatile)
+ *     3. Cloudflare Workers AI (api.cloudflare.com/client/v4/accounts/{accountId}/ai/run/{model})
+ *     4. OpenRouter :free (openrouter.ai/api/v1/chat/completions)
+ *     5. Local llama.cpp Server (http://127.0.0.1:8080/v1/chat/completions)
+ *     6. Deterministic Offline Engine (zero-key ₹0 default)
+ * - Mandatory Pre-Model Secret Scanner before every fetch()
+ * - Mandatory Legal Guardrail stamp on all legal-* agent responses
+ * - Records prompt_tokens, completion_tokens, latency_ms, and http_status into quota_ledger
  * - Automatic HTTP 429 / 5xx / timeout failover -> Degraded Offline Mode
- * - Per-provider daily quota tracking & per-department soft throttles
- * - Mandatory Pre-Model Secret Scanner on every outbound request
  */
 
+import { stampLegalOutput } from './analytics.ts';
 import { nowIso } from './crypto.ts';
 import { CORE_DEPARTMENTS } from './registry.ts';
 import { createAuditEntry, scanForSecrets } from './security.ts';
@@ -38,9 +45,21 @@ export interface GatewayResponse {
   degradedOffline: boolean;
   text: string;
   tokensUsed: number;
-  failoverTrail: Array<{ provider: ProviderId; reason: string }>;
+  promptTokens: number;
+  completionTokens: number;
+  latencyMs: number;
+  httpStatus: number;
+  failoverTrail: Array<{ provider: ProviderId; reason: string; httpStatus?: number }>;
   blockedByDlp?: boolean;
   dlpResult?: SecretScanResult;
+}
+
+export interface ProviderTestResult {
+  providerId: ProviderId;
+  ok: boolean;
+  httpStatus: number;
+  latencyMs: number;
+  message: string;
 }
 
 export type FetchLike = (
@@ -57,6 +76,30 @@ const DEFAULT_PROVIDER_ORDER: ProviderId[] = [
   'openrouter_free',
 ];
 
+export const DEFAULT_PROVIDER_MODELS = {
+  gemini_free: 'gemini-2.5-flash',
+  groq_free: 'llama-3.3-70b-versatile',
+  cloudflare_ai: '@cf/meta/llama-3.1-8b-instruct',
+  openrouter_free: 'meta-llama/llama-3.3-70b-instruct:free',
+  local_llamacpp: 'local-gguf',
+} as const;
+
+/**
+ * Safely reads optional Node/Termux environment variables without ever touching SQLite or git.
+ */
+export function loadEnvByokConfig(): Partial<ProviderByokConfig> {
+  if (typeof process === 'undefined' || !process.env) return {};
+  const env = process.env;
+  const cfg: Partial<ProviderByokConfig> = {};
+  if (env.CORPOS_GEMINI_KEY) cfg.geminiApiKey = env.CORPOS_GEMINI_KEY;
+  if (env.CORPOS_GROQ_KEY) cfg.groqApiKey = env.CORPOS_GROQ_KEY;
+  if (env.CORPOS_CF_ACCOUNT_ID) cfg.cloudflareAccountId = env.CORPOS_CF_ACCOUNT_ID;
+  if (env.CORPOS_CF_TOKEN) cfg.cloudflareApiToken = env.CORPOS_CF_TOKEN;
+  if (env.CORPOS_OPENROUTER_KEY) cfg.openrouterApiKey = env.CORPOS_OPENROUTER_KEY;
+  if (env.CORPOS_LLAMACPP_URL) cfg.localLlamaUrl = env.CORPOS_LLAMACPP_URL;
+  return cfg;
+}
+
 export class ModelGateway {
   private readonly storage: StorageAdapter;
   private config: ProviderByokConfig;
@@ -68,14 +111,24 @@ export class ModelGateway {
     fetchImpl?: FetchLike,
   ) {
     this.storage = storage;
+    const envCfg = loadEnvByokConfig();
     this.config = {
       preferredOrder: config?.preferredOrder ?? [...DEFAULT_PROVIDER_ORDER],
-      geminiApiKey: config?.geminiApiKey,
-      groqApiKey: config?.groqApiKey,
-      cloudflareAccountId: config?.cloudflareAccountId,
-      cloudflareApiToken: config?.cloudflareApiToken,
-      openrouterApiKey: config?.openrouterApiKey,
-      localLlamaUrl: config?.localLlamaUrl ?? 'http://127.0.0.1:8080',
+      geminiApiKey: config?.geminiApiKey ?? envCfg.geminiApiKey,
+      geminiModel: config?.geminiModel ?? DEFAULT_PROVIDER_MODELS.gemini_free,
+      groqApiKey: config?.groqApiKey ?? envCfg.groqApiKey,
+      groqModel: config?.groqModel ?? DEFAULT_PROVIDER_MODELS.groq_free,
+      cloudflareAccountId: config?.cloudflareAccountId ?? envCfg.cloudflareAccountId,
+      cloudflareApiToken: config?.cloudflareApiToken ?? envCfg.cloudflareApiToken,
+      cloudflareModel:
+        config?.cloudflareModel ?? DEFAULT_PROVIDER_MODELS.cloudflare_ai,
+      openrouterApiKey: config?.openrouterApiKey ?? envCfg.openrouterApiKey,
+      openrouterModel:
+        config?.openrouterModel ?? DEFAULT_PROVIDER_MODELS.openrouter_free,
+      localLlamaUrl:
+        config?.localLlamaUrl ?? envCfg.localLlamaUrl ?? 'http://127.0.0.1:8080',
+      localLlamaModel:
+        config?.localLlamaModel ?? DEFAULT_PROVIDER_MODELS.local_llamacpp,
     };
     this.fetchImpl = fetchImpl ?? globalThis.fetch.bind(globalThis);
   }
@@ -97,7 +150,23 @@ export class ModelGateway {
     const dateKey = todayDateKey();
     const id = `${providerId}:${dateKey}`;
     const existing = state.quotaRecords.find((q) => q.id === id);
-    if (existing) return existing;
+    if (existing) {
+      // Backfill v2 fields cleanly if loaded from older snapshot
+      existing.promptTokens = existing.promptTokens ?? 0;
+      existing.completionTokens = existing.completionTokens ?? 0;
+      existing.lastLatencyMs = existing.lastLatencyMs ?? null;
+      existing.lastHttpStatus = existing.lastHttpStatus ?? null;
+      existing.departmentTokens = {
+        executive: existing.departmentTokens?.executive ?? 0,
+        operations: existing.departmentTokens?.operations ?? 0,
+        cybersecurity: existing.departmentTokens?.cybersecurity ?? 0,
+        engineering: existing.departmentTokens?.engineering ?? 0,
+        product_rnd: existing.departmentTokens?.product_rnd ?? 0,
+        data_bi: existing.departmentTokens?.data_bi ?? 0,
+        legal_compliance: existing.departmentTokens?.legal_compliance ?? 0,
+      };
+      return existing;
+    }
 
     const limits = PROVIDER_DAILY_LIMITS[providerId];
     const fresh: QuotaRecord = {
@@ -107,6 +176,8 @@ export class ModelGateway {
       requestsUsed: 0,
       dailyRequestLimit: limits.requests,
       tokensUsed: 0,
+      promptTokens: 0,
+      completionTokens: 0,
       dailyTokenLimit: limits.tokens,
       departmentTokens: {
         executive: 0,
@@ -114,7 +185,11 @@ export class ModelGateway {
         cybersecurity: 0,
         engineering: 0,
         product_rnd: 0,
+        data_bi: 0,
+        legal_compliance: 0,
       },
+      lastLatencyMs: null,
+      lastHttpStatus: null,
       lastError: null,
       rateLimitedUntil: null,
       updatedAt: nowIso(),
@@ -155,7 +230,7 @@ export class ModelGateway {
   }
 
   private estimateTokens(text: string): number {
-    return Math.max(12, Math.ceil(text.length / 4));
+    return Math.max(8, Math.ceil(text.length / 4));
   }
 
   private async appendAudit(
@@ -183,32 +258,44 @@ export class ModelGateway {
     prompt: string,
     maxTokens: number,
     timeoutMs: number,
-  ): Promise<{ status: number; text?: string; error?: string }> {
+  ): Promise<{
+    status: number;
+    latencyMs: number;
+    text?: string;
+    promptTokens?: number;
+    completionTokens?: number;
+    error?: string;
+  }> {
+    const started = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       let url = '';
-      let headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       let body: Record<string, unknown> = {};
 
       if (providerId === 'gemini_free') {
-        const key = this.config.geminiApiKey ?? '';
-        url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(key)}`;
+        const model = this.config.geminiModel || DEFAULT_PROVIDER_MODELS.gemini_free;
+        url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+        headers['x-goog-api-key'] = this.config.geminiApiKey ?? '';
         body = {
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { maxOutputTokens: maxTokens },
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { maxOutputTokens: maxTokens, temperature: 0.2 },
         };
       } else if (providerId === 'groq_free') {
         url = 'https://api.groq.com/openai/v1/chat/completions';
         headers.Authorization = `Bearer ${this.config.groqApiKey ?? ''}`;
         body = {
-          model: 'llama-3.1-8b-instant',
+          model: this.config.groqModel || DEFAULT_PROVIDER_MODELS.groq_free,
           messages: [{ role: 'user', content: prompt }],
           max_tokens: maxTokens,
+          temperature: 0.2,
         };
       } else if (providerId === 'cloudflare_ai') {
-        url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(this.config.cloudflareAccountId ?? '')}/ai/run/@cf/meta/llama-3.1-8b-instruct`;
+        const model =
+          this.config.cloudflareModel || DEFAULT_PROVIDER_MODELS.cloudflare_ai;
+        url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(this.config.cloudflareAccountId ?? '')}/ai/run/${model}`;
         headers.Authorization = `Bearer ${this.config.cloudflareApiToken ?? ''}`;
         body = {
           messages: [{ role: 'user', content: prompt }],
@@ -217,9 +304,11 @@ export class ModelGateway {
       } else if (providerId === 'openrouter_free') {
         url = 'https://openrouter.ai/api/v1/chat/completions';
         headers.Authorization = `Bearer ${this.config.openrouterApiKey ?? ''}`;
-        headers['HTTP-Referer'] = 'https://corpos.local';
+        headers['HTTP-Referer'] = 'https://praduman-supanekar.github.io';
+        headers['X-Title'] = 'CorpOS v2.0.0';
         body = {
-          model: 'meta-llama/llama-3.1-8b-instruct:free',
+          model:
+            this.config.openrouterModel || DEFAULT_PROVIDER_MODELS.openrouter_free,
           messages: [{ role: 'user', content: prompt }],
           max_tokens: maxTokens,
         };
@@ -230,9 +319,11 @@ export class ModelGateway {
         );
         url = `${base}/v1/chat/completions`;
         body = {
-          model: 'local-gguf',
+          model:
+            this.config.localLlamaModel || DEFAULT_PROVIDER_MODELS.local_llamacpp,
           messages: [{ role: 'user', content: prompt }],
           max_tokens: maxTokens,
+          temperature: 0.2,
         };
       }
 
@@ -243,35 +334,66 @@ export class ModelGateway {
         signal: controller.signal,
       });
 
+      const latencyMs = Math.max(1, Date.now() - started);
+
       if (!response.ok) {
         return {
           status: response.status,
+          latencyMs,
           error: `HTTP ${response.status} from ${providerId}`,
         };
       }
 
       const json = (await response.json()) as Record<string, unknown>;
       let text = '';
+      let promptTokens: number | undefined;
+      let completionTokens: number | undefined;
+
       if (providerId === 'gemini_free') {
         const candidates = json.candidates as
           | Array<{ content?: { parts?: Array<{ text?: string }> } }>
           | undefined;
         text = candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+        const meta = json.usageMetadata as
+          | { promptTokenCount?: number; candidatesTokenCount?: number }
+          | undefined;
+        promptTokens = meta?.promptTokenCount;
+        completionTokens = meta?.candidatesTokenCount;
       } else if (providerId === 'cloudflare_ai') {
-        const result = json.result as { response?: string } | undefined;
+        const result = json.result as
+          | {
+              response?: string;
+              usage?: { prompt_tokens?: number; completion_tokens?: number };
+            }
+          | undefined;
         text = result?.response ?? '';
+        promptTokens = result?.usage?.prompt_tokens;
+        completionTokens = result?.usage?.completion_tokens;
       } else {
         const choices = json.choices as
           | Array<{ message?: { content?: string } }>
           | undefined;
         text = choices?.[0]?.message?.content ?? '';
+        const usage = json.usage as
+          | { prompt_tokens?: number; completion_tokens?: number }
+          | undefined;
+        promptTokens = usage?.prompt_tokens;
+        completionTokens = usage?.completion_tokens;
       }
 
-      return { status: 200, text: text.trim() || '[empty model response]' };
+      return {
+        status: response.status,
+        latencyMs,
+        text: text.trim() || '[empty model response]',
+        promptTokens,
+        completionTokens,
+      };
     } catch (err) {
+      const latencyMs = Math.max(1, Date.now() - started);
       const msg = err instanceof Error ? err.message : String(err);
       return {
         status: msg.toLowerCase().includes('abort') ? 408 : 503,
+        latencyMs,
         error: msg,
       };
     } finally {
@@ -280,10 +402,60 @@ export class ModelGateway {
   }
 
   /**
+   * Tests connectivity against a single provider without exposing secrets.
+   */
+  async testProviderConnection(
+    providerId: ProviderId,
+  ): Promise<ProviderTestResult> {
+    if (providerId === 'deterministic_offline') {
+      return {
+        providerId,
+        ok: true,
+        httpStatus: 200,
+        latencyMs: 1,
+        message: 'Local Deterministic Engine ready (₹0/month, 100% offline).',
+      };
+    }
+    if (!this.isProviderConfigured(providerId)) {
+      return {
+        providerId,
+        ok: false,
+        httpStatus: 400,
+        latencyMs: 0,
+        message: `Provider "${providerId}" is missing required credentials or URL.`,
+      };
+    }
+    const res = await this.invokeRemoteProvider(
+      providerId,
+      'Respond with OK for CorpOS connectivity probe.',
+      16,
+      5000,
+    );
+    const quota = this.getOrCreateQuota(providerId);
+    quota.lastLatencyMs = res.latencyMs;
+    quota.lastHttpStatus = res.status;
+    quota.lastError = res.status === 200 ? null : (res.error ?? `HTTP_${res.status}`);
+    quota.updatedAt = nowIso();
+    await this.storage.upsertQuota(quota);
+
+    return {
+      providerId,
+      ok: res.status === 200,
+      httpStatus: res.status,
+      latencyMs: res.latencyMs,
+      message:
+        res.status === 200
+          ? `Connected to ${providerId} in ${res.latencyMs}ms (HTTP 200).`
+          : `Connection failed (${res.error ?? `HTTP ${res.status}`}) in ${res.latencyMs}ms.`,
+    };
+  }
+
+  /**
    * Executes a model inference request with mandatory Pre-Model DLP scanning,
-   * department soft-throttle enforcement, and automatic HTTP 429/timeout failover.
+   * real token & latency telemetry, legal-* disclaimer stamping, and automatic 429 failover.
    */
   async complete(req: GatewayRequest): Promise<GatewayResponse> {
+    const started = Date.now();
     // 1. Mandatory Pre-Model Secret Scanner (ASI01 / ASI06)
     const dlp = scanForSecrets(req.prompt);
     if (!dlp.clean) {
@@ -301,13 +473,21 @@ export class ModelGateway {
         degradedOffline: false,
         text: '',
         tokensUsed: 0,
-        failoverTrail: [{ provider: 'deterministic_offline', reason: 'DLP_BLOCK' }],
+        promptTokens: 0,
+        completionTokens: 0,
+        latencyMs: Math.max(1, Date.now() - started),
+        httpStatus: 403,
+        failoverTrail: [{ provider: 'deterministic_offline', reason: 'DLP_BLOCK', httpStatus: 403 }],
         blockedByDlp: true,
         dlpResult: dlp,
       };
     }
 
-    const failoverTrail: Array<{ provider: ProviderId; reason: string }> = [];
+    const failoverTrail: Array<{
+      provider: ProviderId;
+      reason: string;
+      httpStatus?: number;
+    }> = [];
     const maxTokens = req.maxTokens ?? 512;
     const timeoutMs = req.timeoutMs ?? 6000;
     const deptThrottled = this.isDepartmentSoftThrottled(req.department);
@@ -316,7 +496,6 @@ export class ModelGateway {
       ...this.config.preferredOrder.filter((p) => p !== 'deterministic_offline'),
       'deterministic_offline',
     ];
-    // If deterministic_offline is explicitly first in preferredOrder, honor it immediately without network calls
     const effectiveOrder: ProviderId[] =
       this.config.preferredOrder[0] === 'deterministic_offline' || deptThrottled
         ? ['deterministic_offline']
@@ -333,13 +512,22 @@ export class ModelGateway {
 
     for (const providerId of effectiveOrder) {
       if (providerId === 'deterministic_offline') {
-        const text =
+        const rawText =
           req.deterministicFallback?.() ??
           `[Deterministic Offline Engine] Completed ${req.purpose} for ${req.actorId} at ₹0 cost.`;
-        const tokensUsed = this.estimateTokens(req.prompt) + this.estimateTokens(text);
+        const finalText = stampLegalOutput(req.actorId, rawText);
+        const promptTokens = this.estimateTokens(req.prompt);
+        const completionTokens = this.estimateTokens(finalText);
+        const tokensUsed = promptTokens + completionTokens;
+        const latencyMs = Math.max(1, Date.now() - started);
+
         const quota = this.getOrCreateQuota('deterministic_offline');
         quota.requestsUsed += 1;
+        quota.promptTokens += promptTokens;
+        quota.completionTokens += completionTokens;
         quota.tokensUsed += tokensUsed;
+        quota.lastLatencyMs = latencyMs;
+        quota.lastHttpStatus = 200;
         quota.departmentTokens[req.department] =
           (quota.departmentTokens[req.department] ?? 0) + tokensUsed;
         quota.updatedAt = nowIso();
@@ -365,8 +553,12 @@ export class ModelGateway {
           ok: true,
           providerUsed: 'deterministic_offline',
           degradedOffline: enteredDegraded || state.company.degradedOfflineMode,
-          text,
+          text: finalText,
           tokensUsed,
+          promptTokens,
+          completionTokens,
+          latencyMs,
+          httpStatus: 200,
           failoverTrail,
         };
       }
@@ -380,7 +572,7 @@ export class ModelGateway {
         quota.requestsUsed >= quota.dailyRequestLimit ||
         quota.tokensUsed >= quota.dailyTokenLimit
       ) {
-        failoverTrail.push({ provider: providerId, reason: 'DAILY_QUOTA_EXCEEDED' });
+        failoverTrail.push({ provider: providerId, reason: 'DAILY_QUOTA_EXCEEDED', httpStatus: 429 });
         continue;
       }
 
@@ -393,13 +585,21 @@ export class ModelGateway {
       );
 
       if (remoteResult.status === 200 && remoteResult.text) {
-        // Post-Tool/Model Secret Scanner check on output too
         const outputScan = scanForSecrets(remoteResult.text);
         const safeText = outputScan.clean ? remoteResult.text : outputScan.redactedText;
-        const tokensUsed =
-          this.estimateTokens(req.prompt) + this.estimateTokens(safeText);
+        const finalText = stampLegalOutput(req.actorId, safeText);
+        const promptTokens =
+          remoteResult.promptTokens ?? this.estimateTokens(req.prompt);
+        const completionTokens =
+          remoteResult.completionTokens ?? this.estimateTokens(finalText);
+        const tokensUsed = promptTokens + completionTokens;
+
         quota.requestsUsed += 1;
+        quota.promptTokens += promptTokens;
+        quota.completionTokens += completionTokens;
         quota.tokensUsed += tokensUsed;
+        quota.lastLatencyMs = remoteResult.latencyMs;
+        quota.lastHttpStatus = remoteResult.status;
         quota.departmentTokens[req.department] =
           (quota.departmentTokens[req.department] ?? 0) + tokensUsed;
         quota.lastError = null;
@@ -416,13 +616,16 @@ export class ModelGateway {
           ok: true,
           providerUsed: providerId,
           degradedOffline: false,
-          text: safeText,
+          text: finalText,
           tokensUsed,
+          promptTokens,
+          completionTokens,
+          latencyMs: remoteResult.latencyMs,
+          httpStatus: remoteResult.status,
           failoverTrail,
         };
       }
 
-      // HTTP 429 or timeout / 5xx -> record rate limit & fail over to next provider
       const reason =
         remoteResult.status === 429
           ? 'HTTP_429_RATE_LIMITED'
@@ -430,23 +633,35 @@ export class ModelGateway {
             ? 'TIMEOUT'
             : remoteResult.error ?? `HTTP_${remoteResult.status}`;
       quota.lastError = reason;
+      quota.lastLatencyMs = remoteResult.latencyMs;
+      quota.lastHttpStatus = remoteResult.status;
       if (remoteResult.status === 429) {
         quota.rateLimitedUntil = new Date(Date.now() + 60_000).toISOString();
       }
       quota.updatedAt = nowIso();
       await this.storage.upsertQuota(quota);
-      failoverTrail.push({ provider: providerId, reason });
+      failoverTrail.push({
+        provider: providerId,
+        reason,
+        httpStatus: remoteResult.status,
+      });
     }
 
-    // Fallback safety net (should always resolve inside loop)
+    const fallbackText = stampLegalOutput(
+      req.actorId,
+      req.deterministicFallback?.() ??
+        `[Degraded Offline Mode] Deterministic completion for ${req.purpose}.`,
+    );
     return {
       ok: true,
       providerUsed: 'deterministic_offline',
       degradedOffline: true,
-      text:
-        req.deterministicFallback?.() ??
-        `[Degraded Offline Mode] Deterministic completion for ${req.purpose}.`,
+      text: fallbackText,
       tokensUsed: 24,
+      promptTokens: 12,
+      completionTokens: 12,
+      latencyMs: Math.max(1, Date.now() - started),
+      httpStatus: 200,
       failoverTrail,
     };
   }

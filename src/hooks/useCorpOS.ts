@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ModelGateway } from '../core/gateway.ts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  computeOperationalBiReport,
+  runDataQualityAudit,
+} from '../core/analytics.ts';
+import { ModelGateway, type ProviderTestResult } from '../core/gateway.ts';
 import { BlackboardMeetingEngine } from '../core/meetings.ts';
 import { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import {
@@ -11,10 +15,14 @@ import type {
   AgentStatus,
   AuditChainVerification,
   AutonomyLevel,
+  DataQualityReport,
+  KernelConnectionConfig,
   ObjectiveSpec,
+  OperationalBiReport,
   OwaspControlStatus,
   PersistedCorpState,
   ProviderByokConfig,
+  ProviderId,
   SecretScanResult,
 } from '../core/types.ts';
 import {
@@ -22,6 +30,8 @@ import {
   loadBrowserByokConfig,
   saveBrowserByokConfig,
 } from '../storage/browserAdapter.ts';
+
+export type KernelStatus = 'sandbox' | 'connecting' | 'connected' | 'error';
 
 export interface CorpOSController {
   ready: boolean;
@@ -31,7 +41,12 @@ export interface CorpOSController {
   state: PersistedCorpState | null;
   chainStatus: AuditChainVerification | null;
   owaspMatrix: OwaspControlStatus[];
+  biReport: OperationalBiReport | null;
+  dataQuality: DataQualityReport | null;
   byokConfig: ProviderByokConfig;
+  kernelConfig: KernelConnectionConfig;
+  kernelStatus: KernelStatus;
+  kernelError: string | null;
   tamperSimulated: boolean;
   setAutonomyLevel: (level: AutonomyLevel) => Promise<void>;
   toggleKillSwitch: (reason?: string) => Promise<void>;
@@ -53,8 +68,34 @@ export interface CorpOSController {
   simulateAuditTamperToggle: () => Promise<void>;
   testSelfVerificationBlock: (taskId: string) => Promise<string>;
   runSecretScanner: (payload: string) => SecretScanResult;
+  runLegalSampleAudit: (params: {
+    agentId: 'legal-manager' | 'legal-privacy' | 'legal-policy';
+    topic: string;
+    findingsSummary: string;
+  }) => Promise<{ agentId: string; assessment: string; digestSha256: string } | null>;
   updateByokConfig: (next: ProviderByokConfig) => void;
+  testProvider: (providerId: ProviderId) => Promise<ProviderTestResult>;
+  connectTermuxKernel: (baseUrl: string, bearerToken: string) => Promise<boolean>;
+  disconnectTermuxKernel: () => Promise<void>;
   resetWorkspace: () => Promise<void>;
+}
+
+const DEFAULT_KERNEL_CONFIG: KernelConnectionConfig = {
+  mode: 'browser_sandbox',
+  baseUrl: 'http://127.0.0.1:4317',
+  bearerToken: '',
+};
+
+function isLoopbackKernelUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function useCorpOS(): CorpOSController {
@@ -62,6 +103,7 @@ export function useCorpOS(): CorpOSController {
   const orchestratorRef = useRef<CorpOSOrchestrator | null>(null);
   const meetingsRef = useRef<BlackboardMeetingEngine | null>(null);
   const savedAuditDetailsRef = useRef<string | null>(null);
+  const sseAbortRef = useRef<AbortController | null>(null);
 
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,9 +115,46 @@ export function useCorpOS(): CorpOSController {
   const [byokConfig, setByokConfig] = useState<ProviderByokConfig>(() =>
     loadBrowserByokConfig(),
   );
+  // Bearer token is intentionally kept strictly in React memory (never persisted to localStorage)
+  const [kernelConfig, setKernelConfig] = useState<KernelConnectionConfig>(
+    DEFAULT_KERNEL_CONFIG,
+  );
+  const [kernelStatus, setKernelStatus] = useState<KernelStatus>('sandbox');
+  const [kernelError, setKernelError] = useState<string | null>(null);
   const [tamperSimulated, setTamperSimulated] = useState(false);
 
+  const kernelConfigRef = useRef<KernelConnectionConfig>(kernelConfig);
+  kernelConfigRef.current = kernelConfig;
+
+  const fetchKernelOverview = useCallback(
+    async (baseUrl: string, bearerToken: string) => {
+      const cleanBase = baseUrl.replace(/\/$/, '');
+      const resp = await fetch(`${cleanBase}/api/overview`, {
+        headers: {
+          Authorization: `Bearer ${bearerToken}`,
+        },
+      });
+      if (!resp.ok) {
+        const body = (await resp.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `Termux Kernel responded with HTTP ${resp.status}`);
+      }
+      const data = (await resp.json()) as {
+        state: PersistedCorpState;
+        chainStatus: AuditChainVerification;
+      };
+      setState(data.state);
+      setChainStatus(data.chainStatus);
+      return data;
+    },
+    [],
+  );
+
   const syncSnapshot = useCallback(async () => {
+    const kcfg = kernelConfigRef.current;
+    if (kcfg.mode === 'termux_kernel' && kcfg.bearerToken) {
+      await fetchKernelOverview(kcfg.baseUrl, kcfg.bearerToken);
+      return;
+    }
     const storage = storageRef.current;
     if (!storage) return;
     const current = storage.getState();
@@ -83,7 +162,54 @@ export function useCorpOS(): CorpOSController {
     const chain = await verifyAuditChain(cloned.auditLog);
     setState(cloned);
     setChainStatus(chain);
+  }, [fetchKernelOverview]);
+
+  const stopSseStream = useCallback(() => {
+    if (sseAbortRef.current) {
+      sseAbortRef.current.abort();
+      sseAbortRef.current = null;
+    }
   }, []);
+
+  const startSseStream = useCallback(
+    (baseUrl: string, bearerToken: string) => {
+      stopSseStream();
+      const abort = new AbortController();
+      sseAbortRef.current = abort;
+      const cleanBase = baseUrl.replace(/\/$/, '');
+
+      (async () => {
+        try {
+          const resp = await fetch(`${cleanBase}/api/events/stream`, {
+            headers: {
+              Authorization: `Bearer ${bearerToken}`,
+              Accept: 'text/event-stream',
+            },
+            signal: abort.signal,
+          });
+          if (!resp.ok || !resp.body) return;
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          while (!abort.signal.aborted) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split('\n\n');
+            buffer = blocks.pop() ?? '';
+            for (const block of blocks) {
+              if (block.includes('event: state_updated')) {
+                await fetchKernelOverview(cleanBase, bearerToken);
+              }
+            }
+          }
+        } catch {
+          // Stream closed or aborted cleanly
+        }
+      })();
+    },
+    [fetchKernelOverview, stopSseStream],
+  );
 
   useEffect(() => {
     let active = true;
@@ -109,8 +235,35 @@ export function useCorpOS(): CorpOSController {
     });
     return () => {
       active = false;
+      stopSseStream();
     };
-  }, [syncSnapshot]);
+  }, [syncSnapshot, stopSseStream]);
+
+  const kernelFetchJson = useCallback(
+    async <T,>(
+      endpoint: string,
+      init?: { method?: string; body?: unknown },
+    ): Promise<T> => {
+      const kcfg = kernelConfigRef.current;
+      const cleanBase = kcfg.baseUrl.replace(/\/$/, '');
+      const resp = await fetch(`${cleanBase}${endpoint}`, {
+        method: init?.method ?? 'GET',
+        headers: {
+          Authorization: `Bearer ${kcfg.bearerToken}`,
+          ...(init?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+      });
+      const payload = (await resp.json().catch(() => ({}))) as T & {
+        error?: string;
+      };
+      if (!resp.ok) {
+        throw new Error(payload.error || `Kernel request failed (HTTP ${resp.status})`);
+      }
+      return payload;
+    },
+    [],
+  );
 
   const withAction = useCallback(
     async <T,>(fn: () => Promise<T>): Promise<T | null> => {
@@ -122,7 +275,11 @@ export function useCorpOS(): CorpOSController {
         return res;
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
-        await syncSnapshot();
+        try {
+          await syncSnapshot();
+        } catch {
+          // ignore follow-up sync failure
+        }
         return null;
       } finally {
         setBusy(false);
@@ -131,18 +288,95 @@ export function useCorpOS(): CorpOSController {
     [syncSnapshot],
   );
 
+  const connectTermuxKernel = useCallback(
+    async (baseUrl: string, bearerToken: string): Promise<boolean> => {
+      const cleanUrl = baseUrl.trim().replace(/\/$/, '');
+      const cleanToken = bearerToken.trim();
+      setKernelError(null);
+
+      if (!isLoopbackKernelUrl(cleanUrl)) {
+        setKernelStatus('error');
+        setKernelError(
+          'Only local loopback URLs (http://127.0.0.1:4317 or http://localhost:4317) are permitted.',
+        );
+        return false;
+      }
+      if (!cleanToken) {
+        setKernelStatus('error');
+        setKernelError('Owner Bearer token from `node cli.mjs serve` is required.');
+        return false;
+      }
+
+      setKernelStatus('connecting');
+      try {
+        await fetchKernelOverview(cleanUrl, cleanToken);
+        const nextCfg: KernelConnectionConfig = {
+          mode: 'termux_kernel',
+          baseUrl: cleanUrl,
+          bearerToken: cleanToken,
+        };
+        kernelConfigRef.current = nextCfg;
+        setKernelConfig(nextCfg);
+        setKernelStatus('connected');
+        startSseStream(cleanUrl, cleanToken);
+        return true;
+      } catch (err) {
+        setKernelStatus('error');
+        setKernelError(err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    },
+    [fetchKernelOverview, startSseStream],
+  );
+
+  const disconnectTermuxKernel = useCallback(async () => {
+    stopSseStream();
+    const nextCfg: KernelConnectionConfig = {
+      mode: 'browser_sandbox',
+      baseUrl: kernelConfigRef.current.baseUrl,
+      bearerToken: '',
+    };
+    kernelConfigRef.current = nextCfg;
+    setKernelConfig(nextCfg);
+    setKernelStatus('sandbox');
+    setKernelError(null);
+    await syncSnapshot();
+  }, [stopSseStream, syncSnapshot]);
+
   const setAutonomyLevel = useCallback(
     async (level: AutonomyLevel) => {
       await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          await kernelFetchJson('/api/system/autonomy', {
+            method: 'POST',
+            body: { level },
+          });
+          return;
+        }
         await orchestratorRef.current!.setAutonomyLevel(level);
       });
     },
-    [withAction],
+    [withAction, kernelFetchJson],
   );
 
   const toggleKillSwitch = useCallback(
     async (reason?: string) => {
       await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          const currentlyStopped = state?.company.emergencyStopped ?? false;
+          await kernelFetchJson('/api/system/emergency-stop', {
+            method: 'POST',
+            body: {
+              stop: !currentlyStopped,
+              reason:
+                reason ||
+                (currentlyStopped
+                  ? 'Owner resumed operations from Control Center'
+                  : 'Owner activated Emergency Kill Switch from Control Center'),
+            },
+          });
+          return;
+        }
         const orch = orchestratorRef.current!;
         if (orch.getState().company.emergencyStopped) {
           await orch.resumeFromKillSwitch(reason);
@@ -153,25 +387,42 @@ export function useCorpOS(): CorpOSController {
         }
       });
     },
-    [withAction],
+    [withAction, kernelFetchJson, state?.company.emergencyStopped],
   );
 
   const setAgentStatus = useCallback(
     async (agentId: string, status: AgentStatus) => {
       await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          await kernelFetchJson(`/api/agents/${encodeURIComponent(agentId)}/status`, {
+            method: 'PATCH',
+            body: { status },
+          });
+          return;
+        }
         await orchestratorRef.current!.setAgentStatus(agentId, status);
       });
     },
-    [withAction],
+    [withAction, kernelFetchJson],
   );
 
   const rollbackAgentPrompt = useCallback(
     async (agentId: string, version: number) => {
       await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          await kernelFetchJson(
+            `/api/agents/${encodeURIComponent(agentId)}/prompt/rollback`,
+            {
+              method: 'POST',
+              body: { version },
+            },
+          );
+          return;
+        }
         await orchestratorRef.current!.rollbackAgentPrompt(agentId, version);
       });
     },
-    [withAction],
+    [withAction, kernelFetchJson],
   );
 
   const submitObjective = useCallback(
@@ -182,11 +433,21 @@ export function useCorpOS(): CorpOSController {
       idempotencyKey?: string;
     }) => {
       return withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          const res = await kernelFetchJson<{
+            objective: ObjectiveSpec;
+            deduplicated: boolean;
+          }>('/api/objectives', {
+            method: 'POST',
+            body: input,
+          });
+          return { deduplicated: res.deduplicated, objectiveId: res.objective.id };
+        }
         const res = await orchestratorRef.current!.submitAndExecuteObjective(input);
         return { deduplicated: res.deduplicated, objectiveId: res.objective.id };
       });
     },
-    [withAction],
+    [withAction, kernelFetchJson],
   );
 
   const decideApproval = useCallback(
@@ -196,29 +457,55 @@ export function useCorpOS(): CorpOSController {
       note?: string,
     ) => {
       await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          await kernelFetchJson(
+            `/api/approvals/${encodeURIComponent(ticketId)}/decide`,
+            {
+              method: 'POST',
+              body: { decision, note },
+            },
+          );
+          return;
+        }
         await orchestratorRef.current!.decideApproval(ticketId, decision, note);
       });
     },
-    [withAction],
+    [withAction, kernelFetchJson],
   );
 
   const runMeeting = useCallback(
     async (type: 'DAILY_STANDUP' | 'EXECUTIVE_REVIEW') => {
       await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          await kernelFetchJson('/api/meetings/trigger', {
+            method: 'POST',
+            body: { type },
+          });
+          return;
+        }
         await meetingsRef.current!.runMeeting(type);
       });
     },
-    [withAction],
+    [withAction, kernelFetchJson],
   );
 
   const verifyAuditNow = useCallback(async () => {
+    if (kernelConfigRef.current.mode === 'termux_kernel') {
+      const result = await kernelFetchJson<AuditChainVerification>('/api/audit/verify');
+      setChainStatus(result);
+      return result;
+    }
     if (!orchestratorRef.current) return null;
     const result = await orchestratorRef.current.verifyAuditIntegrity();
     setChainStatus(result);
     return result;
-  }, []);
+  }, [kernelFetchJson]);
 
   const simulateAuditTamperToggle = useCallback(async () => {
+    if (kernelConfigRef.current.mode === 'termux_kernel') {
+      setError('Audit tamper simulation is only available in Browser Sandbox mode.');
+      return;
+    }
     const storage = storageRef.current;
     if (!storage) return;
     const current = storage.getState();
@@ -239,6 +526,9 @@ export function useCorpOS(): CorpOSController {
 
   const testSelfVerificationBlock = useCallback(
     async (taskId: string): Promise<string> => {
+      if (kernelConfigRef.current.mode === 'termux_kernel') {
+        return 'Switch to Browser Sandbox mode to run local self-verification fault injection.';
+      }
       const orch = orchestratorRef.current;
       if (!orch) return 'Runtime not initialized';
       const task = orch.getState().tasks.find((t) => t.id === taskId);
@@ -258,13 +548,52 @@ export function useCorpOS(): CorpOSController {
     [],
   );
 
+  const runLegalSampleAudit = useCallback(
+    async (params: {
+      agentId: 'legal-manager' | 'legal-privacy' | 'legal-policy';
+      topic: string;
+      findingsSummary: string;
+    }) => {
+      return withAction(async () => {
+        if (!orchestratorRef.current) {
+          throw new Error('Orchestrator unavailable.');
+        }
+        return orchestratorRef.current.runLegalAssessment(params);
+      });
+    },
+    [withAction],
+  );
+
   const updateByokConfig = useCallback((next: ProviderByokConfig) => {
     setByokConfig(next);
     saveBrowserByokConfig(next);
     orchestratorRef.current?.gateway.updateConfig(next);
   }, []);
 
+  const testProvider = useCallback(
+    async (providerId: ProviderId): Promise<ProviderTestResult> => {
+      const gw = orchestratorRef.current?.gateway;
+      if (!gw) {
+        return {
+          providerId,
+          ok: false,
+          httpStatus: 500,
+          latencyMs: 0,
+          message: 'Model Gateway is not initialized.',
+        };
+      }
+      const res = await gw.testProviderConnection(providerId);
+      await syncSnapshot();
+      return res;
+    },
+    [syncSnapshot],
+  );
+
   const resetWorkspace = useCallback(async () => {
+    if (kernelConfigRef.current.mode === 'termux_kernel') {
+      setError('Workspace reset is disabled while connected to a live Termux Kernel.');
+      return;
+    }
     await withAction(async () => {
       savedAuditDetailsRef.current = null;
       setTamperSimulated(false);
@@ -272,8 +601,20 @@ export function useCorpOS(): CorpOSController {
     });
   }, [withAction]);
 
-  const owaspMatrix =
-    state && chainStatus ? evaluateOwaspMatrix(state, chainStatus) : [];
+  const owaspMatrix = useMemo(
+    () => (state && chainStatus ? evaluateOwaspMatrix(state, chainStatus) : []),
+    [state, chainStatus],
+  );
+
+  const biReport = useMemo(
+    () => (state ? computeOperationalBiReport(state) : null),
+    [state],
+  );
+
+  const dataQuality = useMemo(
+    () => (state ? runDataQualityAudit(state) : null),
+    [state],
+  );
 
   return {
     ready,
@@ -283,7 +624,12 @@ export function useCorpOS(): CorpOSController {
     state,
     chainStatus,
     owaspMatrix,
+    biReport,
+    dataQuality,
     byokConfig,
+    kernelConfig,
+    kernelStatus,
+    kernelError,
     tamperSimulated,
     setAutonomyLevel,
     toggleKillSwitch,
@@ -296,7 +642,11 @@ export function useCorpOS(): CorpOSController {
     simulateAuditTamperToggle,
     testSelfVerificationBlock,
     runSecretScanner,
+    runLegalSampleAudit,
     updateByokConfig,
+    testProvider,
+    connectTermuxKernel,
+    disconnectTermuxKernel,
     resetWorkspace,
   };
 }

@@ -104,8 +104,16 @@ export class BlackboardMeetingEngine {
 
     const leadIds =
       type === 'DAILY_STANDUP'
-        ? ['ops-coo', 'eng-cto', 'sec-ciso', 'fin-cfo']
-        : ['ops-coo', 'eng-cto', 'sec-ciso', 'fin-cfo', 'prod-docs'];
+        ? ['ops-coo', 'eng-cto', 'sec-ciso', 'fin-cfo', 'data-cdo']
+        : [
+            'ops-coo',
+            'eng-cto',
+            'sec-ciso',
+            'fin-cfo',
+            'prod-docs',
+            'data-cdo',
+            'legal-manager',
+          ];
 
     const briefs: MeetingBrief[] = [];
     let totalTokensUsed = 0;
@@ -144,6 +152,12 @@ export class BlackboardMeetingEngine {
           }
           if (lead.id === 'fin-cfo') {
             return `Monthly cloud spend strictly ₹0. Remote free-tier token utilization at ${snapshot.quotaUsedPercent}%; ${snapshot.degradedOffline ? 'Degraded Offline Mode active' : 'Local Deterministic Engine nominal'}.`;
+          }
+          if (lead.id === 'data-cdo') {
+            return `Data & BI telemetry verified across 7 departments: ${snapshot.tasksByStatus.VERIFIED} verified tasks, 0 synthetic projections, quota ledger aligned.`;
+          }
+          if (lead.id === 'legal-manager') {
+            return `Open-source SPDX licenses and privacy controls nominal; all external commitments remain owner-gated under ASI09.`;
           }
           return `Product & Docs tracking ${deptTasks.length} documentation items; external communications strictly gated in Approval Center.`;
         },

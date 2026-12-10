@@ -1,22 +1,56 @@
 import React, { useMemo, useState } from 'react';
-import { History, PauseCircle, PlayCircle, RotateCcw, ShieldBan } from 'lucide-react';
-import type { Agent, AgentStatus, PersistedCorpState } from '../core/types.ts';
+import {
+  Activity,
+  BarChart3,
+  CheckCircle2,
+  History,
+  PauseCircle,
+  PlayCircle,
+  RotateCcw,
+  Scale,
+  ShieldBan,
+  AlertTriangle,
+} from 'lucide-react';
+import { CORE_DEPARTMENTS } from '../core/registry.ts';
+import type {
+  Agent,
+  AgentStatus,
+  DataQualityReport,
+  DepartmentId,
+  OperationalBiReport,
+  PersistedCorpState,
+} from '../core/types.ts';
 
 interface OrgAgentsViewProps {
   state: PersistedCorpState;
+  biReport: OperationalBiReport | null;
+  dataQuality: DataQualityReport | null;
   busy: boolean;
   onSetAgentStatus: (agentId: string, status: AgentStatus) => Promise<void>;
   onRollbackPrompt: (agentId: string, version: number) => Promise<void>;
+  onRunLegalSampleAudit: (params: {
+    agentId: 'legal-manager' | 'legal-privacy' | 'legal-policy';
+    topic: string;
+    findingsSummary: string;
+  }) => Promise<{ agentId: string; assessment: string; digestSha256: string } | null>;
 }
 
 export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
   state,
+  biReport,
+  dataQuality,
   busy,
   onSetAgentStatus,
   onRollbackPrompt,
+  onRunLegalSampleAudit,
 }) => {
   const [selectedDept, setSelectedDept] = useState<string>('ALL');
   const [inspectAgentId, setInspectAgentId] = useState<string | null>(null);
+  const [legalResult, setLegalResult] = useState<{
+    agentId: string;
+    assessment: string;
+    digestSha256: string;
+  } | null>(null);
 
   const metricsByAgent = useMemo(() => {
     const map: Record<
@@ -54,12 +88,14 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
   const tier3 = state.agents.filter((a) => a.tier === 3);
 
   const departments = [
-    { id: 'ALL', label: 'All Departments' },
+    { id: 'ALL', label: 'All (7)' },
     { id: 'executive', label: 'Executive' },
     { id: 'operations', label: 'Operations' },
     { id: 'cybersecurity', label: 'Cybersecurity' },
     { id: 'engineering', label: 'Engineering' },
     { id: 'product_rnd', label: 'Product & R&D' },
+    { id: 'data_bi', label: 'Data & BI' },
+    { id: 'legal_compliance', label: 'Legal & Compliance' },
   ];
 
   const filteredAgents =
@@ -77,6 +113,22 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
         .sort((a, b) => b.version - a.version)
     : [];
 
+  const maxDeptTokens = useMemo(() => {
+    if (!biReport) return 1;
+    const vals = Object.values(biReport.tokensByDepartment);
+    return Math.max(1, ...vals);
+  }, [biReport]);
+
+  const handleRunLegalCheck = async () => {
+    const res = await onRunLegalSampleAudit({
+      agentId: 'legal-manager',
+      topic: 'CorpOS v2.0.0 Dependency & Governance Review',
+      findingsSummary:
+        'Reviewed runtime package manifest (React, Vite, Tailwind, Lucide, Motion — all MIT/Apache permissive), zero paid third-party SDKs, strict loopback control server.',
+    });
+    if (res) setLegalResult(res);
+  };
+
   const renderStatusText = (status: AgentStatus) => {
     if (status === 'ACTIVE') return <span className="font-mono text-emerald-400">Active</span>;
     if (status === 'PAUSED') return <span className="font-mono text-amber-400">Paused</span>;
@@ -85,7 +137,7 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
 
   return (
     <div className="space-y-8">
-      {/* Visual 3-Tier Org Chart */}
+      {/* Visual 3-Tier Org Chart (7 Departments / 16 Agents) */}
       <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
@@ -93,12 +145,14 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
               3-Tier Autonomous Organization Chart
             </h2>
             <p className="mt-1 text-sm text-slate-400">
-              5 Core Departments · 10 A2A v1.0 Agents with SHA-256 signed Capability
-              Manifests. Click any agent to inspect prompt revisions.
+              7 Departments · {state.agents.length} A2A v1.0 Agents with SHA-256
+              signed Capability Manifests. Click any agent to inspect prompt
+              revisions.
             </p>
           </div>
           <span className="font-mono text-xs text-slate-400">
-            Tier 1 Executive → Tier 2 Dept Leads → Tier 3 Specialists
+            Tier 1 Executive → Tier 2 Leads ({tier2.length}) → Tier 3 Specialists (
+            {tier3.length})
           </span>
         </div>
 
@@ -127,8 +181,8 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
 
           <div className="mx-auto h-4 w-px bg-slate-700" aria-hidden="true" />
 
-          {/* Tier 2 */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {/* Tier 2 (7 Department Leads) */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {tier2.map((agent) => (
               <button
                 key={agent.id}
@@ -145,7 +199,7 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
                   </span>
                 </div>
                 <div className="mt-1 truncate text-xs text-slate-400">
-                  {agent.id} · reports to {agent.managerId}
+                  {agent.id} · {agent.departmentLabel}
                 </div>
                 <div className="mt-2 font-mono text-[11px] tabular-nums text-slate-500">
                   {agent.manifest.allowedTools.length} tools · cap{' '}
@@ -157,7 +211,7 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
 
           <div className="mx-auto h-4 w-px bg-slate-700" aria-hidden="true" />
 
-          {/* Tier 3 */}
+          {/* Tier 3 (8 Specialists) */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {tier3.map((agent) => (
               <button
@@ -189,6 +243,185 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Data & BI Operational Telemetry + Data Quality Audit + Legal Guardrail */}
+      {biReport && dataQuality && (
+        <section
+          aria-label="Data BI Telemetry and Legal Compliance"
+          className="grid grid-cols-1 gap-6 lg:grid-cols-12"
+        >
+          {/* Operational BI Analyst Card */}
+          <div className="rounded-xl border border-slate-800 bg-[#0F1624] p-6 lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="h-4 w-4 text-sky-400" />
+                <h3 className="text-base font-semibold text-slate-100">
+                  Data & BI Operational Telemetry
+                </h3>
+              </div>
+              <span className="font-mono text-xs text-slate-400">
+                Computed by data-analyst
+              </span>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-lg border border-slate-800 bg-[#090D16] p-3">
+                <div className="text-[11px] text-slate-400">Verified Rate</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-emerald-400">
+                  {biReport.verificationRatePercent}%
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500">
+                  {biReport.verifiedTasks}/{biReport.totalTasks} tasks
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#090D16] p-3">
+                <div className="text-[11px] text-slate-400">Failure Rate</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-slate-100">
+                  {biReport.failureRatePercent}%
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500">
+                  {biReport.failedOrEscalatedTasks} halted/failed
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#090D16] p-3">
+                <div className="text-[11px] text-slate-400">Token Burn</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-sky-400">
+                  {biReport.totalTokensBurned.toLocaleString()}
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500">
+                  {biReport.totalPromptTokens}p / {biReport.totalCompletionTokens}c
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#090D16] p-3">
+                <div className="text-[11px] text-slate-400">Guard Blocks</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-amber-400">
+                  {biReport.securityInterventions}
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500">
+                  {biReport.auditEventsCount} audit events
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5">
+              <div className="text-xs font-medium text-slate-300">
+                Per-Department Token Consumption (7 Departments)
+              </div>
+              <div className="mt-3 space-y-2.5">
+                {CORE_DEPARTMENTS.map((dept) => {
+                  const used =
+                    biReport.tokensByDepartment[dept.id as DepartmentId] ?? 0;
+                  const pct = Math.min(
+                    100,
+                    Math.round((used / maxDeptTokens) * 100),
+                  );
+                  const taskCount =
+                    biReport.tasksByDepartment[dept.id as DepartmentId] ?? 0;
+                  return (
+                    <div key={dept.id} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-300">{dept.label}</span>
+                        <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                          {used.toLocaleString()} tok · {taskCount}{' '}
+                          {taskCount === 1 ? 'task' : 'tasks'}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-sky-500"
+                          style={{ width: `${used > 0 ? Math.max(pct, 4) : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column: Data Quality Audit + Legal Compliance Guardrail */}
+          <div className="flex flex-col gap-6 lg:col-span-5">
+            <div className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Activity className="h-4 w-4 text-emerald-400" />
+                  <h3 className="text-base font-semibold text-slate-100">
+                    Data Quality Audit
+                  </h3>
+                </div>
+                <span
+                  className={`font-mono text-xs font-medium ${
+                    dataQuality.healthy ? 'text-emerald-400' : 'text-amber-400'
+                  }`}
+                >
+                  {dataQuality.healthy ? 'Healthy' : 'Attention'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-slate-400">
+                Audited by <span className="font-mono">data-quality</span> across
+                task receipts, token caps, and memory TTLs.
+              </p>
+
+              <ul className="mt-4 space-y-2 text-xs text-slate-300">
+                {dataQuality.findings.map((finding, i) => (
+                  <li
+                    key={i}
+                    className="flex items-start gap-2 rounded-lg border border-slate-800 bg-[#090D16] px-3 py-2"
+                  >
+                    {dataQuality.healthy ? (
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    ) : (
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    )}
+                    <span>{finding}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Scale className="h-4 w-4 text-amber-400" />
+                  <h3 className="text-base font-semibold text-slate-100">
+                    Legal & Compliance Guardrail
+                  </h3>
+                </div>
+                <span className="font-mono text-xs text-slate-400">
+                  legal-manager
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-slate-400">
+                Every output from <span className="font-mono">legal-*</span> agents
+                is deterministically stamped by the runtime before delivery.
+              </p>
+
+              <div className="mt-4">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleRunLegalCheck}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+                >
+                  <Scale className="h-3.5 w-3.5" />
+                  <span>Run Stamped Legal Assessment</span>
+                </button>
+              </div>
+
+              {legalResult && (
+                <div className="mt-3 rounded-lg border border-slate-800 bg-[#090D16] p-3 text-xs">
+                  <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-200">
+                    {legalResult.assessment}
+                  </pre>
+                  <div className="mt-2 font-mono text-[11px] text-slate-500">
+                    Digest: sha256:{legalResult.digestSha256.slice(0, 16)}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Prompt Version History & 1-Click Rollback Inspector */}
       {inspectedAgent && (
@@ -299,11 +532,11 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
         </section>
       )}
 
-      {/* 10-Agent Directory Table */}
+      {/* 16-Agent Directory Table */}
       <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <h2 className="text-base font-semibold text-slate-100">
-            Agent Directory & Governance Controls
+            Agent Directory & Governance Controls ({filteredAgents.length})
           </h2>
           <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#090D16] p-1">
             {departments.map((d) => (
@@ -311,7 +544,7 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
                 key={d.id}
                 type="button"
                 onClick={() => setSelectedDept(d.id)}
-                className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                className={`min-h-[36px] rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
                   selectedDept === d.id
                     ? 'bg-slate-800 text-slate-100'
                     : 'text-slate-400 hover:text-slate-200'

@@ -361,6 +361,70 @@ const DEFAULT_UNSIGNED_TOOLS: readonly UnsignedMcpTool[] = [
       properties: { title: { type: 'string' }, body: { type: 'string' } },
     },
   },
+  {
+    name: 'bi.define_schema',
+    description: 'Govern operational telemetry schemas and KPI contracts.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      required: ['metricName', 'sourceTable'],
+      properties: { metricName: { type: 'string' }, sourceTable: { type: 'string' } },
+    },
+  },
+  {
+    name: 'bi.compute_metrics',
+    description: 'Compute real task throughput, failure rates, and per-department token burn.',
+    riskCategory: 'LOW',
+    parametersSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'bi.audit_quality',
+    description: 'Detect anomalous token spikes, missing verification receipts, and stale memory TTLs.',
+    riskCategory: 'LOW',
+    parametersSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'legal.audit_licenses',
+    description: 'Audit SPDX open-source licenses from workspace package.json.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { manifestPath: { type: 'string' } },
+    },
+  },
+  {
+    name: 'legal.privacy_check',
+    description: 'Audit memory namespaces and DLP rules for PII and secret compliance.',
+    riskCategory: 'LOW',
+    parametersSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'legal.policy_review',
+    description: 'Review internal governance rule adherence and risky external commitments.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { scope: { type: 'string' } },
+    },
+  },
+  {
+    name: 'workspace.scan_secrets',
+    description: 'Read-only path-jailed workspace scan for leaked API keys and credentials.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { relativeDir: { type: 'string' } },
+    },
+  },
+  {
+    name: 'workspace.scan_licenses',
+    description: 'Read-only path-jailed package.json and dependency license inspector.',
+    riskCategory: 'LOW',
+    parametersSchema: {
+      type: 'object',
+      properties: { relativePath: { type: 'string' } },
+    },
+  },
 ];
 
 export async function computeToolSchemaHash(
