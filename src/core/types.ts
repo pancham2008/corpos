@@ -461,7 +461,14 @@ export type AuditEventType =
   | 'WEBSITE_AUDITED'
   | 'WHATSAPP_SENT'
   | 'MONDAY_DIGEST_SENT'
-  | 'GMAIL_REPLY_SYNCED';
+  | 'GMAIL_REPLY_SYNCED'
+  | 'TELEGRAM_UNAUTHORIZED'
+  | 'DEAL_ONBOARDING_SENT'
+  | 'DEAL_ONBOARDING_RECEIVED'
+  | 'DEAL_REVISION_FEEDBACK_NEEDED'
+  | 'DEAL_REVISION_FEEDBACK_SENT'
+  | 'DEAL_REVISION_REQUESTED'
+  | 'DEAL_REVISION_BUILT';
 
 export interface AuditEntry {
   seq: number;
@@ -749,6 +756,7 @@ export interface PersistedCorpState {
   systemHeartbeats: SystemHeartbeat[];
   sampleProjects: SampleProject[];
   agencyDeals: AgencyDeal[];
+  dealEvents?: DealEvent[];
   companyBrain: CompanyBrainEntry[];
   auditLog: AuditEntry[];
 }
@@ -1107,6 +1115,56 @@ export interface SampleProject {
   createdAt: string;
 }
 
+export type OnboardingStatus =
+  | 'NONE'
+  | 'NEEDS_INFO'
+  | 'SENT'
+  | 'PARTIAL'
+  | 'COMPLETE';
+
+export interface ClientBrief {
+  business_name: string;
+  contact_name: string;
+  whatsapp_number: string | null;
+  phone_number: string | null;
+  services: string[];
+  business_timings: string | null;
+  address: string | null;
+  google_maps_url: string | null;
+  brand_colors: string | null;
+  style_preference: string | null;
+  logo_or_photos_note: string | null;
+  special_requests: string[];
+  missing_fields: string[];
+  brief_complete: boolean;
+}
+
+export interface RevisionNote {
+  id: string;
+  version: number;
+  kind: 'VAGUE_FEEDBACK' | 'SPECIFIC_REQUEST' | 'ONBOARDING_UPDATE';
+  rawSummary: string;
+  parsedChanges: string[];
+  createdAt: string;
+}
+
+export interface DealEvent {
+  id: string;
+  dealId: string;
+  agentId: string;
+  eventType: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface TelegramCallbackRecord {
+  callbackQueryId: string;
+  dealId: string;
+  action: string;
+  status: string;
+  processedAt: string;
+}
+
 export type AgencyDealStatus =
   | 'LEAD_PENDING_OWNER'
   | 'REJECTED_BY_OWNER'
@@ -1118,16 +1176,21 @@ export type AgencyDealStatus =
   | 'WORK_IN_PROGRESS'
   | 'WORK_READY_PENDING_OWNER'
   | 'PAYMENT_PENDING_OWNER_CONFIRM'
-  | 'DELIVERED_AND_PAID';
+  | 'DELIVERED_AND_PAID'
+  | 'REVISION_FEEDBACK_NEEDED'
+  | 'REVISION_PENDING_REBUILD';
 
 export type AgencyActionName =
   | 'lead_approve'
   | 'lead_reject'
+  | 'onboarding_send'
   | 'build_approve'
   | 'work_approve'
   | 'pay_confirm'
   | 'pay_wait'
-  | 'followup_due';
+  | 'followup_due'
+  | 'revision_feedback_send'
+  | 'revision_approve';
 
 export interface AgencyDeal {
   dealId: string;
@@ -1151,6 +1214,10 @@ export interface AgencyDeal {
   amountInr: number;
   paymentConfirmedAt: string | null;
   deliveredAt: string | null;
+  onboardingStatus?: OnboardingStatus;
+  clientBrief?: ClientBrief;
+  revisionCount?: number;
+  revisionNotes?: RevisionNote[];
   createdAt: string;
   updatedAt: string;
 }
@@ -1190,6 +1257,9 @@ export interface HumanOutreachDraft {
 
 export type ReplyIntent =
   | 'HARD_OPT_OUT'
+  | 'REVISION_VAGUE'
+  | 'REVISION_SPECIFIC'
+  | 'ONBOARDING_REPLY'
   | 'INTERESTED'
   | 'FOLLOW_UP_LATER'
   | 'SOFT_OBJECTION';

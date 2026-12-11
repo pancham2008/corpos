@@ -77,6 +77,7 @@ const AGENT_PRIMARY_TOOL: Record<string, string> = {
   'exec-cso': 'strategy.plan',
   'ops-coo': 'queue.inspect',
   'ops-continuity': 'ops.backup_verify',
+  'ops-telegram-router': 'queue.inspect',
   'hr-manager': 'memory.read',
   'hr-evaluator': 'hr.evaluate_prompts',
   'sec-ciso': 'security.audit',

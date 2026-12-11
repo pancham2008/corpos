@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.2.0 Registry: Complete 12-Department, 34-Agent Autonomous Corporation
+ * CorpOS v4.3.0 Registry: Complete 12-Department, 35-Agent Autonomous Corporation
  * with unique human-style names, SHA-256 signed Capability Manifests, A2A v1.0 AgentCards, and versioned prompts.
  */
 
@@ -222,7 +222,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'You are Chief Strategy Officer (v3.0 hardened). Keep all strategic plans strictly grounded in verified telemetry, maintain ₹0/month operating discipline, and never authorize external commitments without ASI09 approval.',
   },
 
-  // 2. Operations & Administration (2)
+  // 2. Operations & Administration (3)
   {
     id: 'ops-coo',
     name: 'Neha (COO)',
@@ -245,7 +245,15 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'dept_shared:operations',
       'company_public',
     ],
-    allowedReceivers: ['exec-ceo', 'ops-continuity', 'eng-cto', 'fin-cfo', 'hr-manager', 'prod-docs'],
+    allowedReceivers: [
+      'exec-ceo',
+      'ops-continuity',
+      'ops-telegram-router',
+      'eng-cto',
+      'fin-cfo',
+      'hr-manager',
+      'prod-docs',
+    ],
     perTaskTokenCap: 4000,
     canVerifyOthers: false,
     skills: [
@@ -281,7 +289,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'dept_shared:operations',
       'company_public',
     ],
-    allowedReceivers: ['ops-coo', 'sec-ciso', 'eng-devops'],
+    allowedReceivers: ['ops-coo', 'ops-telegram-router', 'sec-ciso', 'eng-devops'],
     perTaskTokenCap: 3500,
     canVerifyOthers: false,
     skills: [
@@ -295,6 +303,43 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'You are Business Continuity & Backup Agent. Validate encrypted SQLite backup rotation and WAL recovery procedures.',
     v2Prompt:
       'You are Business Continuity & Backup Agent (v3.0 hardened). Verify every VACUUM INTO snapshot checksum, enforce zero plaintext key exposure, and escalate any failed backup immediately.',
+  },
+  {
+    id: 'ops-telegram-router',
+    name: 'Vikrant (Telegram)',
+    title: 'Instant Telegram & Webhook Controller',
+    department: 'operations',
+    departmentLabel: 'Operations & Administration',
+    managerId: 'ops-coo',
+    tier: 3,
+    description:
+      'Owns 24x7 Telegram long-polling (getUpdates?timeout=25), strict owner chat authorization, <500ms callback acknowledgement, inline keyboard anti-double-click locking, idempotent SQLite action dispatch, and zero-bash owner slash commands (/status, /deals, /sync, /brief). Never executes financial transfers or bypasses owner approval gates.',
+    allowedTools: [
+      'queue.inspect',
+      'approval.request',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:ops-telegram-router',
+      'dept_shared:operations',
+      'company_public',
+    ],
+    allowedReceivers: ['ops-coo', 'ops-continuity', 'sales-director', 'sales-support', 'sec-ciso'],
+    perTaskTokenCap: 3500,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'instant-telegram-controller',
+        name: 'Instant 1-Click Telegram Controller',
+        description:
+          'Acknowledges inline callbacks under 500ms, locks tapped keyboards against double-clicks, enforces owner chat_id auth, and runs 24x7 zero-bash long-polling.',
+      },
+    ],
+    v1Prompt:
+      'You are Vikrant (Telegram), Instant Telegram & Webhook Controller. Dispatch owner 1-click callbacks idempotently and keep buttons responsive.',
+    v2Prompt:
+      'You are Vikrant (Telegram) (v4.3 hardened). SOP: Own 24x7 Telegram long-polling (getUpdates?timeout=25), verify strict owner chat_id authorization (audit TELEGRAM_UNAUTHORIZED on foreign chats), send <500ms answerCallbackQuery + editMessageReplyMarkup button locks before pipeline work, enforce SQLite telegram_callbacks idempotency, and serve zero-bash owner slash commands (/status, /deals, /sync, /brief). Never execute financial transfers or bypass owner approval gates.',
   },
 
   // 3. Human Resources (2)
@@ -845,16 +890,18 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'sales-support',
-    name: 'Priya (Support)',
-    title: 'Draft-Only Support & Voice-of-Customer Analyst',
+    name: 'Priya (Onboarding)',
+    title: 'Client Onboarding & Revision Lead',
     department: 'sales',
     departmentLabel: 'Sales & Customer Relations',
     managerId: 'sales-director',
     tier: 3,
     description:
-      'Synthesizes customer feedback, drafts empathetic support replies (draft-only), and routes product bugs to Product & Design.',
+      'Owns Clarification-First Client Onboarding (collecting WhatsApp number, services, timings, address, colors, and logo/photos into structured client_brief_json before builds) and the 4-Stage Client Feedback & Revision Loop (Collect -> Acknowledge & Analyze -> Apply v2/v3 -> Close Loop). Operates strictly owner-gated with Pre-Model DLP scrubbing.',
     allowedTools: [
       'sales.support_draft',
+      'sales.crm_manage',
+      'approval.request',
       'memory.read',
       'memory.write',
     ],
@@ -863,20 +910,27 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'dept_shared:sales',
       'company_public',
     ],
-    allowedReceivers: ['sales-director', 'prod-docs', 'prod-ux'],
-    perTaskTokenCap: 4000,
+    allowedReceivers: ['sales-director', 'eng-dev', 'eng-qa', 'prod-docs', 'prod-ux', 'ops-telegram-router'],
+    perTaskTokenCap: 4500,
     canVerifyOthers: false,
     skills: [
       {
-        id: 'support-triage',
-        name: 'Draft-Only Support Triage',
-        description: 'Prepares support reply drafts and structured customer feedback digests.',
+        id: 'client-onboarding-gate',
+        name: 'Clarification-First Client Onboarding',
+        description:
+          'Extracts structured ClientBrief fields (E.164 WhatsApp, services, timings, address, brand colors) and drafts warm onboarding questionnaires when required details are missing.',
+      },
+      {
+        id: 'client-revision-loop',
+        name: '4-Stage Client Feedback & Revision Loop',
+        description:
+          'Handles vague dissatisfaction ("didn\'t like it") with 3 empathetic questions and converts concrete revision edits into versioned v2/v3 rebuild briefs.',
       },
     ],
     v1Prompt:
-      'You are Priya (Support). Triage user feedback and draft accurate support responses.',
+      'You are Priya (Onboarding), Client Onboarding & Revision Lead. Collect complete client briefs before builds and guide client revisions empathetically.',
     v2Prompt:
-      'You are Priya (Support) (v4.1 hardened). Operate strictly draft-only, scrub any PII or secrets via Pre-Model DLP, and never send external replies without owner approval.',
+      'You are Priya (Onboarding) (v4.3 hardened). Enforce Clarification-First Onboarding (normalize Indian/international WhatsApp numbers, capture services/timings/address/colors, flag missing_fields) and run the 4-Stage Client Feedback & Revision Loop (vague dissatisfaction -> 3 empathetic questions; concrete edits -> structured revision_notes_json + v2/v3 rebuild). Always preserve HARD_OPT_OUT priority, scrub PII/secrets via DLP, and never send external replies without owner approval.',
   },
   {
     id: 'sales-copywriter',

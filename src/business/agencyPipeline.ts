@@ -18,6 +18,13 @@
  */
 
 import {
+  buildOnboardingQuestionnaireEmail,
+  buildRevisionFeedbackEmail,
+  createEmptyClientBrief,
+  extractClientBrief,
+  formatClientBriefSummary,
+} from '../agency/clientOnboarding.ts';
+import {
   buildFinalDeliveryClientEmail,
   buildWorkPreviewClientEmail,
   generateAndPersistDeliverableWebsites,
@@ -32,14 +39,18 @@ import type {
   AgencyActionName,
   AgencyActionResult,
   AgencyDeal,
+  AgencyDealStatus,
   CompanyBrainEntry,
   CrmLead,
+  DealEvent,
   HumanOutreachDraft,
   HumanOutreachValidation,
   InvoiceRecord,
   ObjectionCategory,
   ObjectionResponse,
+  OnboardingStatus,
   ReplyClassification,
+  RevisionNote,
   SampleProject,
   ShortBumpTemplate,
   TelegramInlineKeyboardMarkup,
@@ -96,6 +107,29 @@ const SOFT_OBJECTION_SIGNALS: Array<{ label: string; regex: RegExp }> = [
   { label: 'want_example', regex: /\b(?:send\s+(?:an?\s+)?example|sample|portfolio|case\s+study|proof|demo|past\s+work)\b/i },
   { label: 'busy_now', regex: /\b(?:too\s+busy|swamped|hectic|not\s+right\s+now)\b/i },
 ];
+
+const REVISION_VAGUE_SIGNALS: Array<{ label: string; regex: RegExp }> = [
+  { label: 'didnt_like', regex: /\b(?:didn'?t\s+like|don'?t\s+like|did\s+not\s+like|do\s+not\s+like)\b/i },
+  { label: 'not_good', regex: /\b(?:not\s+good|doesn'?t\s+look\s+good|looks?\s+bad|looks?\s+plain|bekar)\b/i },
+  { label: 'nahi_avadla', regex: /\b(?:nahi\s+avadla|avadla\s+nahi|avdle\s+nahi|avdla\s+nahi)\b/i },
+  { label: 'too_small', regex: /\b(?:too\s+small|too\s+basic|too\s+short)\b/i },
+  { label: 'not_happy', regex: /\b(?:not\s+happy|not\s+satisfied|unsatisfied|disappointed|not\s+what\s+i\s+(?:wanted|expected))\b/i },
+];
+
+const REVISION_SPECIFIC_SIGNALS: Array<{ label: string; regex: RegExp }> = [
+  { label: 'explicit_edit_verb', regex: /\b(?:change|update|modify|replace|remove|rename|badla|change\s+kara)\b/i },
+  { label: 'add_section_or_service', regex: /\badd\s+(?:a\s+|an\s+|more\s+)?(?:section|sections|service|services|root\s+canal|implant|whitening|pricing|testimonials?|faq|doctor|team|gallery|map|whatsapp|booking|photos?|logo)\b/i },
+  { label: 'layout_expansion', regex: /\b(?:make\s+it\s+(?:bigger|larger|cleaner|modern|brighter|darker|more\s+detailed)|more\s+sections?)\b/i },
+  { label: 'color_theme_request', regex: /\b(?:color|colour|theme)\b.{0,24}\b(?:navy|blue|teal|green|emerald|purple|violet|gold|amber|red|crimson|orange|black|white|minimal|dark|light)\b|\b(?:navy\s+blue|emerald\s+green|royal\s+blue|dark\s+theme|warm\s+gold)\b/i },
+];
+
+const PREVIEW_OR_DELIVERY_STATUSES: ReadonlySet<AgencyDealStatus> = new Set([
+  'WORK_READY_PENDING_OWNER',
+  'PAYMENT_PENDING_OWNER_CONFIRM',
+  'DELIVERED_AND_PAID',
+  'REVISION_FEEDBACK_NEEDED',
+  'REVISION_PENDING_REBUILD',
+]);
 
 export interface AgencyPipelineEnvOptions {
   env?: Record<string, string | undefined>;
@@ -166,6 +200,27 @@ async function maybeNotifyOwnerTelegram(
   return res.sent;
 }
 
+async function recordDealEvent(
+  orchestrator: CorpOSOrchestrator,
+  dealId: string,
+  agentId: string,
+  eventType: string,
+  payload: Record<string, unknown>,
+  createdAt: string,
+): Promise<void> {
+  if (typeof orchestrator.storage.appendDealEvent === 'function') {
+    const event: DealEvent = {
+      id: generateId('devevt'),
+      dealId,
+      agentId,
+      eventType,
+      payload,
+      createdAt,
+    };
+    await orchestrator.storage.appendDealEvent(event);
+  }
+}
+
 function countWords(text: string): number {
   const cleaned = text.trim();
   if (!cleaned) return 0;
@@ -233,13 +288,80 @@ export function buildLeadApprovalKeyboard(
   return { inline_keyboard: rows };
 }
 
-export function buildBuildApprovalKeyboard(dealId: string): TelegramInlineKeyboardMarkup {
+export function buildBuildApprovalKeyboard(
+  dealId: string,
+  options?: { needsOnboarding?: boolean },
+): TelegramInlineKeyboardMarkup {
+  const rows: TelegramInlineKeyboardMarkup['inline_keyboard'] = [
+    [
+      {
+        text: '🚀 Approve Build (Rohan + Isha)',
+        callback_data: `cb:build_approve:${dealId}`,
+      },
+      { text: '❌ Reject', callback_data: `cb:lead_reject:${dealId}` },
+    ],
+  ];
+  if (options?.needsOnboarding) {
+    rows.push([
+      {
+        text: '📋 Ask Client Details (Priya Onboarding)',
+        callback_data: `cb:onboarding_send:${dealId}`,
+      },
+    ]);
+  }
+  return { inline_keyboard: rows };
+}
+
+export function buildOnboardingReceivedKeyboard(
+  dealId: string,
+  missingWhatsapp = false,
+): TelegramInlineKeyboardMarkup {
+  const rows: TelegramInlineKeyboardMarkup['inline_keyboard'] = [
+    [
+      {
+        text: '🚀 Approve Build (Rohan + Isha)',
+        callback_data: `cb:build_approve:${dealId}`,
+      },
+      { text: '❌ Reject', callback_data: `cb:lead_reject:${dealId}` },
+    ],
+  ];
+  if (missingWhatsapp) {
+    rows.push([
+      {
+        text: '📋 Ask Missing WhatsApp (Priya)',
+        callback_data: `cb:onboarding_send:${dealId}`,
+      },
+    ]);
+  }
+  return { inline_keyboard: rows };
+}
+
+export function buildRevisionFeedbackKeyboard(
+  dealId: string,
+): TelegramInlineKeyboardMarkup {
   return {
     inline_keyboard: [
       [
         {
-          text: '🚀 Approve Build (Rohan + Isha)',
-          callback_data: `cb:build_approve:${dealId}`,
+          text: '💬 Send Feedback Questions (Priya)',
+          callback_data: `cb:revision_feedback_send:${dealId}`,
+        },
+        { text: '❌ Reject', callback_data: `cb:lead_reject:${dealId}` },
+      ],
+    ],
+  };
+}
+
+export function buildRevisionApproveKeyboard(
+  dealId: string,
+  nextVersion = 2,
+): TelegramInlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: `🔄 Approve Revision Rebuild (v${nextVersion})`,
+          callback_data: `cb:revision_approve:${dealId}`,
         },
         { text: '❌ Reject', callback_data: `cb:lead_reject:${dealId}` },
       ],
@@ -250,11 +372,17 @@ export function buildBuildApprovalKeyboard(dealId: string): TelegramInlineKeyboa
 export function buildWorkReadyKeyboard(
   dealId: string,
   waMeLink?: string | null,
+  revisionCount = 0,
 ): TelegramInlineKeyboardMarkup {
+  const rev = Math.max(0, Math.round(Number(revisionCount || 0)));
+  const approveLabel =
+    rev > 0
+      ? `📤 Approve & Send Updated Preview (v${rev + 1})`
+      : '📤 Approve Preview & Send UPI';
   const rows: TelegramInlineKeyboardMarkup['inline_keyboard'] = [
     [
       {
-        text: '📤 Approve Preview & Send UPI',
+        text: approveLabel,
         callback_data: `cb:work_approve:${dealId}`,
       },
       { text: '❌ Reject', callback_data: `cb:lead_reject:${dealId}` },
@@ -286,6 +414,32 @@ export function buildPaymentConfirmKeyboard(
     rows.push([{ text: '💬 Send on WhatsApp', url: waMeLink }]);
   }
   return { inline_keyboard: rows };
+}
+
+export function buildNextActionKeyboardForDeal(
+  deal: AgencyDeal,
+): TelegramInlineKeyboardMarkup | undefined {
+  switch (deal.status) {
+    case 'LEAD_PENDING_OWNER':
+      return buildLeadApprovalKeyboard(deal.dealId);
+    case 'INTERESTED_PENDING_BUILD':
+      return buildBuildApprovalKeyboard(deal.dealId, {
+        needsOnboarding: !deal.clientBrief?.brief_complete,
+      });
+    case 'WORK_READY_PENDING_OWNER':
+      return buildWorkReadyKeyboard(deal.dealId, null, deal.revisionCount ?? 0);
+    case 'PAYMENT_PENDING_OWNER_CONFIRM':
+      return buildPaymentConfirmKeyboard(deal.dealId);
+    case 'REVISION_FEEDBACK_NEEDED':
+      return buildRevisionFeedbackKeyboard(deal.dealId);
+    case 'REVISION_PENDING_REBUILD':
+      return buildRevisionApproveKeyboard(
+        deal.dealId,
+        Math.max(2, (deal.revisionCount ?? 0) + 1),
+      );
+    default:
+      return undefined;
+  }
 }
 
 // ============================================================================
@@ -774,11 +928,17 @@ export function buildObjectionResponse(input: {
   };
 }
 
-export function classifyClientReply(replyText: string): ReplyClassification {
+export function classifyClientReply(
+  replyText: string,
+  context?: {
+    dealStatus?: AgencyDealStatus;
+    onboardingStatus?: OnboardingStatus;
+  },
+): ReplyClassification {
   const text = String(replyText || '').trim();
   const matchedSignals: string[] = [];
 
-  // 1. Hard Opt-Out takes absolute precedence (zero tolerance for ignoring opt-out)
+  // 1. Hard Opt-Out ALWAYS takes absolute precedence (zero tolerance for ignoring opt-out)
   for (const sig of HARD_OPT_OUT_SIGNALS) {
     if (sig.regex.test(text)) matchedSignals.push(sig.label);
   }
@@ -794,7 +954,89 @@ export function classifyClientReply(replyText: string): ReplyClassification {
     };
   }
 
-  // 2. Positive Interest / Build Ready
+  const hasPreviewOrDelivery = Boolean(
+    context?.dealStatus && PREVIEW_OR_DELIVERY_STATUSES.has(context.dealStatus),
+  );
+  const specificSignals = REVISION_SPECIFIC_SIGNALS.filter((s) => s.regex.test(text)).map(
+    (s) => s.label,
+  );
+  const vagueSignals = REVISION_VAGUE_SIGNALS.filter((s) => s.regex.test(text)).map(
+    (s) => s.label,
+  );
+  const extractedPreview = extractClientBrief(text);
+
+  // 2 & 3. Post-preview / post-delivery Client Revision & Feedback Loop (Priya)
+  if (hasPreviewOrDelivery) {
+    if (specificSignals.length > 0 || extractedPreview.extractedFields.length > 0) {
+      return {
+        intent: 'REVISION_SPECIFIC',
+        matchedSignals: [
+          ...specificSignals,
+          ...extractedPreview.extractedFields.map((f) => `brief:${f}`),
+        ],
+        delayDays: null,
+        extractedRequirements: text,
+        recommendedAction:
+          'Update client_brief, increment revision_count, transition to REVISION_PENDING_REBUILD, and ask Owner for 1-Click [Approve Revision Rebuild].',
+        objectionCategory: null,
+      };
+    }
+    if (vagueSignals.length > 0) {
+      return {
+        intent: 'REVISION_VAGUE',
+        matchedSignals: vagueSignals,
+        delayDays: null,
+        extractedRequirements: null,
+        recommendedAction:
+          'Transition to REVISION_FEEDBACK_NEEDED and ask Owner for 1-Click [Send Feedback Questions (Priya)].',
+        objectionCategory: null,
+      };
+    }
+  } else if (!context?.dealStatus && vagueSignals.length > 0) {
+    // Standalone classification without deal context
+    if (specificSignals.length > 0 || extractedPreview.extractedFields.length > 0) {
+      return {
+        intent: 'REVISION_SPECIFIC',
+        matchedSignals: [
+          ...specificSignals,
+          ...extractedPreview.extractedFields.map((f) => `brief:${f}`),
+        ],
+        delayDays: null,
+        extractedRequirements: text,
+        recommendedAction:
+          'Update client_brief, increment revision_count, and request Owner 1-Click revision rebuild.',
+        objectionCategory: null,
+      };
+    }
+    return {
+      intent: 'REVISION_VAGUE',
+      matchedSignals: vagueSignals,
+      delayDays: null,
+      extractedRequirements: null,
+      recommendedAction:
+        'Ask Priya to send empathetic 3-question revision feedback email.',
+      objectionCategory: null,
+    };
+  }
+
+  // 4. Onboarding Questionnaire Reply (Priya)
+  const awaitingOnboarding =
+    context?.onboardingStatus === 'SENT' ||
+    (context?.dealStatus === 'INTERESTED_PENDING_BUILD' &&
+      (context?.onboardingStatus === 'PARTIAL' || context?.onboardingStatus === 'NEEDS_INFO'));
+  if (awaitingOnboarding && extractedPreview.extractedFields.length > 0) {
+    return {
+      intent: 'ONBOARDING_REPLY',
+      matchedSignals: extractedPreview.extractedFields.map((f) => `brief:${f}`),
+      delayDays: null,
+      extractedRequirements: text,
+      recommendedAction:
+        'Merge structured ClientBrief details, log ONBOARDING_RECEIVED, and notify Owner with 1-Click [Approve Build].',
+      objectionCategory: null,
+    };
+  }
+
+  // 5. Positive Interest / Build Ready
   for (const sig of INTERESTED_SIGNALS) {
     if (sig.regex.test(text)) matchedSignals.push(sig.label);
   }
@@ -805,12 +1047,12 @@ export function classifyClientReply(replyText: string): ReplyClassification {
       delayDays: null,
       extractedRequirements: text,
       recommendedAction:
-        'Transition to INTERESTED_PENDING_BUILD and ask Owner for 1-Click [🚀 Approve Build].',
+        'Extract initial ClientBrief, transition to INTERESTED_PENDING_BUILD, and offer Owner [Approve Build] or [Ask Client Details (Priya)].',
       objectionCategory: null,
     };
   }
 
-  // 3. Explicit Later Timing ("after 5 days", "next week", "in 2 weeks", "next month")
+  // 6. Explicit Later Timing ("after 5 days", "next week", "in 2 weeks", "next month")
   const afterDaysMatch = text.match(/\b(?:after|in)\s+(\d{1,2})\s+days?\b/i);
   const afterWeeksMatch = text.match(/\b(?:after|in)\s+(\d{1,2})\s+weeks?\b/i);
   const nextWeekMatch = /\bnext\s+week\b/i.test(text);
@@ -841,7 +1083,7 @@ export function classifyClientReply(replyText: string): ReplyClassification {
     };
   }
 
-  // 4. Soft Uncertainty / Objection
+  // 7. Soft Uncertainty / Objection
   for (const sig of SOFT_OBJECTION_SIGNALS) {
     if (sig.regex.test(text)) matchedSignals.push(sig.label);
   }
@@ -952,11 +1194,28 @@ export async function discoverAgencyLead(
     amountInr,
     paymentConfirmedAt: null,
     deliveredAt: null,
+    onboardingStatus: 'NONE',
+    clientBrief: createEmptyClientBrief({ businessName: clientName, contactName }),
+    revisionCount: 0,
+    revisionNotes: [],
     createdAt: ts,
     updatedAt: ts,
   };
 
   await orchestrator.storage.upsertAgencyDeal(deal);
+  await recordDealEvent(
+    orchestrator,
+    deal.dealId,
+    'sales-director',
+    'DEAL_CREATED',
+    {
+      clientName,
+      contactEmail,
+      niche,
+      amountInr,
+    },
+    ts,
+  );
   await orchestrator.appendAudit({
     actorId: 'sales-director',
     eventType: 'DEAL_CREATED',
@@ -1027,7 +1286,10 @@ export async function processClientReply(
 
   const nowDate = options?.now ?? new Date();
   const ts = nowDate.toISOString() || nowIso();
-  const classification = classifyClientReply(replyText);
+  const classification = classifyClientReply(replyText, {
+    dealStatus: deal.status,
+    onboardingStatus: deal.onboardingStatus,
+  });
 
   if (classification.intent === 'HARD_OPT_OUT') {
     const updated: AgencyDeal = {
@@ -1052,6 +1314,14 @@ export async function processClientReply(
       }
     }
 
+    await recordDealEvent(
+      orchestrator,
+      updated.dealId,
+      'sales-followup',
+      'HARD_OPT_OUT',
+      { matchedSignals: classification.matchedSignals },
+      ts,
+    );
     await orchestrator.appendAudit({
       actorId: 'sales-followup',
       eventType: 'DEAL_OPT_OUT',
@@ -1069,33 +1339,294 @@ export async function processClientReply(
     };
   }
 
-  if (classification.intent === 'INTERESTED') {
-    const requirementsText = classification.extractedRequirements || replyText.trim();
+  if (classification.intent === 'ONBOARDING_REPLY') {
+    const extracted = extractClientBrief(replyText, deal.clientBrief, {
+      businessName: deal.clientName,
+      contactName: deal.contactName,
+    });
+    const nextOnboardingStatus: OnboardingStatus = extracted.brief.brief_complete
+      ? 'COMPLETE'
+      : 'PARTIAL';
+    const note: RevisionNote = {
+      id: generateId('revnote'),
+      version: Math.max(1, (deal.revisionCount ?? 0) + 1),
+      kind: 'ONBOARDING_UPDATE',
+      rawSummary: replyText.trim().slice(0, 280),
+      parsedChanges: extracted.parsedChanges,
+      createdAt: ts,
+    };
     const updated: AgencyDeal = {
       ...deal,
       status: 'INTERESTED_PENDING_BUILD',
-      requirementsText,
+      onboardingStatus: nextOnboardingStatus,
+      clientBrief: extracted.brief,
+      revisionNotes: [...(deal.revisionNotes || []), note],
+      requirementsText:
+        extracted.parsedChanges.length > 0
+          ? extracted.parsedChanges.join('; ')
+          : deal.requirementsText || replyText.trim(),
       nextFollowupAt: null,
       updatedAt: ts,
     };
     await orchestrator.storage.upsertAgencyDeal(updated);
 
+    await recordDealEvent(
+      orchestrator,
+      updated.dealId,
+      'sales-support',
+      'ONBOARDING_RECEIVED',
+      {
+        onboardingStatus: nextOnboardingStatus,
+        extractedFields: extracted.extractedFields,
+        missingFields: extracted.brief.missing_fields,
+        briefComplete: extracted.brief.brief_complete,
+      },
+      ts,
+    );
+    await orchestrator.appendAudit({
+      actorId: 'sales-support',
+      eventType: 'DEAL_ONBOARDING_RECEIVED',
+      targetId: updated.dealId,
+      outcome: 'ALLOW',
+      details: `Priya extracted onboarding details (${extracted.extractedFields.join(', ')}) for ${updated.clientName}. onboardingStatus=${nextOnboardingStatus}.`,
+    });
+
+    const env = readEnv(options);
+    const replyMarkup = buildOnboardingReceivedKeyboard(
+      updated.dealId,
+      !extracted.brief.whatsapp_number,
+    );
+    const ownerPrompt = [
+      `Client Onboarding Details Received (${updated.dealId})`,
+      formatClientBriefSummary(extracted.brief, updated.dealId),
+      `Tap [🚀 Approve Build (Rohan + Isha)] to build with these verified details.`,
+    ].join('\n');
+
+    const telegramNotified = await maybeNotifyOwnerTelegram(
+      orchestrator,
+      `Onboarding Received — Ready to Build (${updated.clientName})`,
+      ownerPrompt,
+      replyMarkup,
+      env,
+      options,
+    );
+
+    return {
+      ok: true,
+      deal: updated,
+      action: 'reply',
+      message: `Onboarding details captured for ${updated.dealId} (${nextOnboardingStatus}). Ready for Owner 1-Click Build approval.`,
+      ownerPrompt,
+      replyMarkup,
+      classification,
+      telegramNotified,
+    };
+  }
+
+  if (classification.intent === 'REVISION_VAGUE') {
+    const note: RevisionNote = {
+      id: generateId('revnote'),
+      version: Math.max(1, (deal.revisionCount ?? 0) + 1),
+      kind: 'VAGUE_FEEDBACK',
+      rawSummary: replyText.trim().slice(0, 280),
+      parsedChanges: ['Client shared general dissatisfaction; clarification needed'],
+      createdAt: ts,
+    };
+    const updated: AgencyDeal = {
+      ...deal,
+      status: 'REVISION_FEEDBACK_NEEDED',
+      revisionNotes: [...(deal.revisionNotes || []), note],
+      updatedAt: ts,
+    };
+    await orchestrator.storage.upsertAgencyDeal(updated);
+
+    await recordDealEvent(
+      orchestrator,
+      updated.dealId,
+      'sales-support',
+      'REVISION_FEEDBACK_NEEDED',
+      {
+        matchedSignals: classification.matchedSignals,
+        summary: note.rawSummary,
+      },
+      ts,
+    );
+    await orchestrator.appendAudit({
+      actorId: 'sales-support',
+      eventType: 'DEAL_REVISION_FEEDBACK_NEEDED',
+      targetId: updated.dealId,
+      outcome: 'PAUSED',
+      details: `Priya detected vague dissatisfaction (${classification.matchedSignals.join(', ')}) from ${updated.clientName}. Awaiting Owner 1-Click [Send Feedback Questions (Priya)].`,
+    });
+
+    const env = readEnv(options);
+    const replyMarkup = buildRevisionFeedbackKeyboard(updated.dealId);
+    const ownerPrompt = [
+      `Client Feedback Needed (${updated.dealId})`,
+      `Client: ${updated.clientName} (${updated.contactName})`,
+      `Client Said: "${note.rawSummary}"`,
+      `Priya drafted 3 empathetic follow-up questions to pinpoint what to improve for v${(updated.revisionCount ?? 0) + 2}.`,
+      `Tap [💬 Send Feedback Questions (Priya)] to email the client.`,
+    ].join('\n');
+
+    const telegramNotified = await maybeNotifyOwnerTelegram(
+      orchestrator,
+      `Client Revision Feedback Needed (${updated.clientName})`,
+      ownerPrompt,
+      replyMarkup,
+      env,
+      options,
+    );
+
+    return {
+      ok: true,
+      deal: updated,
+      action: 'reply',
+      message: `Deal ${updated.dealId} moved to REVISION_FEEDBACK_NEEDED. Awaiting Owner 1-Click to send Priya's feedback questions.`,
+      ownerPrompt,
+      replyMarkup,
+      classification,
+      telegramNotified,
+    };
+  }
+
+  if (classification.intent === 'REVISION_SPECIFIC') {
+    const extracted = extractClientBrief(replyText, deal.clientBrief, {
+      businessName: deal.clientName,
+      contactName: deal.contactName,
+    });
+    const nextRevisionCount = (deal.revisionCount ?? 0) + 1;
+    const nextVersion = nextRevisionCount + 1;
+    const parsedChanges =
+      extracted.parsedChanges.length > 0
+        ? extracted.parsedChanges
+        : [replyText.trim().slice(0, 220)];
+    const note: RevisionNote = {
+      id: generateId('revnote'),
+      version: nextVersion,
+      kind: 'SPECIFIC_REQUEST',
+      rawSummary: replyText.trim().slice(0, 280),
+      parsedChanges,
+      createdAt: ts,
+    };
+    const updated: AgencyDeal = {
+      ...deal,
+      status: 'REVISION_PENDING_REBUILD',
+      clientBrief: extracted.brief,
+      onboardingStatus: extracted.brief.brief_complete
+        ? 'COMPLETE'
+        : deal.onboardingStatus ?? 'PARTIAL',
+      revisionCount: nextRevisionCount,
+      revisionNotes: [...(deal.revisionNotes || []), note],
+      updatedAt: ts,
+    };
+    await orchestrator.storage.upsertAgencyDeal(updated);
+
+    await recordDealEvent(
+      orchestrator,
+      updated.dealId,
+      'sales-support',
+      'REVISION_REQUESTED',
+      {
+        revisionCount: nextRevisionCount,
+        targetVersion: `v${nextVersion}`,
+        parsedChanges,
+        extractedFields: extracted.extractedFields,
+      },
+      ts,
+    );
+    await orchestrator.appendAudit({
+      actorId: 'sales-support',
+      eventType: 'DEAL_REVISION_REQUESTED',
+      targetId: updated.dealId,
+      outcome: 'PAUSED',
+      details: `Priya structured concrete v${nextVersion} revision request for ${updated.clientName}: ${parsedChanges.join('; ')}. Awaiting Owner 1-Click [Approve Revision Rebuild].`,
+    });
+
+    const env = readEnv(options);
+    const replyMarkup = buildRevisionApproveKeyboard(updated.dealId, nextVersion);
+    const ownerPrompt = [
+      `Client Revision Requested — v${nextVersion} (${updated.dealId})`,
+      `Client: ${updated.clientName} (${updated.contactName})`,
+      `Requested Changes:`,
+      ...parsedChanges.map((c) => `- ${c}`),
+      `Tap [🔄 Approve Revision Rebuild (v${nextVersion})] so Rohan & Isha rebuild and QA the updated preview.`,
+    ].join('\n');
+
+    const telegramNotified = await maybeNotifyOwnerTelegram(
+      orchestrator,
+      `Revision v${nextVersion} Pending Rebuild (${updated.clientName})`,
+      ownerPrompt,
+      replyMarkup,
+      env,
+      options,
+    );
+
+    return {
+      ok: true,
+      deal: updated,
+      action: 'reply',
+      message: `Deal ${updated.dealId} moved to REVISION_PENDING_REBUILD (v${nextVersion}). Awaiting Owner 1-Click Revision Rebuild approval.`,
+      ownerPrompt,
+      replyMarkup,
+      classification,
+      telegramNotified,
+    };
+  }
+
+  if (classification.intent === 'INTERESTED') {
+    const requirementsText = classification.extractedRequirements || replyText.trim();
+    const extracted = extractClientBrief(replyText, deal.clientBrief, {
+      businessName: deal.clientName,
+      contactName: deal.contactName,
+    });
+    const onboardingStatus: OnboardingStatus = extracted.brief.brief_complete
+      ? 'COMPLETE'
+      : 'NEEDS_INFO';
+    const updated: AgencyDeal = {
+      ...deal,
+      status: 'INTERESTED_PENDING_BUILD',
+      requirementsText,
+      onboardingStatus,
+      clientBrief: extracted.brief,
+      nextFollowupAt: null,
+      updatedAt: ts,
+    };
+    await orchestrator.storage.upsertAgencyDeal(updated);
+
+    await recordDealEvent(
+      orchestrator,
+      updated.dealId,
+      'sales-director',
+      'INTERESTED',
+      {
+        matchedSignals: classification.matchedSignals,
+        onboardingStatus,
+        missingFields: extracted.brief.missing_fields,
+      },
+      ts,
+    );
     await orchestrator.appendAudit({
       actorId: 'sales-director',
       eventType: 'DEAL_BUILD_APPROVED',
       targetId: updated.dealId,
       outcome: 'PAUSED',
-      details: `Client ${updated.clientName} expressed positive interest (${classification.matchedSignals.join(', ')}). Extracted requirements and requested Owner 1-Click [Approve Build].`,
+      details: `Client ${updated.clientName} expressed positive interest (${classification.matchedSignals.join(', ')}). onboardingStatus=${onboardingStatus}, missing=[${extracted.brief.missing_fields.join(', ')}]. Requested Owner 1-Click approval.`,
     });
 
     const env = readEnv(options);
-    const replyMarkup = buildBuildApprovalKeyboard(updated.dealId);
+    const replyMarkup = buildBuildApprovalKeyboard(updated.dealId, {
+      needsOnboarding: !extracted.brief.brief_complete,
+    });
     const ownerPrompt = [
       `Client Interested — Build Approval Required (${updated.dealId})`,
       `Client: ${updated.clientName} (${updated.contactName} <${updated.contactEmail}>)`,
       `Requirements: ${requirementsText}`,
+      extracted.brief.brief_complete
+        ? `Client Brief: COMPLETE (WhatsApp +${extracted.brief.whatsapp_number})`
+        : `Onboarding Info Missing: ${extracted.brief.missing_fields.join(', ')} (Recommended: tap [📋 Ask Client Details (Priya Onboarding)] first)`,
       `Est. Invoice: INR ${updated.amountInr}`,
-      `Tap [🚀 Approve Build (Rohan + Isha)] to start build and independent QA verification.`,
+      `Tap [🚀 Approve Build (Rohan + Isha)] to build immediately, or [📋 Ask Client Details (Priya Onboarding)] to collect WhatsApp & business details first.`,
     ].join('\n');
 
     const telegramNotified = await maybeNotifyOwnerTelegram(
@@ -1111,7 +1642,7 @@ export async function processClientReply(
       ok: true,
       deal: updated,
       action: 'reply',
-      message: `Deal ${updated.dealId} moved to INTERESTED_PENDING_BUILD. Awaiting Owner 1-Click Build approval.`,
+      message: `Deal ${updated.dealId} moved to INTERESTED_PENDING_BUILD (onboarding=${onboardingStatus}). Awaiting Owner 1-Click approval.`,
       ownerPrompt,
       replyMarkup,
       classification,
@@ -1387,7 +1918,12 @@ export async function handleOwnerDealAction(
   // Hard Opt-Out guard on any outreach/action trying to contact an opted-out prospect
   if (
     (deal.optedOut || deal.status === 'HARD_OPT_OUT') &&
-    (action === 'lead_approve' || action === 'work_approve' || action === 'pay_confirm')
+    (action === 'lead_approve' ||
+      action === 'onboarding_send' ||
+      action === 'work_approve' ||
+      action === 'pay_confirm' ||
+      action === 'revision_feedback_send' ||
+      action === 'revision_approve')
   ) {
     await orchestrator.appendAudit({
       actorId: 'sales-director',
@@ -1528,6 +2064,18 @@ export async function handleOwnerDealAction(
         }
       }
 
+      await recordDealEvent(
+        orchestrator,
+        updated.dealId,
+        'sales-copywriter',
+        'OUTREACH_SENT',
+        {
+          subject: finalSubject,
+          gmailSent,
+          gmailMessageId,
+        },
+        ts,
+      );
       await orchestrator.appendAudit({
         actorId: 'sales-copywriter',
         eventType: 'DEAL_OUTREACH_SENT',
@@ -1549,6 +2097,334 @@ export async function handleOwnerDealAction(
       };
     }
 
+    case 'onboarding_send': {
+      if (
+        deal.status !== 'INTERESTED_PENDING_BUILD' &&
+        deal.status !== 'OUTREACH_SENT'
+      ) {
+        return {
+          ok: false,
+          deal,
+          action,
+          message: `Cannot send onboarding questionnaire: deal ${deal.dealId} is in ${deal.status} (expected INTERESTED_PENDING_BUILD).`,
+        };
+      }
+
+      const payeeName = String(env.CORPOS_PAYEE_NAME || '').trim() || undefined;
+      const questionnaire = buildOnboardingQuestionnaireEmail({
+        firstName: firstNameOf(deal.contactName),
+        clientName: deal.clientName,
+        niche: deal.niche,
+        missingFields: deal.clientBrief?.missing_fields,
+        payeeName,
+      });
+
+      let gmailSent = false;
+      let gmailMessageId: string | null = null;
+      let gmailError: string | null = null;
+
+      if (shouldSendLiveGmail(env, options)) {
+        const sendRes = await sendAuthorizedEmail(
+          orchestrator,
+          {
+            to: deal.contactEmail,
+            subject: questionnaire.subject,
+            body: questionnaire.textBody,
+            htmlBody: questionnaire.htmlBody,
+            actorId: 'sales-support',
+            ownerApproved: true,
+            contactRecord: {
+              email: deal.contactEmail,
+              leadId: deal.leadId ?? undefined,
+              consentGranted: true,
+              optedOut: false,
+            },
+          },
+          {
+            env,
+            fetchImpl: options?.fetchImpl,
+            now: nowDate,
+          },
+        );
+        if (!sendRes.ok) {
+          return {
+            ok: false,
+            deal,
+            action,
+            gmailSent: false,
+            gmailError: sendRes.reason || `Gmail onboarding send failed (${sendRes.status}).`,
+            message: sendRes.reason || `Gmail onboarding send failed (${sendRes.status}).`,
+          };
+        }
+        gmailSent = true;
+        gmailMessageId = sendRes.messageId ?? null;
+      }
+
+      const updated: AgencyDeal = {
+        ...deal,
+        status: 'INTERESTED_PENDING_BUILD',
+        onboardingStatus: 'SENT',
+        clientBrief:
+          deal.clientBrief ??
+          createEmptyClientBrief({
+            businessName: deal.clientName,
+            contactName: deal.contactName,
+          }),
+        updatedAt: ts,
+      };
+      await orchestrator.storage.upsertAgencyDeal(updated);
+
+      await recordDealEvent(
+        orchestrator,
+        updated.dealId,
+        'sales-support',
+        'ONBOARDING_SENT',
+        {
+          subject: questionnaire.subject,
+          gmailSent,
+          gmailMessageId,
+        },
+        ts,
+      );
+      await orchestrator.appendAudit({
+        actorId: 'sales-support',
+        eventType: 'DEAL_ONBOARDING_SENT',
+        targetId: updated.dealId,
+        outcome: 'ALLOW',
+        details: `Priya sent 6-question Client Onboarding email to ${updated.clientName} (${updated.contactEmail}, gmailSent=${gmailSent}, messageId=${gmailMessageId ?? 'local'}).`,
+      });
+
+      const replyMarkup = buildBuildApprovalKeyboard(updated.dealId);
+      const ownerPrompt = [
+        `Onboarding Questionnaire Sent by Priya (${updated.dealId})`,
+        `Client: ${updated.clientName} <${updated.contactEmail}>`,
+        `Gmail Sent: ${gmailSent ? `YES (${gmailMessageId ?? 'ok'})` : 'LOCAL'}`,
+        `Waiting for client's WhatsApp number, services, timings & address — or tap [🚀 Approve Build] anytime.`,
+      ].join('\n');
+
+      return {
+        ok: true,
+        deal: updated,
+        action,
+        message: `Priya sent onboarding questionnaire to ${updated.clientName} (${updated.dealId}, onboardingStatus=SENT)${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}.`,
+        ownerPrompt,
+        replyMarkup,
+        ephemeralClientMessage: questionnaire.textBody,
+        ephemeralClientHtml: questionnaire.htmlBody,
+        gmailSent,
+        gmailMessageId,
+        gmailError,
+      };
+    }
+
+    case 'revision_feedback_send': {
+      if (
+        deal.status !== 'REVISION_FEEDBACK_NEEDED' &&
+        deal.status !== 'PAYMENT_PENDING_OWNER_CONFIRM' &&
+        deal.status !== 'DELIVERED_AND_PAID'
+      ) {
+        return {
+          ok: false,
+          deal,
+          action,
+          message: `Cannot send revision feedback questions: deal ${deal.dealId} is in ${deal.status}.`,
+        };
+      }
+
+      const payeeName = String(env.CORPOS_PAYEE_NAME || '').trim() || undefined;
+      const feedbackEmail = buildRevisionFeedbackEmail({
+        firstName: firstNameOf(deal.contactName),
+        clientName: deal.clientName,
+        payeeName,
+      });
+
+      let gmailSent = false;
+      let gmailMessageId: string | null = null;
+      let gmailError: string | null = null;
+
+      if (shouldSendLiveGmail(env, options)) {
+        const sendRes = await sendAuthorizedEmail(
+          orchestrator,
+          {
+            to: deal.contactEmail,
+            subject: feedbackEmail.subject,
+            body: feedbackEmail.textBody,
+            htmlBody: feedbackEmail.htmlBody,
+            actorId: 'sales-support',
+            ownerApproved: true,
+            contactRecord: {
+              email: deal.contactEmail,
+              leadId: deal.leadId ?? undefined,
+              consentGranted: true,
+              optedOut: false,
+            },
+          },
+          {
+            env,
+            fetchImpl: options?.fetchImpl,
+            now: nowDate,
+          },
+        );
+        if (!sendRes.ok) {
+          return {
+            ok: false,
+            deal,
+            action,
+            gmailSent: false,
+            gmailError: sendRes.reason || `Gmail revision feedback send failed (${sendRes.status}).`,
+            message: sendRes.reason || `Gmail revision feedback send failed (${sendRes.status}).`,
+          };
+        }
+        gmailSent = true;
+        gmailMessageId = sendRes.messageId ?? null;
+      }
+
+      const updated: AgencyDeal = {
+        ...deal,
+        status: 'REVISION_FEEDBACK_NEEDED',
+        updatedAt: ts,
+      };
+      await orchestrator.storage.upsertAgencyDeal(updated);
+
+      await recordDealEvent(
+        orchestrator,
+        updated.dealId,
+        'sales-support',
+        'REVISION_FEEDBACK_SENT',
+        {
+          subject: feedbackEmail.subject,
+          gmailSent,
+          gmailMessageId,
+        },
+        ts,
+      );
+      await orchestrator.appendAudit({
+        actorId: 'sales-support',
+        eventType: 'DEAL_REVISION_FEEDBACK_SENT',
+        targetId: updated.dealId,
+        outcome: 'ALLOW',
+        details: `Priya sent empathetic 3-question revision feedback email to ${updated.clientName} (${updated.contactEmail}, gmailSent=${gmailSent}, messageId=${gmailMessageId ?? 'local'}).`,
+      });
+
+      return {
+        ok: true,
+        deal: updated,
+        action,
+        message: `Priya sent revision feedback questions to ${updated.clientName} (${updated.dealId})${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}.`,
+        ownerPrompt: `Feedback Questions Sent by Priya (${updated.dealId}) to ${updated.clientName}. Run /sync when client replies with desired edits.`,
+        ephemeralClientMessage: feedbackEmail.textBody,
+        ephemeralClientHtml: feedbackEmail.htmlBody,
+        gmailSent,
+        gmailMessageId,
+        gmailError,
+      };
+    }
+
+    case 'revision_approve': {
+      if (
+        deal.status !== 'REVISION_PENDING_REBUILD' &&
+        deal.status !== 'REVISION_FEEDBACK_NEEDED'
+      ) {
+        return {
+          ok: false,
+          deal,
+          action,
+          message: `Cannot approve revision rebuild: deal ${deal.dealId} is in ${deal.status} (expected REVISION_PENDING_REBUILD).`,
+        };
+      }
+
+      const nextRevCount = Math.max(1, deal.revisionCount ?? 0);
+      const versionTag = `v${nextRevCount + 1}`;
+      const inProgress: AgencyDeal = {
+        ...deal,
+        status: 'WORK_IN_PROGRESS',
+        revisionCount: nextRevCount,
+        updatedAt: ts,
+      };
+      await orchestrator.storage.upsertAgencyDeal(inProgress);
+
+      const generated = await generateAndPersistDeliverableWebsites(inProgress, {
+        outputDir: options?.deliverablesDir,
+        whatsappPhone: inProgress.clientBrief?.whatsapp_number ?? null,
+      });
+
+      const latestChanges = (inProgress.revisionNotes || [])
+        .filter((n) => n.kind === 'SPECIFIC_REQUEST')
+        .flatMap((n) => n.parsedChanges);
+
+      const deliverablePreview = [
+        `Updated Website Preview (${versionTag}) for ${deal.clientName} (${deal.niche})`,
+        latestChanges.length > 0
+          ? `Applied Revision Changes: ${latestChanges.slice(-5).join('; ')}`
+          : `Scope: ${deal.requirementsText || 'Revised custom website with WhatsApp booking'}`,
+        `Rebuilt by: Rohan (Dev) & Tanvi (Product) | Verified by: Isha (QA)`,
+        `Attachment Ready: ${generated.artifacts.previewFilename}`,
+      ].join('\n');
+
+      const deliverableSha256 = await sha256Hex(
+        `${deal.dealId}|${deal.clientName}|${versionTag}|${generated.previewHtml}|${ts}`,
+      );
+
+      const ready: AgencyDeal = {
+        ...inProgress,
+        status: 'WORK_READY_PENDING_OWNER',
+        deliverablePreview,
+        deliverableSha256,
+        updatedAt: ts,
+      };
+      await orchestrator.storage.upsertAgencyDeal(ready);
+
+      await recordDealEvent(
+        orchestrator,
+        ready.dealId,
+        'eng-dev',
+        'REVISION_BUILT',
+        {
+          version: versionTag,
+          revisionCount: nextRevCount,
+          previewFilename: generated.artifacts.previewFilename,
+          finalFilename: generated.artifacts.finalFilename,
+          sha256: deliverableSha256.slice(0, 16),
+          changes: latestChanges.slice(-5),
+        },
+        ts,
+      );
+      await orchestrator.appendAudit({
+        actorId: 'eng-qa',
+        eventType: 'DEAL_REVISION_BUILT',
+        targetId: ready.dealId,
+        outcome: 'PAUSED',
+        details: `Rohan rebuilt ${versionTag} HTML deliverables (${generated.artifacts.previewFilename}) and Isha QA-verified (${deliverableSha256.slice(0, 12)}) for ${ready.clientName}. Awaiting Owner 1-Click [Approve & Send Updated Preview (${versionTag})].`,
+      });
+
+      const replyMarkup = buildWorkReadyKeyboard(ready.dealId, null, nextRevCount);
+      const ownerPrompt = [
+        `Updated Preview ${versionTag} Ready (${ready.dealId})`,
+        deliverablePreview,
+        `Tap [📤 Approve & Send Updated Preview (${versionTag})] to email the refreshed preview + change summary to client.`,
+      ].join('\n');
+
+      const telegramNotified = await maybeNotifyOwnerTelegram(
+        orchestrator,
+        `Updated Preview ${versionTag} Ready (${ready.clientName})`,
+        ownerPrompt,
+        replyMarkup,
+        env,
+        options,
+      );
+
+      return {
+        ok: true,
+        deal: ready,
+        action,
+        message: `Revision ${versionTag} built & verified (${ready.dealId}: REVISION_PENDING_REBUILD -> WORK_READY_PENDING_OWNER, file=${generated.artifacts.previewFilename}).`,
+        ownerPrompt,
+        replyMarkup,
+        deliverableFiles: generated.artifacts,
+        telegramNotified,
+      };
+    }
+
     case 'build_approve': {
       if (deal.status !== 'INTERESTED_PENDING_BUILD') {
         return {
@@ -1566,6 +2442,17 @@ export async function handleOwnerDealAction(
         updatedAt: ts,
       };
       await orchestrator.storage.upsertAgencyDeal(inProgress);
+      await recordDealEvent(
+        orchestrator,
+        inProgress.dealId,
+        'eng-dev',
+        'BUILD_APPROVED',
+        {
+          onboardingStatus: inProgress.onboardingStatus ?? 'NONE',
+          hasWhatsapp: Boolean(inProgress.clientBrief?.whatsapp_number),
+        },
+        ts,
+      );
       await orchestrator.appendAudit({
         actorId: 'eng-dev',
         eventType: 'DEAL_BUILD_APPROVED',
@@ -1581,11 +2468,17 @@ export async function handleOwnerDealAction(
       );
       const generated = await generateAndPersistDeliverableWebsites(inProgress, {
         outputDir: options?.deliverablesDir,
+        whatsappPhone: inProgress.clientBrief?.whatsapp_number ?? null,
       });
 
       const deliverablePreview = [
         `Website Preview for ${deal.clientName} (${deal.niche})`,
-        `Scope: ${deal.requirementsText || 'Custom mobile-first website with WhatsApp booking'}`,
+        inProgress.clientBrief?.services && inProgress.clientBrief.services.length > 0
+          ? `Services: ${inProgress.clientBrief.services.join(', ')}`
+          : `Scope: ${deal.requirementsText || 'Custom mobile-first website with WhatsApp booking'}`,
+        inProgress.clientBrief?.whatsapp_number
+          ? `WhatsApp Booking: +${inProgress.clientBrief.whatsapp_number}`
+          : '',
         `Built by: Rohan (Dev) & Tanvi (Product) | Verified by: Isha (QA)`,
         rohanBrain.summary.length > 0 ? `Company Brain SLA & Service Alignment: Verified` : '',
         generated.artifacts.previewPath
@@ -1606,6 +2499,18 @@ export async function handleOwnerDealAction(
         updatedAt: ts,
       };
       await orchestrator.storage.upsertAgencyDeal(ready);
+      await recordDealEvent(
+        orchestrator,
+        ready.dealId,
+        'eng-qa',
+        'WORK_READY',
+        {
+          previewFilename: generated.artifacts.previewFilename,
+          finalFilename: generated.artifacts.finalFilename,
+          sha256: deliverableSha256.slice(0, 16),
+        },
+        ts,
+      );
       await orchestrator.appendAudit({
         actorId: 'eng-qa',
         eventType: 'DEAL_WORK_READY',
@@ -1614,7 +2519,7 @@ export async function handleOwnerDealAction(
         details: `Rohan generated HTML deliverables (${generated.artifacts.previewFilename}, ${generated.artifacts.finalFilename}, disk=${generated.artifacts.writtenToDisk}) and Isha verified build (${deliverableSha256.slice(0, 12)}) for ${ready.clientName}. Awaiting Owner 1-Click [Approve Preview & Send UPI].`,
       });
 
-      const replyMarkup = buildWorkReadyKeyboard(ready.dealId);
+      const replyMarkup = buildWorkReadyKeyboard(ready.dealId, null, ready.revisionCount ?? 0);
       const ownerPrompt = [
         `Work Ready Preview (${ready.dealId})`,
         deliverablePreview,
@@ -1672,19 +2577,27 @@ export async function handleOwnerDealAction(
 
       const previewAsset = await loadOrGenerateDeliverableHtml(deal, 'preview', {
         outputDir: options?.deliverablesDir,
+        whatsappPhone: deal.clientBrief?.whatsapp_number ?? null,
       });
+      const revisionChanges = (deal.revisionNotes || [])
+        .filter((n) => n.kind === 'SPECIFIC_REQUEST')
+        .flatMap((n) => n.parsedChanges);
       const previewEmail = buildWorkPreviewClientEmail({
         firstName: firstNameOf(deal.contactName),
         clientName: deal.clientName,
         niche: deal.niche,
         scopeSummary:
-          deal.requirementsText ||
-          `Custom responsive website with WhatsApp booking for ${deal.clientName}`,
+          deal.clientBrief?.services && deal.clientBrief.services.length > 0
+            ? `${deal.clientBrief.services.join(', ')} with mobile WhatsApp booking`
+            : deal.requirementsText ||
+              `Custom responsive website with WhatsApp booking for ${deal.clientName}`,
         invoice,
         previewFilename: previewAsset.filename,
         upiId,
         payeeName,
         paymentLink: ephemeralPaymentLink,
+        revisionCount: deal.revisionCount ?? 0,
+        revisionChanges,
       });
       const ephemeralClientMessage = previewEmail.textBody;
 
@@ -1743,6 +2656,21 @@ export async function handleOwnerDealAction(
       };
       await orchestrator.storage.upsertAgencyDeal(pendingPayment);
 
+      await recordDealEvent(
+        orchestrator,
+        pendingPayment.dealId,
+        'fin-cfo',
+        'PAYMENT_REQUESTED',
+        {
+          invoiceId: invoice.invoiceId,
+          amountInr: invoice.amountInr,
+          previewFilename: previewAsset.filename,
+          revisionCount: pendingPayment.revisionCount ?? 0,
+          gmailSent,
+          gmailMessageId,
+        },
+        ts,
+      );
       await orchestrator.appendAudit({
         actorId: 'fin-cfo',
         eventType: 'DEAL_PAYMENT_REQUESTED',
@@ -1930,6 +2858,20 @@ export async function handleOwnerDealAction(
         }
       }
 
+      await recordDealEvent(
+        orchestrator,
+        delivered.dealId,
+        'owner',
+        'DELIVERED_PAID',
+        {
+          invoiceId: delivered.invoiceId,
+          amountInr: delivered.amountInr,
+          finalFilename: finalAsset.filename,
+          gmailSent,
+          gmailMessageId,
+        },
+        ts,
+      );
       await orchestrator.appendAudit({
         actorId: 'owner',
         eventType: 'DEAL_DELIVERED_PAID',

@@ -1917,7 +1917,7 @@ export function VirtualOffice3D({
               ? 'h-full w-full'
               : 'h-[460px] w-full sm:h-[540px] lg:h-[620px]'
           }
-          aria-label="Interactive 3D Isometric Virtual Company Office with 34 Agents and Central Round Scrum Table"
+          aria-label="Interactive 3D Isometric Virtual Company Office with 35 Agents and Central Round Scrum Table"
         />
 
         {/* Embedded mode context strip (hidden in fullScreen where App.tsx renders the floating HQ HUD) */}

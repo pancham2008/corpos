@@ -374,7 +374,9 @@ CREATE TABLE IF NOT EXISTS agency_deals (
     'WORK_IN_PROGRESS',
     'WORK_READY_PENDING_OWNER',
     'PAYMENT_PENDING_OWNER_CONFIRM',
-    'DELIVERED_AND_PAID'
+    'DELIVERED_AND_PAID',
+    'REVISION_FEEDBACK_NEEDED',
+    'REVISION_PENDING_REBUILD'
   )),
   opted_out INTEGER NOT NULL DEFAULT 0 CHECK(opted_out IN (0, 1)),
   requirements_text TEXT NOT NULL,
@@ -390,8 +392,34 @@ CREATE TABLE IF NOT EXISTS agency_deals (
   amount_inr INTEGER NOT NULL DEFAULT 0,
   payment_confirmed_at TEXT,
   delivered_at TEXT,
+  onboarding_status TEXT NOT NULL DEFAULT 'NONE',
+  client_brief_json TEXT NOT NULL DEFAULT '{}',
+  revision_count INTEGER NOT NULL DEFAULT 0,
+  revision_notes_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deal_events (
+  id TEXT PRIMARY KEY,
+  deal_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS telegram_callbacks (
+  callback_query_id TEXT PRIMARY KEY,
+  deal_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  status TEXT NOT NULL,
+  processed_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS telegram_state (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS company_brain (
@@ -420,6 +448,8 @@ CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status, created_at DE
 CREATE INDEX IF NOT EXISTS idx_sample_projects_niche ON sample_projects(niche, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agency_deals_status ON agency_deals(status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agency_deals_followup ON agency_deals(opted_out, next_followup_at);
+CREATE INDEX IF NOT EXISTS idx_deal_events_deal ON deal_events(deal_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_telegram_callbacks_deal ON telegram_callbacks(deal_id, processed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_company_brain_cat ON company_brain(category, updated_at DESC);
 `;
 
@@ -520,6 +550,111 @@ export class SqliteStorageAdapter {
         CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_enabled ON scheduled_jobs(enabled, job_type);
         COMMIT;
       `);
+    }
+
+    // Idempotent v4.3 agency_deals upgrade: expand CHECK statuses + onboarding/revision columns
+    const adRow = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agency_deals'")
+      .get();
+    const adDdl = String(adRow?.sql || '');
+    const adCols = new Set(
+      this.db.prepare('PRAGMA table_info(agency_deals)').all().map((c) => c.name),
+    );
+    if (adDdl && !adDdl.includes('REVISION_FEEDBACK_NEEDED')) {
+      const selOnboarding = adCols.has('onboarding_status') ? 'onboarding_status' : "'NONE'";
+      const selBrief = adCols.has('client_brief_json') ? 'client_brief_json' : "'{}'";
+      const selRevCount = adCols.has('revision_count') ? 'revision_count' : '0';
+      const selRevNotes = adCols.has('revision_notes_json') ? 'revision_notes_json' : "'[]'";
+      this.db.exec(`
+        BEGIN IMMEDIATE;
+        CREATE TABLE agency_deals_v43 (
+          deal_id TEXT PRIMARY KEY,
+          lead_id TEXT,
+          client_name TEXT NOT NULL,
+          contact_name TEXT NOT NULL,
+          contact_email TEXT NOT NULL,
+          niche TEXT NOT NULL,
+          status TEXT NOT NULL CHECK(status IN (
+            'LEAD_PENDING_OWNER',
+            'REJECTED_BY_OWNER',
+            'OUTREACH_SENT',
+            'HARD_OPT_OUT',
+            'SOFT_OBJECTION_FOLLOWUP',
+            'FOLLOW_UP_LATER',
+            'INTERESTED_PENDING_BUILD',
+            'WORK_IN_PROGRESS',
+            'WORK_READY_PENDING_OWNER',
+            'PAYMENT_PENDING_OWNER_CONFIRM',
+            'DELIVERED_AND_PAID',
+            'REVISION_FEEDBACK_NEEDED',
+            'REVISION_PENDING_REBUILD'
+          )),
+          opted_out INTEGER NOT NULL DEFAULT 0 CHECK(opted_out IN (0, 1)),
+          requirements_text TEXT NOT NULL,
+          outreach_subject TEXT NOT NULL,
+          outreach_body TEXT NOT NULL,
+          followup_count INTEGER NOT NULL DEFAULT 0,
+          max_followups INTEGER NOT NULL DEFAULT 2,
+          next_followup_at TEXT,
+          attached_sample_id TEXT,
+          deliverable_preview TEXT NOT NULL,
+          deliverable_sha256 TEXT,
+          invoice_id TEXT,
+          amount_inr INTEGER NOT NULL DEFAULT 0,
+          payment_confirmed_at TEXT,
+          delivered_at TEXT,
+          onboarding_status TEXT NOT NULL DEFAULT 'NONE',
+          client_brief_json TEXT NOT NULL DEFAULT '{}',
+          revision_count INTEGER NOT NULL DEFAULT 0,
+          revision_notes_json TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        ) STRICT;
+        INSERT INTO agency_deals_v43 (
+          deal_id, lead_id, client_name, contact_name, contact_email, niche,
+          status, opted_out, requirements_text, outreach_subject, outreach_body,
+          followup_count, max_followups, next_followup_at, attached_sample_id,
+          deliverable_preview, deliverable_sha256, invoice_id, amount_inr,
+          payment_confirmed_at, delivered_at,
+          onboarding_status, client_brief_json, revision_count, revision_notes_json,
+          created_at, updated_at
+        )
+        SELECT
+          deal_id, lead_id, client_name, contact_name, contact_email, niche,
+          status, opted_out, requirements_text, outreach_subject, outreach_body,
+          followup_count, max_followups, next_followup_at, attached_sample_id,
+          deliverable_preview, deliverable_sha256, invoice_id, amount_inr,
+          payment_confirmed_at, delivered_at,
+          ${selOnboarding}, ${selBrief}, ${selRevCount}, ${selRevNotes},
+          created_at, updated_at
+        FROM agency_deals;
+        DROP TABLE agency_deals;
+        ALTER TABLE agency_deals_v43 RENAME TO agency_deals;
+        CREATE INDEX IF NOT EXISTS idx_agency_deals_status ON agency_deals(status, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_agency_deals_followup ON agency_deals(opted_out, next_followup_at);
+        COMMIT;
+      `);
+    } else {
+      if (!adCols.has('onboarding_status')) {
+        this.db.exec(
+          "ALTER TABLE agency_deals ADD COLUMN onboarding_status TEXT NOT NULL DEFAULT 'NONE'",
+        );
+      }
+      if (!adCols.has('client_brief_json')) {
+        this.db.exec(
+          "ALTER TABLE agency_deals ADD COLUMN client_brief_json TEXT NOT NULL DEFAULT '{}'",
+        );
+      }
+      if (!adCols.has('revision_count')) {
+        this.db.exec(
+          'ALTER TABLE agency_deals ADD COLUMN revision_count INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+      if (!adCols.has('revision_notes_json')) {
+        this.db.exec(
+          "ALTER TABLE agency_deals ADD COLUMN revision_notes_json TEXT NOT NULL DEFAULT '[]'",
+        );
+      }
     }
   }
 
@@ -1040,31 +1175,73 @@ export class SqliteStorageAdapter {
     const agencyDeals = this.db
       .prepare('SELECT * FROM agency_deals ORDER BY updated_at DESC')
       .all()
-      .map((r) => ({
-        dealId: r.deal_id,
-        leadId: r.lead_id,
-        clientName: r.client_name,
-        contactName: r.contact_name,
-        contactEmail: r.contact_email,
-        niche: r.niche,
-        status: r.status,
-        optedOut: Boolean(r.opted_out),
-        requirementsText: r.requirements_text,
-        outreachSubject: r.outreach_subject,
-        outreachBody: r.outreach_body,
-        followupCount: r.followup_count,
-        maxFollowups: r.max_followups,
-        nextFollowupAt: r.next_followup_at,
-        attachedSampleId: r.attached_sample_id,
-        deliverablePreview: r.deliverable_preview,
-        deliverableSha256: r.deliverable_sha256,
-        invoiceId: r.invoice_id,
-        amountInr: r.amount_inr,
-        paymentConfirmedAt: r.payment_confirmed_at,
-        deliveredAt: r.delivered_at,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-      }));
+      .map((r) => {
+        let parsedBrief = undefined;
+        try {
+          const obj = JSON.parse(r.client_brief_json || '{}');
+          if (obj && typeof obj === 'object' && Object.keys(obj).length > 0) {
+            parsedBrief = obj;
+          }
+        } catch {
+          parsedBrief = undefined;
+        }
+        let parsedRevisionNotes = [];
+        try {
+          const arr = JSON.parse(r.revision_notes_json || '[]');
+          if (Array.isArray(arr)) parsedRevisionNotes = arr;
+        } catch {
+          parsedRevisionNotes = [];
+        }
+        return {
+          dealId: r.deal_id,
+          leadId: r.lead_id,
+          clientName: r.client_name,
+          contactName: r.contact_name,
+          contactEmail: r.contact_email,
+          niche: r.niche,
+          status: r.status,
+          optedOut: Boolean(r.opted_out),
+          requirementsText: r.requirements_text,
+          outreachSubject: r.outreach_subject,
+          outreachBody: r.outreach_body,
+          followupCount: r.followup_count,
+          maxFollowups: r.max_followups,
+          nextFollowupAt: r.next_followup_at,
+          attachedSampleId: r.attached_sample_id,
+          deliverablePreview: r.deliverable_preview,
+          deliverableSha256: r.deliverable_sha256,
+          invoiceId: r.invoice_id,
+          amountInr: r.amount_inr,
+          paymentConfirmedAt: r.payment_confirmed_at,
+          deliveredAt: r.delivered_at,
+          onboardingStatus: r.onboarding_status || 'NONE',
+          clientBrief: parsedBrief,
+          revisionCount: Number(r.revision_count ?? 0),
+          revisionNotes: parsedRevisionNotes,
+          createdAt: r.created_at,
+          updatedAt: r.updated_at,
+        };
+      });
+
+    const dealEvents = this.db
+      .prepare('SELECT * FROM deal_events ORDER BY created_at ASC')
+      .all()
+      .map((r) => {
+        let payload = {};
+        try {
+          payload = JSON.parse(r.payload_json || '{}');
+        } catch {
+          payload = {};
+        }
+        return {
+          id: r.id,
+          dealId: r.deal_id,
+          agentId: r.agent_id,
+          eventType: r.event_type,
+          payload,
+          createdAt: r.created_at,
+        };
+      });
 
     const companyBrain = this.db
       .prepare('SELECT * FROM company_brain ORDER BY category ASC, updated_at DESC')
@@ -1116,6 +1293,7 @@ export class SqliteStorageAdapter {
       systemHeartbeats,
       sampleProjects,
       agencyDeals,
+      dealEvents,
       companyBrain,
       auditLog,
     };
@@ -1152,6 +1330,7 @@ export class SqliteStorageAdapter {
     for (const hb of next.systemHeartbeats || []) await this.appendHeartbeat(hb);
     for (const sp of next.sampleProjects || []) await this.upsertSampleProject(sp);
     for (const deal of next.agencyDeals || []) await this.upsertAgencyDeal(deal);
+    for (const ev of next.dealEvents || []) await this.appendDealEvent(ev);
     for (const brain of next.companyBrain || []) await this.upsertCompanyBrainEntry(brain);
     for (const aud of next.auditLog) await this.appendAudit(aud);
     this._cache = this._loadAllFromDb();
@@ -1951,8 +2130,10 @@ export class SqliteStorageAdapter {
           status, opted_out, requirements_text, outreach_subject, outreach_body,
           followup_count, max_followups, next_followup_at, attached_sample_id,
           deliverable_preview, deliverable_sha256, invoice_id, amount_inr,
-          payment_confirmed_at, delivered_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          payment_confirmed_at, delivered_at,
+          onboarding_status, client_brief_json, revision_count, revision_notes_json,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(deal_id) DO UPDATE SET
           lead_id = excluded.lead_id,
           client_name = excluded.client_name,
@@ -1974,6 +2155,10 @@ export class SqliteStorageAdapter {
           amount_inr = excluded.amount_inr,
           payment_confirmed_at = excluded.payment_confirmed_at,
           delivered_at = excluded.delivered_at,
+          onboarding_status = excluded.onboarding_status,
+          client_brief_json = excluded.client_brief_json,
+          revision_count = excluded.revision_count,
+          revision_notes_json = excluded.revision_notes_json,
           updated_at = excluded.updated_at`,
       )
       .run(
@@ -1998,6 +2183,10 @@ export class SqliteStorageAdapter {
         deal.amountInr,
         deal.paymentConfirmedAt ?? null,
         deal.deliveredAt ?? null,
+        deal.onboardingStatus ?? 'NONE',
+        JSON.stringify(deal.clientBrief ?? {}),
+        Math.max(0, Math.round(Number(deal.revisionCount ?? 0))),
+        JSON.stringify(deal.revisionNotes ?? []),
         deal.createdAt,
         deal.updatedAt,
       );
@@ -2008,6 +2197,104 @@ export class SqliteStorageAdapter {
       if (idx >= 0) this._cache.agencyDeals[idx] = deal;
       else this._cache.agencyDeals.unshift(deal);
     }
+  }
+
+  async appendDealEvent(event) {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO deal_events (
+          id, deal_id, agent_id, event_type, payload_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        event.id,
+        event.dealId,
+        event.agentId,
+        event.eventType,
+        JSON.stringify(event.payload ?? {}),
+        event.createdAt,
+      );
+    if (this._cache) {
+      if (!Array.isArray(this._cache.dealEvents)) this._cache.dealEvents = [];
+      if (!this._cache.dealEvents.some((e) => e.id === event.id)) {
+        this._cache.dealEvents.push(event);
+      }
+    }
+  }
+
+  getDealEvents(dealId) {
+    const rows = dealId
+      ? this.db
+          .prepare('SELECT * FROM deal_events WHERE deal_id = ? ORDER BY created_at ASC')
+          .all(dealId)
+      : this.db
+          .prepare('SELECT * FROM deal_events ORDER BY created_at ASC')
+          .all();
+    return rows.map((r) => {
+      let payload = {};
+      try {
+        payload = JSON.parse(r.payload_json || '{}');
+      } catch {
+        payload = {};
+      }
+      return {
+        id: r.id,
+        dealId: r.deal_id,
+        agentId: r.agent_id,
+        eventType: r.event_type,
+        payload,
+        createdAt: r.created_at,
+      };
+    });
+  }
+
+  getTelegramCallback(callbackQueryId) {
+    const r = this.db
+      .prepare('SELECT * FROM telegram_callbacks WHERE callback_query_id = ?')
+      .get(callbackQueryId);
+    if (!r) return null;
+    return {
+      callbackQueryId: r.callback_query_id,
+      dealId: r.deal_id,
+      action: r.action,
+      status: r.status,
+      processedAt: r.processed_at,
+    };
+  }
+
+  async recordTelegramCallback(record) {
+    this.db
+      .prepare(
+        `INSERT INTO telegram_callbacks (
+          callback_query_id, deal_id, action, status, processed_at
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(callback_query_id) DO UPDATE SET
+          status = excluded.status,
+          processed_at = excluded.processed_at`,
+      )
+      .run(
+        record.callbackQueryId,
+        record.dealId,
+        record.action,
+        record.status,
+        record.processedAt,
+      );
+  }
+
+  getTelegramState(key) {
+    const r = this.db
+      .prepare('SELECT value FROM telegram_state WHERE key = ?')
+      .get(key);
+    return r ? String(r.value) : null;
+  }
+
+  async setTelegramState(key, value) {
+    this.db
+      .prepare(
+        `INSERT INTO telegram_state (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(key, String(value));
   }
 
   async upsertCompanyBrainEntry(entry) {
@@ -2118,6 +2405,9 @@ export class SqliteStorageAdapter {
       DELETE FROM tool_executions;
       DELETE FROM system_heartbeats;
       DELETE FROM agency_deals;
+      DELETE FROM deal_events;
+      DELETE FROM telegram_callbacks;
+      DELETE FROM telegram_state;
       DELETE FROM sample_projects;
       DELETE FROM company_brain;
       DELETE FROM audit_log;

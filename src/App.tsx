@@ -71,7 +71,7 @@ const NAV_ITEMS: ReadonlyArray<{
     id: 'office',
     label: 'Virtual Office',
     shortLabel: 'Office',
-    title: 'Virtual AI Company Office (34 Agents)',
+    title: 'Virtual AI Company Office (35 Agents)',
     icon: Building2,
   },
   {
@@ -160,7 +160,7 @@ export default function App() {
             Initializing CorpOS HQ v4.0
           </div>
           <p className="mt-2 text-xs text-slate-400">
-            Verifying 34 signed agent manifests across 12 departments, 45 MCP
+            Verifying 35 signed agent manifests across 12 departments, 45 MCP
             tool hashes, 19 L0–L5 policy rules, and SHA-256 audit chain...
           </p>
         </div>

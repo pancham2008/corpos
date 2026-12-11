@@ -181,6 +181,7 @@ export const OFFICE_ZONES: readonly OfficeZoneConfig[] = [
     agentIds: [
       'ops-coo',
       'ops-continuity',
+      'ops-telegram-router',
       'hr-manager',
       'hr-evaluator',
       'fin-cfo',
@@ -215,7 +216,7 @@ export const OFFICE_FILTER_OPTIONS: ReadonlyArray<{
   id: OfficeFilterId;
   label: string;
 }> = [
-  { id: 'all', label: 'All 34' },
+  { id: 'all', label: 'All 35' },
   { id: 'active', label: 'Active' },
   { id: 'needs_approval', label: 'Needs Approval' },
   { id: 'sales_floor', label: 'Sales Floor' },
@@ -316,6 +317,18 @@ function getPendingDealGateForAgent(
       (agentId === 'fin-cfo' || agentId === 'sales-director')
     ) {
       return { deal, action: 'pay_confirm', label: 'Confirm Payment' };
+    }
+    if (
+      deal.status === 'REVISION_FEEDBACK_NEEDED' &&
+      (agentId === 'sales-support' || agentId === 'sales-director')
+    ) {
+      return { deal, action: 'revision_feedback_send', label: 'Send Feedback Questions' };
+    }
+    if (
+      deal.status === 'REVISION_PENDING_REBUILD' &&
+      (agentId === 'sales-support' || agentId === 'eng-dev')
+    ) {
+      return { deal, action: 'revision_approve', label: 'Approve Revision Rebuild' };
     }
   }
   return null;
@@ -478,6 +491,8 @@ function dealStageProgressIndex(status: AgencyDeal['status']): number {
       return 1;
     case 'INTERESTED_PENDING_BUILD':
     case 'WORK_IN_PROGRESS':
+    case 'REVISION_FEEDBACK_NEEDED':
+    case 'REVISION_PENDING_REBUILD':
       return 2;
     case 'WORK_READY_PENDING_OWNER':
       return 3;
@@ -500,6 +515,18 @@ function nextActionForDeal(
       return { dealId: deal.dealId, action: 'lead_approve', label: 'Approve Outreach' };
     case 'INTERESTED_PENDING_BUILD':
       return { dealId: deal.dealId, action: 'build_approve', label: 'Approve Build' };
+    case 'REVISION_FEEDBACK_NEEDED':
+      return {
+        dealId: deal.dealId,
+        action: 'revision_feedback_send',
+        label: 'Send Feedback Questions',
+      };
+    case 'REVISION_PENDING_REBUILD':
+      return {
+        dealId: deal.dealId,
+        action: 'revision_approve',
+        label: 'Approve Revision Rebuild',
+      };
     case 'WORK_READY_PENDING_OWNER':
       return { dealId: deal.dealId, action: 'work_approve', label: 'Approve & Send UPI/QR' };
     case 'PAYMENT_PENDING_OWNER_CONFIRM':
@@ -641,7 +668,7 @@ export function deriveActiveSequenceFlow(
   return {
     kind: 'idle',
     title: 'Standby Floor — Ready for Objective or Agency Deal',
-    subtitle: 'All 34 agents online at ₹0/mo deterministic runtime',
+    subtitle: 'All 35 agents online at ₹0/mo deterministic runtime',
     dealId: null,
     objectiveId: null,
     nodes: [],

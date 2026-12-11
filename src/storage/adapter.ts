@@ -20,6 +20,7 @@ import type {
   ContentCalendarItem,
   CrmLead,
   DeadLetterItem,
+  DealEvent,
   IntegrationRecord,
   InvoiceRecord,
   McpTool,
@@ -35,6 +36,7 @@ import type {
   ScheduledJob,
   SystemHeartbeat,
   Task,
+  TelegramCallbackRecord,
   ToolExecutionRecord,
 } from '../core/types.ts';
 
@@ -756,6 +758,7 @@ export async function createBootstrapState(
     systemHeartbeats: [],
     sampleProjects,
     agencyDeals: [],
+    dealEvents: [],
     companyBrain,
     auditLog: [initAudit],
   };
@@ -826,6 +829,12 @@ export interface StorageAdapter {
   appendHeartbeat(hb: SystemHeartbeat): Promise<void>;
   upsertSampleProject(sample: SampleProject): Promise<void>;
   upsertAgencyDeal(deal: AgencyDeal): Promise<void>;
+  appendDealEvent(event: DealEvent): Promise<void>;
+  getDealEvents(dealId?: string): DealEvent[];
+  getTelegramCallback(callbackQueryId: string): TelegramCallbackRecord | null;
+  recordTelegramCallback(record: TelegramCallbackRecord): Promise<void>;
+  getTelegramState(key: string): string | null;
+  setTelegramState(key: string, value: string): Promise<void>;
   upsertCompanyBrainEntry(entry: CompanyBrainEntry): Promise<void>;
   appendAudit(entry: AuditEntry): Promise<void>;
   reset(): Promise<PersistedCorpState>;
@@ -833,6 +842,8 @@ export interface StorageAdapter {
 
 export class InMemoryStorageAdapter implements StorageAdapter {
   private state: PersistedCorpState | null = null;
+  private telegramCallbacks = new Map<string, TelegramCallbackRecord>();
+  private telegramState = new Map<string, string>();
 
   async init(): Promise<PersistedCorpState> {
     if (!this.state) {
@@ -1002,6 +1013,35 @@ export class InMemoryStorageAdapter implements StorageAdapter {
     else s.agencyDeals.unshift(deal);
   }
 
+  async appendDealEvent(event: DealEvent): Promise<void> {
+    const s = this.getState();
+    if (!Array.isArray(s.dealEvents)) s.dealEvents = [];
+    if (!s.dealEvents.some((e) => e.id === event.id)) {
+      s.dealEvents.push(event);
+    }
+  }
+
+  getDealEvents(dealId?: string): DealEvent[] {
+    const all = this.getState().dealEvents || [];
+    return dealId ? all.filter((e) => e.dealId === dealId) : [...all];
+  }
+
+  getTelegramCallback(callbackQueryId: string): TelegramCallbackRecord | null {
+    return this.telegramCallbacks.get(callbackQueryId) ?? null;
+  }
+
+  async recordTelegramCallback(record: TelegramCallbackRecord): Promise<void> {
+    this.telegramCallbacks.set(record.callbackQueryId, record);
+  }
+
+  getTelegramState(key: string): string | null {
+    return this.telegramState.get(key) ?? null;
+  }
+
+  async setTelegramState(key: string, value: string): Promise<void> {
+    this.telegramState.set(key, value);
+  }
+
   async upsertCompanyBrainEntry(entry: CompanyBrainEntry): Promise<void> {
     const s = this.getState();
     if (!Array.isArray(s.companyBrain)) s.companyBrain = [];
@@ -1015,6 +1055,8 @@ export class InMemoryStorageAdapter implements StorageAdapter {
   }
 
   async reset(): Promise<PersistedCorpState> {
+    this.telegramCallbacks.clear();
+    this.telegramState.clear();
     this.state = await createBootstrapState();
     return this.getState();
   }

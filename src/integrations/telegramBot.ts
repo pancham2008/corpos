@@ -10,12 +10,22 @@
  */
 
 import {
+  createEmptyClientBrief,
+  formatClientBriefSummary,
+} from '../agency/clientOnboarding.ts';
+import { syncGmailReplies } from '../agency/gmailSync.ts';
+import {
   buildBuildApprovalKeyboard,
   buildLeadApprovalKeyboard,
+  buildNextActionKeyboardForDeal,
+  buildOnboardingReceivedKeyboard,
   buildPaymentConfirmKeyboard,
+  buildRevisionApproveKeyboard,
+  buildRevisionFeedbackKeyboard,
   buildWorkReadyKeyboard,
   handleOwnerDealAction,
 } from '../business/agencyPipeline.ts';
+import { nowIso } from '../core/crypto.ts';
 import type { BlackboardMeetingEngine } from '../core/meetings.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import { runAutonomousTick } from '../core/scheduler.ts';
@@ -30,9 +40,97 @@ import type {
 export {
   buildBuildApprovalKeyboard,
   buildLeadApprovalKeyboard,
+  buildNextActionKeyboardForDeal,
+  buildOnboardingReceivedKeyboard,
   buildPaymentConfirmKeyboard,
+  buildRevisionApproveKeyboard,
+  buildRevisionFeedbackKeyboard,
   buildWorkReadyKeyboard,
 };
+
+const DEAL_ACTION_LOCKS = new Map<string, Promise<unknown>>();
+
+async function withDealLock<T>(dealId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = DEAL_ACTION_LOCKS.get(dealId) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => gate);
+  DEAL_ACTION_LOCKS.set(dealId, chained);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (DEAL_ACTION_LOCKS.get(dealId) === chained) {
+      DEAL_ACTION_LOCKS.delete(dealId);
+    }
+  }
+}
+
+function getActionLabel(action: AgencyActionName): string {
+  switch (action) {
+    case 'lead_approve':
+      return 'Send Outreach Email';
+    case 'lead_reject':
+      return 'Reject Lead';
+    case 'onboarding_send':
+      return 'Send Onboarding Questions';
+    case 'build_approve':
+      return 'Build Website';
+    case 'work_approve':
+      return 'Send Preview & Invoice';
+    case 'pay_confirm':
+      return 'Confirm Payment & Deliver';
+    case 'pay_wait':
+      return 'Hold Final Delivery';
+    case 'revision_feedback_send':
+      return 'Send Feedback Questions';
+    case 'revision_approve':
+      return 'Rebuild Revision';
+    case 'followup_due':
+      return 'Send Follow-Up';
+    default:
+      return String(action);
+  }
+}
+
+function getFinalStatusLabel(action: AgencyActionName, dealStatus: AgencyDealStatus): string {
+  switch (action) {
+    case 'lead_approve':
+      return 'Outreach Sent';
+    case 'lead_reject':
+      return 'Rejected by Owner';
+    case 'onboarding_send':
+      return 'Onboarding Questions Sent';
+    case 'build_approve':
+      return 'Build Ready for Preview';
+    case 'work_approve':
+      return 'Preview & Invoice Sent';
+    case 'pay_confirm':
+      return 'Paid & Final Delivered';
+    case 'pay_wait':
+      return 'Holding Until Payment';
+    case 'revision_feedback_send':
+      return 'Feedback Questions Sent';
+    case 'revision_approve':
+      return 'Revision Built & Ready';
+    default:
+      return dealStatus;
+  }
+}
+
+function readRssMb(): string {
+  try {
+    if (typeof process !== 'undefined' && typeof process.memoryUsage === 'function') {
+      return (process.memoryUsage().rss / (1024 * 1024)).toFixed(1);
+    }
+  } catch {
+    // Browser-safe fallback
+  }
+  return '0.0';
+}
 
 export type TelegramAlertSeverity = 'INFO' | 'WARNING' | 'CRITICAL';
 
@@ -303,7 +401,7 @@ export async function handleTelegramUpdate(
     };
   }
 
-  // Handle native Telegram 1-Click Inline Keyboard callback_query
+  // Handle native Telegram 1-Click Inline Keyboard callback_query (Agent #35 Vikrant)
   if (update.callback_query) {
     const cb = update.callback_query;
     const cbChatId = cb.message?.chat?.id ?? cb.from?.id;
@@ -317,6 +415,13 @@ export async function handleTelegramUpdate(
       (cbFromId !== undefined && String(cbFromId) !== String(ownerChatId))
     ) {
       const foreignId = String(cbChatId ?? cbFromId ?? 'unknown');
+      await orchestrator.appendAudit({
+        actorId: 'ops-telegram-router',
+        eventType: 'TELEGRAM_UNAUTHORIZED',
+        targetId: 'telegram_callback_query',
+        outcome: 'DENY',
+        details: `Vikrant silently rejected unauthorized Telegram callback_query "${callbackData}" from foreign chat/user "${foreignId}".`,
+      });
       await orchestrator.appendAudit({
         actorId: `telegram-foreign:${foreignId}`,
         eventType: 'SECURITY_DENY',
@@ -335,11 +440,87 @@ export async function handleTelegramUpdate(
       };
     }
 
+    // Cleanly handle already-locked noop buttons
+    if (callbackData === 'noop') {
+      if (botToken) {
+        try {
+          await telegramApiCall(
+            botToken,
+            'answerCallbackQuery',
+            {
+              callback_query_id: cb.id,
+              text: 'Already completed',
+            },
+            fetchImpl,
+          );
+        } catch {
+          // Ignore network errors on noop ack
+        }
+      }
+      return {
+        accepted: true,
+        command: 'noop',
+        callbackData: 'noop',
+        replyText: 'Already completed',
+        sentToTelegram: false,
+        securityDenied: false,
+        updateId: update.update_id,
+      };
+    }
+
+    // Idempotency check in SQLite telegram_callbacks (prevents duplicate execution)
+    const existingCb =
+      typeof orchestrator.storage.getTelegramCallback === 'function'
+        ? await orchestrator.storage.getTelegramCallback(cb.id)
+        : null;
+    if (existingCb) {
+      if (botToken) {
+        try {
+          await telegramApiCall(
+            botToken,
+            'answerCallbackQuery',
+            {
+              callback_query_id: cb.id,
+              text: 'Already processed',
+            },
+            fetchImpl,
+          );
+        } catch {
+          // Ignore network errors on duplicate ack
+        }
+      }
+      return {
+        accepted: false,
+        command: callbackData,
+        callbackData,
+        dealId: existingCb.dealId,
+        replyText: 'Already processed',
+        sentToTelegram: false,
+        securityDenied: false,
+        updateId: update.update_id,
+      };
+    }
+
     const match = callbackData.match(
-      /^cb:(lead_approve|lead_reject|build_approve|work_approve|pay_confirm|pay_wait):([a-zA-Z0-9_-]+)$/,
+      /^cb:(lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|revision_feedback_send|revision_approve):([a-zA-Z0-9_-]+)$/,
     );
     if (!match) {
       const replyText = `Unsupported callback payload: ${callbackData || '(empty)'}`;
+      if (botToken) {
+        try {
+          await telegramApiCall(
+            botToken,
+            'answerCallbackQuery',
+            {
+              callback_query_id: cb.id,
+              text: 'Unsupported action',
+            },
+            fetchImpl,
+          );
+        } catch {
+          // Ignore network errors
+        }
+      }
       return {
         accepted: false,
         command: callbackData || '(invalid-callback)',
@@ -353,15 +534,96 @@ export async function handleTelegramUpdate(
 
     const action = match[1] as AgencyActionName;
     const dealId = match[2];
+    const actionLabel = getActionLabel(action);
+    const hasMessageId = cb.message?.message_id !== undefined;
+
+    if (typeof orchestrator.storage.recordTelegramCallback === 'function') {
+      await orchestrator.storage.recordTelegramCallback({
+        callbackQueryId: cb.id,
+        dealId,
+        action,
+        status: 'IN_PROGRESS',
+        processedAt: nowIso(),
+      });
+    }
+
+    // Immediate <500ms Telegram callback ack + anti-double-click inline keyboard lock BEFORE work
+    if (botToken) {
+      try {
+        await telegramApiCall(
+          botToken,
+          'answerCallbackQuery',
+          {
+            callback_query_id: cb.id,
+            text: `Processing ${actionLabel}...`,
+          },
+          fetchImpl,
+        );
+      } catch {
+        // Continue executing pipeline action even if immediate ack fails
+      }
+      if (hasMessageId) {
+        try {
+          await telegramApiCall(
+            botToken,
+            'editMessageReplyMarkup',
+            {
+              chat_id: ownerChatId,
+              message_id: cb.message!.message_id,
+              reply_markup: {
+                inline_keyboard: [
+                  [{ text: `⏳ ${actionLabel} (In Progress)`, callback_data: 'noop' }],
+                ],
+              },
+            },
+            fetchImpl,
+          );
+        } catch {
+          // Ignore edit errors (e.g. message not modified or mock fetch)
+        }
+      }
+    }
+
     let actionRes;
     try {
-      actionRes = await handleOwnerDealAction(orchestrator, dealId, action, {
-        env: options.env,
-        fetchImpl,
-        skipAutoTelegramNotify: true,
-      });
+      actionRes = await withDealLock(dealId, () =>
+        handleOwnerDealAction(orchestrator, dealId, action, {
+          env: options.env,
+          fetchImpl,
+          skipAutoTelegramNotify: true,
+        }),
+      );
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
+      if (typeof orchestrator.storage.recordTelegramCallback === 'function') {
+        await orchestrator.storage.recordTelegramCallback({
+          callbackQueryId: cb.id,
+          dealId,
+          action,
+          status: 'FAILED',
+          processedAt: nowIso(),
+        });
+      }
+      if (botToken && hasMessageId) {
+        try {
+          await telegramApiCall(
+            botToken,
+            'editMessageReplyMarkup',
+            {
+              chat_id: ownerChatId,
+              message_id: cb.message!.message_id,
+              reply_markup: {
+                inline_keyboard: [
+                  [{ text: `❌ Failed — Retry ${actionLabel}`, callback_data: callbackData }],
+                ],
+              },
+            },
+            fetchImpl,
+          );
+        } catch {
+          // Ignore edit errors
+        }
+      }
       return {
         accepted: false,
         command: callbackData,
@@ -374,32 +636,63 @@ export async function handleTelegramUpdate(
       };
     }
 
+    if (typeof orchestrator.storage.recordTelegramCallback === 'function') {
+      await orchestrator.storage.recordTelegramCallback({
+        callbackQueryId: cb.id,
+        dealId,
+        action,
+        status: actionRes.ok ? 'COMPLETED' : 'FAILED',
+        processedAt: nowIso(),
+      });
+    }
+
     const baseReply = actionRes.ownerPrompt || actionRes.message;
+    const summaryExtras: string[] = [];
+    if (actionRes.gmailSent && !baseReply.includes('Gmail')) {
+      summaryExtras.push(`Gmail Sent: true (messageId: ${actionRes.gmailMessageId ?? 'ok'})`);
+    }
+    if (actionRes.invoice && !baseReply.includes(actionRes.invoice.invoiceId)) {
+      summaryExtras.push(`Invoice: ${actionRes.invoice.invoiceId} (INR ${actionRes.invoice.amountInr})`);
+    }
+    if (!baseReply.includes(actionRes.deal.status)) {
+      summaryExtras.push(`Deal Status: ${actionRes.deal.status}`);
+    }
     const replyText =
-      actionRes.gmailSent && !baseReply.includes('Gmail')
-        ? `${baseReply}\nGmail Sent: true (messageId: ${actionRes.gmailMessageId ?? 'ok'})`
-        : baseReply;
+      summaryExtras.length > 0 ? `${baseReply}\n${summaryExtras.join('\n')}` : baseReply;
 
     await orchestrator.appendAudit({
       actorId: `owner:telegram:${ownerChatId}`,
       eventType: 'TELEGRAM_CALLBACK',
       targetId: dealId,
       outcome: actionRes.ok ? 'ALLOW' : 'DENY',
-      details: `Processed 1-click Telegram callback ${callbackData} -> deal status ${actionRes.deal.status} (gmailSent=${Boolean(actionRes.gmailSent)}, messageId=${actionRes.gmailMessageId ?? 'none'}).`,
+      details: `Vikrant processed 1-click Telegram callback ${callbackData} -> deal status ${actionRes.deal.status} (gmailSent=${Boolean(actionRes.gmailSent)}, messageId=${actionRes.gmailMessageId ?? 'none'}).`,
     });
 
     let sentToTelegram = false;
     if (botToken) {
+      if (hasMessageId) {
+        try {
+          const finalButtonText = actionRes.ok
+            ? `✅ ${getFinalStatusLabel(action, actionRes.deal.status)}`
+            : `❌ Failed — Retry ${actionLabel}`;
+          const finalButtonData = actionRes.ok ? 'noop' : callbackData;
+          await telegramApiCall(
+            botToken,
+            'editMessageReplyMarkup',
+            {
+              chat_id: ownerChatId,
+              message_id: cb.message!.message_id,
+              reply_markup: {
+                inline_keyboard: [[{ text: finalButtonText, callback_data: finalButtonData }]],
+              },
+            },
+            fetchImpl,
+          );
+        } catch {
+          // Ignore markup edit failures
+        }
+      }
       try {
-        await telegramApiCall(
-          botToken,
-          'answerCallbackQuery',
-          {
-            callback_query_id: cb.id,
-            text: actionRes.message.slice(0, 180),
-          },
-          fetchImpl,
-        );
         const msgPayload: Record<string, unknown> = {
           chat_id: ownerChatId,
           text: replyText,
@@ -447,6 +740,13 @@ export async function handleTelegramUpdate(
   ) {
     const foreignId = incomingChatId !== undefined ? String(incomingChatId) : 'unknown';
     await orchestrator.appendAudit({
+      actorId: 'ops-telegram-router',
+      eventType: 'TELEGRAM_UNAUTHORIZED',
+      targetId: 'telegram_owner_bot',
+      outcome: 'DENY',
+      details: `Vikrant silently rejected unauthorized Telegram message from foreign chat_id="${foreignId}".`,
+    });
+    await orchestrator.appendAudit({
       actorId: `telegram-foreign:${foreignId}`,
       eventType: 'SECURITY_DENY',
       targetId: 'telegram_owner_bot',
@@ -468,6 +768,7 @@ export async function handleTelegramUpdate(
   const arg = parts[1] ?? '';
 
   let replyText = '';
+  let commandReplyMarkup: TelegramInlineKeyboardMarkup | undefined;
 
   if (cmd === '/status') {
     const state = orchestrator.getState();
@@ -475,12 +776,97 @@ export async function handleTelegramUpdate(
     const activeAgents = state.agents.filter((a) => a.status === 'ACTIVE').length;
     const pendingApprovals = state.approvals.filter((a) => a.status === 'PENDING').length;
     const openDlq = state.deadLetterQueue.filter((d) => d.status === 'OPEN').length;
+    const activeDeals = state.agencyDeals.filter(
+      (d) =>
+        d.status !== 'DELIVERED_AND_PAID' &&
+        d.status !== 'HARD_OPT_OUT' &&
+        d.status !== 'REJECTED_BY_OWNER',
+    ).length;
     replyText = [
       `CorpOS Status (${state.company.companyName})`,
       `Autonomy: L${state.company.autonomyLevel} | Kill Switch: ${state.company.emergencyStopped ? 'ENGAGED' : 'OFF'}`,
       `Agents: ${activeAgents}/${state.agents.length} ACTIVE | Pending Approvals: ${pendingApprovals}`,
+      `Active Deals: ${activeDeals}/${state.agencyDeals.length} | Memory RSS: ${readRssMb()} MB`,
       `Open DLQ: ${openDlq} | Audit Chain: ${audit.valid ? 'VALID' : 'BROKEN'} (${audit.checkedEntries} entries)`,
     ].join('\n');
+  } else if (cmd === '/deals') {
+    const deals = orchestrator.getState().agencyDeals.filter(
+      (d) => d.status !== 'REJECTED_BY_OWNER' && d.status !== 'HARD_OPT_OUT',
+    );
+    if (deals.length === 0) {
+      replyText = 'No active agency deals right now.';
+    } else {
+      const lines = [
+        `Active Agency Deals (${deals.length}):`,
+        ...deals.slice(0, 8).map(
+          (d) =>
+            `- ${d.dealId} | ${d.clientName} | ${d.status} | v${(d.revisionCount ?? 0) + 1} | onboarding=${d.onboardingStatus ?? 'NONE'} | INR ${d.amountInr}`,
+        ),
+      ];
+      replyText = lines.join('\n');
+      // Attach 1-Click inline buttons for the first actionable deal(s)
+      const actionableRows: TelegramInlineKeyboardMarkup['inline_keyboard'] = [];
+      for (const d of deals.slice(0, 3)) {
+        const kb = buildNextActionKeyboardForDeal(d);
+        if (kb && kb.inline_keyboard.length > 0) {
+          for (const row of kb.inline_keyboard) {
+            actionableRows.push(row);
+          }
+          if (actionableRows.length >= 3) break;
+        }
+      }
+      if (actionableRows.length > 0) {
+        commandReplyMarkup = { inline_keyboard: actionableRows.slice(0, 4) };
+      }
+    }
+  } else if (cmd === '/sync') {
+    const report = await syncGmailReplies(orchestrator, {
+      env: options.env,
+      fetchImpl,
+    });
+    if (report.skipped) {
+      replyText =
+        report.errors.length > 0
+          ? `Gmail Sync Skipped: ${report.errors.join('; ')}`
+          : 'Gmail Sync Skipped: CORPOS_GMAIL_TOKEN is not configured.';
+    } else if (report.processed.length === 0) {
+      replyText = `Gmail Sync Complete: Checked ${report.checkedDeals} deal(s), 0 new replies (skipped ${report.skippedDuplicates} duplicate(s)).`;
+    } else {
+      replyText = [
+        `Gmail Sync Complete (${report.processed.length} new reply/replies):`,
+        ...report.processed.map(
+          (item) =>
+            `- ${item.dealId} (${item.clientName}): ${item.intent} | ${item.previousStatus} -> ${item.newStatus} (msg=${item.gmailMessageId})`,
+        ),
+      ].join('\n');
+      const firstUpdated = orchestrator
+        .getState()
+        .agencyDeals.find((d) => d.dealId === report.processed[0].dealId);
+      if (firstUpdated) {
+        commandReplyMarkup = buildNextActionKeyboardForDeal(firstUpdated);
+      }
+    }
+  } else if (cmd === '/brief') {
+    if (!arg) {
+      replyText = 'Usage: /brief <deal_id>';
+    } else {
+      const deal = orchestrator.getState().agencyDeals.find((d) => d.dealId === arg);
+      if (!deal) {
+        replyText = `Deal not found: ${arg}`;
+      } else {
+        const brief =
+          deal.clientBrief ??
+          createEmptyClientBrief({
+            businessName: deal.clientName,
+            contactName: deal.contactName,
+          });
+        replyText = [
+          formatClientBriefSummary(brief, deal.dealId),
+          `Status: ${deal.status} | Version: v${(deal.revisionCount ?? 0) + 1} | Onboarding: ${deal.onboardingStatus ?? 'NONE'}`,
+        ].join('\n');
+        commandReplyMarkup = buildNextActionKeyboardForDeal(deal);
+      }
+    }
   } else if (cmd === '/approvals') {
     const pending = orchestrator
       .getState()
@@ -543,7 +929,7 @@ export async function handleTelegramUpdate(
     replyText = 'Emergency Kill Switch disengaged. Autonomous operations resumed.';
   } else {
     replyText =
-      'Supported commands: /status, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
+      'Supported commands: /status, /deals, /sync, /brief <deal_id>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
   }
 
   await orchestrator.appendAudit({
@@ -557,14 +943,18 @@ export async function handleTelegramUpdate(
   let sentToTelegram = false;
   if (botToken) {
     try {
+      const msgPayload: Record<string, unknown> = {
+        chat_id: ownerChatId,
+        text: replyText,
+        disable_web_page_preview: true,
+      };
+      if (commandReplyMarkup) {
+        msgPayload.reply_markup = commandReplyMarkup;
+      }
       const sent = await telegramApiCall(
         botToken,
         'sendMessage',
-        {
-          chat_id: ownerChatId,
-          text: replyText,
-          disable_web_page_preview: true,
-        },
+        msgPayload,
         fetchImpl,
       );
       sentToTelegram = sent.ok;
@@ -577,6 +967,7 @@ export async function handleTelegramUpdate(
     accepted: true,
     command: cmd,
     replyText,
+    replyMarkup: commandReplyMarkup,
     sentToTelegram,
     securityDenied: false,
     updateId: update.update_id,
@@ -653,4 +1044,178 @@ export async function pollTelegramUpdates(
       error: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+export interface WatchTelegramLoopOptions extends TelegramRuntimeOptions {
+  /** Telegram long-poll timeout in seconds (default 25). */
+  timeoutSec?: number;
+  /** Run a single poll cycle and exit (great for tests / cron). */
+  once?: boolean;
+  /** Optional upper bound on poll cycles. */
+  maxCycles?: number;
+  /** Optional AbortSignal for graceful cancellation. */
+  signal?: AbortSignal;
+  /** Exponential backoff sequence in ms (defaults to [2000, 5000, 15000, 30000]). */
+  backoffMs?: number[];
+  /** Optional callback fired for every processed Telegram update. */
+  onUpdate?: (outcome: TelegramCommandOutcome) => void;
+  /** Optional callback fired on recoverable network/API errors. */
+  onError?: (error: string, delayMs: number) => void;
+}
+
+export interface WatchTelegramLoopResult {
+  ok: boolean;
+  cycles: number;
+  processed: TelegramCommandOutcome[];
+  lastUpdateId: number | null;
+  errors: string[];
+  stoppedReason: 'ONCE' | 'MAX_CYCLES' | 'ABORTED' | 'MISSING_TOKEN';
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * Agent #35 (Vikrant) 24x7 Zero-Bash Telegram Long-Polling Controller.
+ * Persists `last_update_id` in SQLite `telegram_state`, polls `getUpdates?timeout=25`,
+ * applies exponential backoff (2s -> 5s -> 15s -> 30s), and shuts down cleanly on AbortSignal.
+ */
+export async function watchTelegramLoop(
+  orchestrator: CorpOSOrchestrator,
+  meetings: BlackboardMeetingEngine,
+  options: WatchTelegramLoopOptions = {},
+): Promise<WatchTelegramLoopResult> {
+  const { botToken, fetchImpl } = resolveTelegramConfig(options);
+  if (!botToken) {
+    return {
+      ok: false,
+      cycles: 0,
+      processed: [],
+      lastUpdateId: null,
+      errors: ['CORPOS_TELEGRAM_BOT_TOKEN is not set in process.env.'],
+      stoppedReason: 'MISSING_TOKEN',
+    };
+  }
+
+  const timeoutSec = Math.max(0, Math.min(50, Math.round(options.timeoutSec ?? 25)));
+  const backoffSequence =
+    options.backoffMs && options.backoffMs.length > 0
+      ? options.backoffMs
+      : [2000, 5000, 15000, 30000];
+  const maxCycles = options.once ? 1 : options.maxCycles;
+
+  let lastUpdateId: number | null = null;
+  if (typeof orchestrator.storage.getTelegramState === 'function') {
+    const saved = await orchestrator.storage.getTelegramState('last_update_id');
+    if (saved !== null && saved !== '' && Number.isFinite(Number(saved))) {
+      lastUpdateId = Math.floor(Number(saved));
+    }
+  }
+
+  const processed: TelegramCommandOutcome[] = [];
+  const errors: string[] = [];
+  let cycles = 0;
+  let consecutiveErrors = 0;
+  let stoppedReason: WatchTelegramLoopResult['stoppedReason'] = options.once
+    ? 'ONCE'
+    : 'ABORTED';
+
+  while (!options.signal?.aborted) {
+    if (maxCycles !== undefined && cycles >= maxCycles) {
+      stoppedReason = options.once ? 'ONCE' : 'MAX_CYCLES';
+      break;
+    }
+    cycles += 1;
+
+    try {
+      const query = new URLSearchParams();
+      query.set('timeout', String(timeoutSec));
+      if (lastUpdateId !== null) {
+        query.set('offset', String(lastUpdateId + 1));
+      }
+      query.set('allowed_updates', JSON.stringify(['message', 'callback_query']));
+
+      const resp = await telegramApiCall<TelegramUpdate[]>(
+        botToken,
+        `getUpdates?${query.toString()}`,
+        undefined,
+        fetchImpl,
+      );
+
+      if (!resp.ok || !Array.isArray(resp.result)) {
+        const errMsg = resp.description ?? `HTTP ${resp.status}`;
+        errors.push(errMsg);
+        const delayMs =
+          backoffSequence[Math.min(consecutiveErrors, backoffSequence.length - 1)];
+        consecutiveErrors += 1;
+        options.onError?.(errMsg, delayMs);
+        if (options.once || (maxCycles !== undefined && cycles >= maxCycles)) {
+          stoppedReason = options.once ? 'ONCE' : 'MAX_CYCLES';
+          break;
+        }
+        await sleepWithAbort(delayMs, options.signal);
+        continue;
+      }
+
+      consecutiveErrors = 0;
+      for (const update of resp.result) {
+        if (options.signal?.aborted) break;
+        const outcome = await handleTelegramUpdate(
+          orchestrator,
+          meetings,
+          update,
+          options,
+        );
+        processed.push(outcome);
+        options.onUpdate?.(outcome);
+
+        if (lastUpdateId === null || update.update_id > lastUpdateId) {
+          lastUpdateId = update.update_id;
+          if (typeof orchestrator.storage.setTelegramState === 'function') {
+            await orchestrator.storage.setTelegramState(
+              'last_update_id',
+              String(lastUpdateId),
+            );
+          }
+        }
+      }
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      errors.push(errMsg);
+      const delayMs =
+        backoffSequence[Math.min(consecutiveErrors, backoffSequence.length - 1)];
+      consecutiveErrors += 1;
+      options.onError?.(errMsg, delayMs);
+      if (options.once || (maxCycles !== undefined && cycles >= maxCycles)) {
+        stoppedReason = options.once ? 'ONCE' : 'MAX_CYCLES';
+        break;
+      }
+      await sleepWithAbort(delayMs, options.signal);
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    cycles,
+    processed,
+    lastUpdateId,
+    errors,
+    stoppedReason,
+  };
 }

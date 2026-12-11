@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CorpOS v4.2.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 34 Agents, L0–L5 Policy Engine).
+ * CorpOS v4.3.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 35 Agents, L0–L5 Policy Engine).
  * Commands:
  *   corpos init
  *   corpos status
@@ -16,7 +16,7 @@
  *   corpos connections [test [id]]
  *   corpos policies
  *   corpos dlq [list | retry <dlq_id> | discard <dlq_id>]
- *   corpos telegram [test | poll]
+ *   corpos telegram [test | poll | watch [--once]]
  *   corpos research "<query>" [--source auto|tavily|github|rss] [--url <feedUrl>]
  *   corpos github [issues <owner/repo> | runs <owner/repo>]
  *   corpos agency [discover "<city>" "<category>" | audit <url> | brain [list|set <cat> <title> <content>] | digest | lead | invoice]
@@ -88,6 +88,7 @@ import { runLiveCitedResearch } from './src/integrations/researchEngine.ts';
 import {
   pollTelegramUpdates,
   testTelegramBot,
+  watchTelegramLoop,
 } from './src/integrations/telegramBot.ts';
 import { fetchChannelStats } from './src/integrations/youtubeClient.ts';
 import { createLocalControlServer } from './src/server/localServer.mjs';
@@ -101,7 +102,7 @@ function resolveDbPath(override) {
 }
 
 function printHelp() {
-  console.log(`CorpOS v4.2.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 34 Agents, L0–L5 Policy Engine)
+  console.log(`CorpOS v4.3.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 35 Agents, L0–L5 Policy Engine)
 Usage:
   node cli.mjs init
   node cli.mjs status
@@ -122,6 +123,7 @@ Usage:
   node cli.mjs dlq discard <dlq_id>
   node cli.mjs telegram test
   node cli.mjs telegram poll
+  node cli.mjs telegram watch [--once]
   node cli.mjs research "<query>" [--source auto|tavily|github|rss] [--url <feedUrl>]
   node cli.mjs github issues <owner/repo>
   node cli.mjs github runs <owner/repo>
@@ -135,7 +137,7 @@ Usage:
   node cli.mjs pipeline discover "<niche>" [--company "<name>"] [--contact "<name>"] [--email "<email>"] [--amount <inr>]
   node cli.mjs pipeline reply <deal_id> "<text>"
   node cli.mjs pipeline sync-replies
-  node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|build_approve|work_approve|pay_confirm|pay_wait|followup_due>
+  node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|followup_due|revision_feedback_send|revision_approve>
   node cli.mjs samples list
   node cli.mjs samples add "<title>" "<niche>" "<demo_url>" [--summary "<text>"] [--outcomes "<text>"]
   node cli.mjs media plan "<topic>"
@@ -702,7 +704,50 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         }
         return;
       }
-      console.error('Usage: node cli.mjs telegram [test | poll]');
+      if (sub === 'watch') {
+        const once = positionalArgs.includes('--once');
+        const controller = new AbortController();
+        const onSignal = () => {
+          console.log('\nStopping Vikrant Telegram long-polling controller gracefully...');
+          controller.abort();
+        };
+        if (!once) {
+          process.once('SIGINT', onSignal);
+          process.once('SIGTERM', onSignal);
+          console.log(
+            '=== CorpOS v4.3.0 Vikrant (Agent #35) 24x7 Telegram Long-Polling Controller ===',
+          );
+          console.log(
+            'Listening via getUpdates?timeout=25 (message + callback_query). Press Ctrl+C to stop.',
+          );
+        }
+        const res = await watchTelegramLoop(orchestrator, meetings, {
+          env,
+          fetchImpl,
+          once,
+          signal: controller.signal,
+          onUpdate: (p) => {
+            const extras = [
+              p.dealId ? `deal=${p.dealId}` : '',
+              p.dealStatus ? `status=${p.dealStatus}` : '',
+              p.gmailSent ? `gmailSent=true${p.gmailMessageId ? `(${p.gmailMessageId})` : ''}` : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+            console.log(
+              `  - update=${p.updateId} accepted=${p.accepted} denied=${p.securityDenied} cmd=${p.command}${extras ? ` ${extras}` : ''}`,
+            );
+          },
+          onError: (errMsg, delayMs) => {
+            console.error(`Telegram watch error: ${errMsg} (retrying in ${delayMs}ms)`);
+          },
+        });
+        console.log(
+          `Telegram watch finished: cycles=${res.cycles} processed=${res.processed.length} lastUpdateId=${res.lastUpdateId ?? 'none'} reason=${res.stoppedReason}`,
+        );
+        return;
+      }
+      console.error('Usage: node cli.mjs telegram [test | poll | watch [--once]]');
       process.exit(1);
     }
 
@@ -1247,15 +1292,18 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         const validActions = new Set([
           'lead_approve',
           'lead_reject',
+          'onboarding_send',
           'build_approve',
           'work_approve',
           'pay_confirm',
           'pay_wait',
           'followup_due',
+          'revision_feedback_send',
+          'revision_approve',
         ]);
         if (!dealId || !validActions.has(actionName)) {
           throw new Error(
-            'Usage: node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|build_approve|work_approve|pay_confirm|pay_wait|followup_due>',
+            'Usage: node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|followup_due|revision_feedback_send|revision_approve>',
           );
         }
         const res = await handleOwnerDealAction(orchestrator, dealId, actionName, {

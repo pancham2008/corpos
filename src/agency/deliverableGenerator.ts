@@ -1,17 +1,25 @@
 /**
- * CorpOS v4.3.1 Client Deliverable Website Generator & Client-Grade HTML Email Builder
+ * CorpOS v4.3.2 Client Deliverable Website Generator & Client-Grade HTML Email Builder
  * (`src/agency/deliverableGenerator.ts`).
  *
  * - Zero external dependencies; browser-safe (Node `fs`/`path` loaded lazily only under Node.js).
  * - HTML-escapes every dynamic/client field to prevent XSS / HTML injection.
- * - Generates real, self-contained responsive HTML websites for Rohan (`build_approve`):
- *     * `artifacts/deliverables/<deal_id>-preview.html` (with subtle top PREVIEW banner)
- *     * `artifacts/deliverables/<deal_id>-final.html` (clean production version)
- * - Formats clean, human, mobile-readable HTML emails for `work_approve` (Preview & Invoice)
- *   and `pay_confirm` (Final Delivery) with ZERO developer jargon and strict env-only UPI handling.
+ * - Uses structured `ClientBrief` (real E.164 WhatsApp number, services, timings, address,
+ *   brand colors, special requests) + `revisionNotes` so raw email replies ("Yes, I am interested!")
+ *   NEVER leak into the built website.
+ * - Supports versioned preview/final filenames (`v2`, `v3`) on revisions while preserving
+ *   `<Client>-Preview.html` / `<Client>-Final.html` for initial `v1` builds (`revisionCount === 0`).
+ * - Formats clean, human, mobile-readable HTML emails for `work_approve` (including
+ *   "WHAT WE UPDATED FOR YOU (vN)" on revisions) and `pay_confirm`.
  */
 
-import type { AgencyDeal, DeliverableArtifactSet, InvoiceRecord } from '../core/types.ts';
+import type {
+  AgencyDeal,
+  ClientBrief,
+  DeliverableArtifactSet,
+  InvoiceRecord,
+  RevisionNote,
+} from '../core/types.ts';
 
 export function escapeHtml(input: string): string {
   return String(input || '')
@@ -51,29 +59,160 @@ export function slugifyClientAttachmentBase(clientName: string): string {
   return words.length > 0 ? words.join('-') : 'Client-Website';
 }
 
-export function getDeliverableAttachmentFilenames(clientName: string): {
+export function getDeliverableAttachmentFilenames(
+  clientName: string,
+  revisionCount = 0,
+): {
   previewFilename: string;
   finalFilename: string;
 } {
   const base = slugifyClientAttachmentBase(clientName);
+  const rev = Math.max(0, Math.round(Number(revisionCount || 0)));
+  if (rev > 0) {
+    const versionTag = `v${rev + 1}`;
+    return {
+      previewFilename: `${base}-Preview-${versionTag}.html`,
+      finalFilename: `${base}-Final-${versionTag}.html`,
+    };
+  }
   return {
     previewFilename: `${base}-Preview.html`,
     finalFilename: `${base}-Final.html`,
   };
 }
 
-function buildSafeWhatsAppHref(clientName: string, niche: string, phone?: string | null): string {
+function buildSafeWhatsAppHref(
+  clientName: string,
+  niche: string,
+  phone?: string | null,
+): string {
   const digits = String(phone || '').replace(/[^\d]/g, '');
   const message = encodeURIComponent(
     `Hi ${clientName} team, I would like to book an appointment / inquiry regarding ${niche}.`,
   );
   if (digits.length >= 10 && digits.length <= 15) {
-    return `https://wa.me/${digits}?text=${message}`;
+    const normalized =
+      digits.length === 10 && /^[6-9]\d{9}$/.test(digits) ? `91${digits}` : digits;
+    return `https://wa.me/${normalized}?text=${message}`;
   }
   return `https://wa.me/?text=${message}`;
 }
 
-function deriveNicheHighlights(niche: string): Array<{ title: string; desc: string }> {
+function resolveBrandPalette(brandColors?: string | null): {
+  accent: string;
+  accentDark: string;
+  heroBg: string;
+  ink: string;
+} {
+  const raw = String(brandColors || '').trim();
+  const hexMatch = raw.match(/#([0-9a-fA-F]{6})\b/);
+  if (hexMatch) {
+    const hex = `#${hexMatch[1]}`;
+    return {
+      accent: hex,
+      accentDark: hex,
+      heroBg: 'linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%)',
+      ink: '#0f172a',
+    };
+  }
+  const lower = raw.toLowerCase();
+  if (/navy/.test(lower)) {
+    return {
+      accent: '#1e3a8a',
+      accentDark: '#172554',
+      heroBg: 'linear-gradient(180deg, #eff6ff 0%, #f8fafc 100%)',
+      ink: '#0f172a',
+    };
+  }
+  if (/royal\s*blue|\bblue\b/.test(lower)) {
+    return {
+      accent: '#1d4ed8',
+      accentDark: '#1e40af',
+      heroBg: 'linear-gradient(180deg, #eff6ff 0%, #f8fafc 100%)',
+      ink: '#0f172a',
+    };
+  }
+  if (/emerald|forest|green/.test(lower)) {
+    return {
+      accent: '#047857',
+      accentDark: '#065f46',
+      heroBg: 'linear-gradient(180deg, #ecfdf5 0%, #f8fafc 100%)',
+      ink: '#0f172a',
+    };
+  }
+  if (/gold|warm|amber/.test(lower)) {
+    return {
+      accent: '#b45309',
+      accentDark: '#92400e',
+      heroBg: 'linear-gradient(180deg, #fffbeb 0%, #f8fafc 100%)',
+      ink: '#0f172a',
+    };
+  }
+  if (/purple|indigo/.test(lower)) {
+    return {
+      accent: '#6d28d9',
+      accentDark: '#5b21b6',
+      heroBg: 'linear-gradient(180deg, #f5f3ff 0%, #f8fafc 100%)',
+      ink: '#0f172a',
+    };
+  }
+  if (/burgundy|crimson|maroon|\bred\b/.test(lower)) {
+    return {
+      accent: '#991b1b',
+      accentDark: '#7f1d1d',
+      heroBg: 'linear-gradient(180deg, #fef2f2 0%, #f8fafc 100%)',
+      ink: '#0f172a',
+    };
+  }
+  return {
+    accent: '#0f766e',
+    accentDark: '#115e59',
+    heroBg: 'linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%)',
+    ink: '#0f172a',
+  };
+}
+
+function looksLikeRawEmailReply(text: string): boolean {
+  const s = String(text || '').trim();
+  if (!s) return true;
+  return (
+    /^(?:yes|yeah|yep|sure|hi|hello|dear|ok|okay|thanks|thank\s+you)\b/i.test(s) ||
+    /\b(?:i'?m\s+interested|we'?re\s+interested|please\s+build|go\s+ahead|let'?s\s+do\s+it|sounds\s+good|send\s+(?:the\s+)?proposal)\b/i.test(
+      s,
+    )
+  );
+}
+
+function buildCleanHeroLead(
+  clientName: string,
+  niche: string,
+  requirementsText: string,
+  clientBrief?: ClientBrief | null,
+): string {
+  if (clientBrief && clientBrief.services.length > 0) {
+    const svcList = clientBrief.services.slice(0, 4).join(', ');
+    const timingClause = clientBrief.business_timings
+      ? ` Open ${clientBrief.business_timings}.`
+      : '';
+    return `Trusted ${niche} care and services at ${clientName}, featuring ${svcList} with instant WhatsApp appointment booking.${timingClause}`;
+  }
+  const raw = String(requirementsText || '').trim();
+  if (raw && !looksLikeRawEmailReply(raw)) {
+    return raw.slice(0, 260);
+  }
+  return `Fast, mobile-friendly experience for ${clientName} (${niche}) with clear service highlights and effortless 1-tap WhatsApp appointment booking.`;
+}
+
+function deriveNicheHighlights(
+  niche: string,
+  clientBrief?: ClientBrief | null,
+): Array<{ title: string; desc: string }> {
+  if (clientBrief && clientBrief.services.length > 0) {
+    return clientBrief.services.slice(0, 6).map((service) => ({
+      title: service,
+      desc: `Dedicated ${service.toLowerCase()} delivered by the ${clientBrief.business_name || 'clinic'} team with transparent guidance and easy WhatsApp scheduling.`,
+    }));
+  }
   const lower = String(niche || '').toLowerCase();
   if (/dental|clinic|doctor|health|ortho|physio|medical/.test(lower)) {
     return [
@@ -139,34 +278,52 @@ function deriveNicheHighlights(niche: string): Array<{ title: string; desc: stri
   ];
 }
 
+export type DeliverableDealInput = Pick<
+  AgencyDeal,
+  'dealId' | 'clientName' | 'contactName' | 'contactEmail' | 'niche' | 'requirementsText'
+> & {
+  clientBrief?: ClientBrief | null;
+  revisionCount?: number;
+  revisionNotes?: RevisionNote[];
+};
+
 /**
  * Generates a real, self-contained, responsive HTML5 website tailored to the client's
- * business name, niche, scope notes, and WhatsApp booking CTA.
- * - `variant: 'preview'` includes a subtle top PREVIEW banner.
- * - `variant: 'final'` is the clean production version ready to deploy.
+ * structured `ClientBrief`, brand palette, services, timings, address, and WhatsApp booking CTA.
  */
 export function generateClientWebsiteHtml(input: {
-  deal: Pick<AgencyDeal, 'dealId' | 'clientName' | 'contactName' | 'contactEmail' | 'niche' | 'requirementsText'>;
+  deal: DeliverableDealInput;
   variant: 'preview' | 'final';
   whatsappPhone?: string | null;
   studioName?: string;
 }): string {
-  const clientName = escapeHtml(input.deal.clientName || 'Your Business');
+  const brief = input.deal.clientBrief ?? null;
+  const revCount = Math.max(0, Math.round(Number(input.deal.revisionCount || 0)));
+  const versionLabel = revCount > 0 ? `v${revCount + 1}` : 'v1';
+
+  const rawClientName = brief?.business_name || input.deal.clientName || 'Your Business';
+  const clientName = escapeHtml(rawClientName);
   const niche = escapeHtml(input.deal.niche || 'Local Business Services');
-  const scopeRaw = String(input.deal.requirementsText || '').trim();
-  const scopeClean = scopeRaw
-    ? escapeHtml(scopeRaw.slice(0, 320))
-    : escapeHtml(`Fast, mobile-friendly website with 1-tap WhatsApp booking built for ${input.deal.clientName}.`);
+  const leadCopy = escapeHtml(
+    buildCleanHeroLead(
+      rawClientName,
+      input.deal.niche || 'Local Business Services',
+      input.deal.requirementsText,
+      brief,
+    ),
+  );
+  const effectivePhone = brief?.whatsapp_number || brief?.phone_number || input.whatsappPhone || null;
   const waHref = escapeHtml(
-    buildSafeWhatsAppHref(input.deal.clientName, input.deal.niche, input.whatsappPhone),
+    buildSafeWhatsAppHref(rawClientName, input.deal.niche, effectivePhone),
   );
   const contactEmail = escapeHtml(input.deal.contactEmail || '');
-  const highlights = deriveNicheHighlights(input.deal.niche);
+  const highlights = deriveNicheHighlights(input.deal.niche, brief);
+  const palette = resolveBrandPalette(brief?.brand_colors);
   const year = new Date().getFullYear();
 
   const previewBanner =
     input.variant === 'preview'
-      ? `<div class="preview-banner" role="banner">PREVIEW &mdash; Draft prepared for ${clientName}. Final clean production version will be sent upon confirmation.</div>`
+      ? `<div class="preview-banner" role="banner">PREVIEW (${versionLabel}) &mdash; Draft prepared for ${clientName}. Final clean production version will be sent upon confirmation.</div>`
       : '';
 
   const featureCardsHtml = highlights
@@ -180,20 +337,78 @@ export function generateClientWebsiteHtml(input: {
     )
     .join('\n');
 
+  const hasVisitDetails = Boolean(
+    brief?.business_timings || brief?.address || brief?.google_maps_url || effectivePhone,
+  );
+  const visitSectionHtml = hasVisitDetails
+    ? `
+    <section class="section section-alt" id="visit">
+      <div class="container">
+        <h2 class="section-title">Visit &amp; Contact ${clientName}</h2>
+        <div class="grid">
+          ${
+            brief?.business_timings
+              ? `<article class="card"><div class="card-num">HOURS</div><h3>Working Timings</h3><p>${escapeHtml(brief.business_timings)}</p></article>`
+              : ''
+          }
+          ${
+            brief?.address
+              ? `<article class="card"><div class="card-num">LOCATION</div><h3>Address</h3><p>${escapeHtml(brief.address)}</p>${
+                  brief.google_maps_url
+                    ? `<p style="margin-top:10px;"><a class="inline-link" href="${escapeHtml(brief.google_maps_url)}" target="_blank" rel="noopener noreferrer">Open in Google Maps &rarr;</a></p>`
+                    : ''
+                }</article>`
+              : ''
+          }
+          ${
+            effectivePhone
+              ? `<article class="card"><div class="card-num">WHATSAPP</div><h3>Direct Booking Desk</h3><p>+${escapeHtml(effectivePhone.replace(/[^\d]/g, ''))}</p><p style="margin-top:10px;"><a class="inline-link" href="${waHref}" target="_blank" rel="noopener noreferrer">Message on WhatsApp &rarr;</a></p></article>`
+              : ''
+          }
+        </div>
+      </div>
+    </section>`
+    : '';
+
+  const wantsPricing = Boolean(
+    brief?.special_requests?.some((r) => /pricing/i.test(r)),
+  );
+  const pricingSectionHtml = wantsPricing
+    ? `
+    <section class="section" id="pricing">
+      <div class="container">
+        <h2 class="section-title">Transparent Consultation &amp; Care Plans</h2>
+        <p class="section-sub">Clear, upfront guidance before every visit—message us on WhatsApp for exact package availability.</p>
+        <div class="grid">
+          <article class="card">
+            <div class="card-num">STARTER</div>
+            <h3>Consultation &amp; Assessment</h3>
+            <p>Full initial checkup, clear treatment roadmap, and zero hidden surprises.</p>
+          </article>
+          <article class="card">
+            <div class="card-num">POPULAR</div>
+            <h3>Complete Care Package</h3>
+            <p>Priority appointment slots, follow-up support, and tailored care plan via WhatsApp.</p>
+          </article>
+        </div>
+      </div>
+    </section>`
+    : '';
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${clientName} | ${niche}${input.variant === 'preview' ? ' (Preview)' : ''}</title>
+  <title>${clientName} | ${niche}${input.variant === 'preview' ? ` (Preview ${versionLabel})` : ''}</title>
   <style>
     :root {
       --bg: #f8fafc;
       --surface: #ffffff;
-      --ink: #0f172a;
+      --ink: ${palette.ink};
       --muted: #475569;
-      --accent: #0f766e;
-      --accent-dark: #115e59;
+      --accent: ${palette.accent};
+      --accent-dark: ${palette.accentDark};
       --wa: #16a34a;
       --wa-dark: #15803d;
       --border: #e2e8f0;
@@ -259,9 +474,11 @@ export function generateClientWebsiteHtml(input: {
       border: 1px solid var(--border);
     }
     .btn-outline:hover { background: #f1f5f9; }
+    .inline-link { color: var(--accent); font-weight: 600; text-decoration: none; }
+    .inline-link:hover { text-decoration: underline; }
     .hero {
       padding: 64px 0 56px;
-      background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+      background: ${palette.heroBg};
       border-bottom: 1px solid var(--border);
     }
     .eyebrow {
@@ -288,6 +505,7 @@ export function generateClientWebsiteHtml(input: {
     }
     .cta-row { display: flex; flex-wrap: wrap; gap: 12px; }
     .section { padding: 56px 0; }
+    .section-alt { background: #ffffff; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
     .section-title {
       font-size: 26px;
       letter-spacing: -0.02em;
@@ -314,11 +532,12 @@ export function generateClientWebsiteHtml(input: {
       font-weight: 700;
       color: var(--accent);
       margin-bottom: 8px;
+      letter-spacing: 0.04em;
     }
     .card h3 { font-size: 18px; margin-bottom: 8px; }
     .card p { color: var(--muted); font-size: 15px; }
     .booking-box {
-      background: var(--ink);
+      background: var(--accent-dark);
       color: #ffffff;
       border-radius: 18px;
       padding: 36px 28px;
@@ -329,7 +548,7 @@ export function generateClientWebsiteHtml(input: {
       gap: 20px;
     }
     .booking-box h2 { font-size: 24px; margin-bottom: 8px; }
-    .booking-box p { color: #cbd5e1; max-width: 560px; font-size: 15px; }
+    .booking-box p { color: #e2e8f0; max-width: 560px; font-size: 15px; }
     footer {
       border-top: 1px solid var(--border);
       padding: 28px 0 40px;
@@ -363,7 +582,7 @@ export function generateClientWebsiteHtml(input: {
       <div class="container">
         <div class="eyebrow">${niche}</div>
         <h1>Modern, effortless booking &amp; care at ${clientName}</h1>
-        <p class="lead">${scopeClean}</p>
+        <p class="lead">${leadCopy}</p>
         <div class="cta-row">
           <a class="btn btn-wa" href="${waHref}" target="_blank" rel="noopener noreferrer">Book Appointment on WhatsApp</a>
           <a class="btn btn-outline" href="#services">Explore Services</a>
@@ -373,14 +592,15 @@ export function generateClientWebsiteHtml(input: {
 
     <section class="section" id="services">
       <div class="container">
-        <h2 class="section-title">Designed for Your Customers</h2>
+        <h2 class="section-title">${brief && brief.services.length > 0 ? 'Our Key Services' : 'Designed for Your Customers'}</h2>
         <p class="section-sub">Fast, trustworthy, and mobile-first so visitors can understand your services and connect with ${clientName} immediately.</p>
         <div class="grid">
 ${featureCardsHtml}
         </div>
       </div>
     </section>
-
+${pricingSectionHtml}
+${visitSectionHtml}
     <section class="section" id="book">
       <div class="container">
         <div class="booking-box">
@@ -413,13 +633,12 @@ function isNodeRuntime(): boolean {
 }
 
 /**
- * Writes both `artifacts/deliverables/<deal_id>-preview.html` and
- * `artifacts/deliverables/<deal_id>-final.html` to disk in Node.js environments
- * with strict path-jail validation. In browser runtimes, gracefully returns
- * attachment metadata without attempting filesystem writes.
+ * Writes HTML deliverables to disk in Node.js environments with strict path-jail validation.
+ * For `revisionCount > 0`, writes versioned files (`<deal>-preview-v2.html`, `<deal>-final-v2.html`)
+ * AND keeps canonical `<deal>-preview.html` / `<deal>-final.html` synced.
  */
 export async function generateAndPersistDeliverableWebsites(
-  deal: Pick<AgencyDeal, 'dealId' | 'clientName' | 'contactName' | 'contactEmail' | 'niche' | 'requirementsText'>,
+  deal: DeliverableDealInput,
   options?: {
     outputDir?: string;
     whatsappPhone?: string | null;
@@ -429,18 +648,20 @@ export async function generateAndPersistDeliverableWebsites(
   finalHtml: string;
   artifacts: DeliverableArtifactSet;
 }> {
+  const revCount = Math.max(0, Math.round(Number(deal.revisionCount || 0)));
   const previewHtml = generateClientWebsiteHtml({
     deal,
     variant: 'preview',
-    whatsappPhone: options?.whatsappPhone,
+    whatsappPhone: options?.whatsappPhone ?? deal.clientBrief?.whatsapp_number ?? null,
   });
   const finalHtml = generateClientWebsiteHtml({
     deal,
     variant: 'final',
-    whatsappPhone: options?.whatsappPhone,
+    whatsappPhone: options?.whatsappPhone ?? deal.clientBrief?.whatsapp_number ?? null,
   });
   const { previewFilename, finalFilename } = getDeliverableAttachmentFilenames(
     deal.clientName,
+    revCount,
   );
 
   if (!isNodeRuntime()) {
@@ -469,16 +690,28 @@ export async function generateAndPersistDeliverableWebsites(
     fs.mkdirSync(baseDir, { recursive: true });
 
     const safeToken = sanitizeDealFileToken(deal.dealId);
-    const previewPath = path.resolve(baseDir, `${safeToken}-preview.html`);
-    const finalPath = path.resolve(baseDir, `${safeToken}-final.html`);
+    const versionSuffix = revCount > 0 ? `-v${revCount + 1}` : '';
+    const previewPath = path.resolve(baseDir, `${safeToken}-preview${versionSuffix}.html`);
+    const finalPath = path.resolve(baseDir, `${safeToken}-final${versionSuffix}.html`);
+    const latestPreviewPath = path.resolve(baseDir, `${safeToken}-preview.html`);
+    const latestFinalPath = path.resolve(baseDir, `${safeToken}-final.html`);
 
     const prefix = baseDir.endsWith(path.sep) ? baseDir : `${baseDir}${path.sep}`;
-    if (!previewPath.startsWith(prefix) || !finalPath.startsWith(prefix)) {
+    if (
+      !previewPath.startsWith(prefix) ||
+      !finalPath.startsWith(prefix) ||
+      !latestPreviewPath.startsWith(prefix) ||
+      !latestFinalPath.startsWith(prefix)
+    ) {
       throw new Error(`Deliverable path escaped output jail for deal ${deal.dealId}`);
     }
 
     fs.writeFileSync(previewPath, previewHtml, 'utf8');
     fs.writeFileSync(finalPath, finalHtml, 'utf8');
+    if (versionSuffix) {
+      fs.writeFileSync(latestPreviewPath, previewHtml, 'utf8');
+      fs.writeFileSync(latestFinalPath, finalHtml, 'utf8');
+    }
 
     return {
       previewHtml,
@@ -511,15 +744,17 @@ export async function generateAndPersistDeliverableWebsites(
  * when available in Node.js, or falls back deterministically to generating it in memory.
  */
 export async function loadOrGenerateDeliverableHtml(
-  deal: Pick<AgencyDeal, 'dealId' | 'clientName' | 'contactName' | 'contactEmail' | 'niche' | 'requirementsText'>,
+  deal: DeliverableDealInput,
   variant: 'preview' | 'final',
   options?: {
     outputDir?: string;
     whatsappPhone?: string | null;
   },
 ): Promise<{ filename: string; content: string; diskPath: string | null }> {
+  const revCount = Math.max(0, Math.round(Number(deal.revisionCount || 0)));
   const { previewFilename, finalFilename } = getDeliverableAttachmentFilenames(
     deal.clientName,
+    revCount,
   );
   const filename = variant === 'preview' ? previewFilename : finalFilename;
 
@@ -534,12 +769,17 @@ export async function loadOrGenerateDeliverableHtml(
         options?.outputDir || path.join(process.cwd(), 'artifacts', 'deliverables'),
       );
       const safeToken = sanitizeDealFileToken(deal.dealId);
-      const candidatePath = path.resolve(baseDir, `${safeToken}-${variant}.html`);
+      const versionSuffix = revCount > 0 ? `-v${revCount + 1}` : '';
+      const versionedPath = path.resolve(baseDir, `${safeToken}-${variant}${versionSuffix}.html`);
+      const canonicalPath = path.resolve(baseDir, `${safeToken}-${variant}.html`);
       const prefix = baseDir.endsWith(path.sep) ? baseDir : `${baseDir}${path.sep}`;
-      if (candidatePath.startsWith(prefix) && fs.existsSync(candidatePath)) {
-        const diskContent = fs.readFileSync(candidatePath, 'utf8');
-        if (diskContent.trim().length > 0) {
-          return { filename, content: diskContent, diskPath: candidatePath };
+
+      for (const candidatePath of [versionedPath, canonicalPath]) {
+        if (candidatePath.startsWith(prefix) && fs.existsSync(candidatePath)) {
+          const diskContent = fs.readFileSync(candidatePath, 'utf8');
+          if (diskContent.trim().length > 0) {
+            return { filename, content: diskContent, diskPath: candidatePath };
+          }
         }
       }
     } catch {
@@ -552,7 +792,7 @@ export async function loadOrGenerateDeliverableHtml(
     content: generateClientWebsiteHtml({
       deal,
       variant,
-      whatsappPhone: options?.whatsappPhone,
+      whatsappPhone: options?.whatsappPhone ?? deal.clientBrief?.whatsapp_number ?? null,
     }),
     diskPath: null,
   };
@@ -567,7 +807,10 @@ export function renderPlainCopyAsClientHtml(text: string): string {
     .split(/\n{2,}/)
     .map((p) => p.trim())
     .filter(Boolean)
-    .map((p) => `<p style="margin:0 0 14px 0;line-height:1.6;">${escapeHtml(p).replace(/\n/g, '<br />')}</p>`)
+    .map(
+      (p) =>
+        `<p style="margin:0 0 14px 0;line-height:1.6;">${escapeHtml(p).replace(/\n/g, '<br />')}</p>`,
+    )
     .join('\n');
 
   return `<!DOCTYPE html>
@@ -583,7 +826,8 @@ export function renderPlainCopyAsClientHtml(text: string): string {
 
 /**
  * Clean, human, mobile-readable HTML + plain-text email for `work_approve` (Preview & Invoice).
- * Contains ZERO internal developer jargon and keeps UPI credentials strictly ephemeral.
+ * When `revisionCount > 0`, prominently summarizes "WHAT WE UPDATED FOR YOU (vN)" so the
+ * client immediately sees every requested edit reflected.
  */
 export function buildWorkPreviewClientEmail(input: {
   firstName: string;
@@ -595,6 +839,8 @@ export function buildWorkPreviewClientEmail(input: {
   upiId: string;
   payeeName: string;
   paymentLink: string | null;
+  revisionCount?: number;
+  revisionChanges?: string[];
 }): {
   subject: string;
   textBody: string;
@@ -612,13 +858,33 @@ export function buildWorkPreviewClientEmail(input: {
   const safePaymentLink = input.paymentLink ? escapeHtml(input.paymentLink) : '';
   const hasUpi = Boolean(input.upiId && input.paymentLink);
 
+  const revCount = Math.max(0, Math.round(Number(input.revisionCount || 0)));
+  const versionTag = `v${revCount + 1}`;
+  const isRevision = revCount > 0;
+  const changes = (input.revisionChanges || []).filter((c) => String(c).trim().length > 0);
+
   // Clean ASCII '-' in Subject prevents any encoding artifacts in email clients
-  const subject = `Website Preview & Invoice ${input.invoice.invoiceId} - ${input.clientName}`;
+  const subject = isRevision
+    ? `Updated Website Preview (${versionTag}) & Invoice ${input.invoice.invoiceId} - ${input.clientName}`
+    : `Website Preview & Invoice ${input.invoice.invoiceId} - ${input.clientName}`;
+
+  const revisionTextBlock = isRevision
+    ? [
+        '',
+        `WHAT WE UPDATED FOR YOU (${versionTag}):`,
+        ...(changes.length > 0
+          ? changes.map((c) => `- ${c}`)
+          : [`- Refined design, layout, and content based on your feedback`]),
+      ]
+    : [];
 
   const textBody = [
     `Hi ${input.firstName || 'there'},`,
     '',
-    `Your website preview for ${input.clientName} is ready! I have attached ${input.previewFilename} directly to this email so you can open and view it right in your browser on phone or desktop.`,
+    isRevision
+      ? `Your updated website preview (${versionTag}) for ${input.clientName} is ready! I have attached ${input.previewFilename} directly to this email so you can review the updates right in your browser.`
+      : `Your website preview for ${input.clientName} is ready! I have attached ${input.previewFilename} directly to this email so you can open and view it right in your browser on phone or desktop.`,
+    ...revisionTextBlock,
     '',
     `Project Scope: ${input.scopeSummary || input.niche}`,
     '',
@@ -636,6 +902,20 @@ export function buildWorkPreviewClientEmail(input: {
   ]
     .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
     .join('\n');
+
+  const revisionHtmlBlock = isRevision
+    ? `<div style="background:#eff6ff;border-left:3px solid #1d4ed8;border-radius:6px;padding:14px 16px;margin:0 0 18px 0;">
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#1d4ed8;margin-bottom:6px;">WHAT WE UPDATED FOR YOU (${escapeHtml(versionTag)})</div>
+        <ul style="margin:0;padding:0 0 0 18px;font-size:14px;color:#1e293b;">
+          ${(changes.length > 0
+            ? changes
+            : ['Refined design, layout, and content based on your feedback']
+          )
+            .map((c) => `<li style="margin:0 0 4px 0;">${escapeHtml(c)}</li>`)
+            .join('')}
+        </ul>
+      </div>`
+    : '';
 
   const paymentRowsHtml = `
     <tr>
@@ -672,7 +952,13 @@ export function buildWorkPreviewClientEmail(input: {
   <div style="max-width:600px;margin:0 auto;padding:24px 16px;">
     <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:28px 24px;">
       <p style="margin:0 0 16px 0;">Hi ${safeFirst},</p>
-      <p style="margin:0 0 16px 0;">Your website preview for <strong>${safeClient}</strong> is ready! I have attached <strong>${safePreviewFile}</strong> directly to this email so you can open and view it right in your browser on mobile or desktop.</p>
+      <p style="margin:0 0 16px 0;">${
+        isRevision
+          ? `Your updated website preview (<strong>${escapeHtml(versionTag)}</strong>) for <strong>${safeClient}</strong> is ready! I have attached <strong>${safePreviewFile}</strong> directly to this email so you can review all the changes right in your browser.`
+          : `Your website preview for <strong>${safeClient}</strong> is ready! I have attached <strong>${safePreviewFile}</strong> directly to this email so you can open and view it right in your browser on mobile or desktop.`
+      }</p>
+
+      ${revisionHtmlBlock}
 
       <div style="background:#f8fafc;border-left:3px solid #0f766e;border-radius:6px;padding:12px 16px;margin:0 0 20px 0;">
         <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#0f766e;margin-bottom:4px;">Project Scope</div>
