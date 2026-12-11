@@ -1,10 +1,11 @@
 /**
- * CorpOS v3.0.0 Core Domain Models (100% Isomorphic TypeScript).
- * Supports all 12 Departments, 29 Specialized Agents, Local CRM,
- * Marketing Content Calendar, Autonomous Scheduler, and A2A v1.0 Bridge.
+ * CorpOS v4.0.0-stage4a Core Domain Models (100% Isomorphic TypeScript).
+ * Supports 12 Departments, 29 Specialized Agents, Policy Engine (L0–L5),
+ * Central Tool Execution Engine & DLQ, Connection Center (11 integrations),
+ * Local CRM, Marketing Content Calendar, Autonomous Scheduler, and A2A v1.0 Bridge.
  */
 
-export type AutonomyLevel = 0 | 1 | 2 | 3 | 4;
+export type AutonomyLevel = 0 | 1 | 2 | 3 | 4 | 5;
 
 export type DepartmentId =
   | 'executive'
@@ -393,7 +394,16 @@ export type AuditEventType =
   | 'CRM_UPDATED'
   | 'CONTENT_UPDATED'
   | 'AUTONOMOUS_TICK'
-  | 'A2A_DELEGATION';
+  | 'A2A_DELEGATION'
+  | 'POLICY_EVALUATED'
+  | 'POLICY_UPDATED'
+  | 'TOOL_EXECUTION'
+  | 'DLQ_ENQUEUED'
+  | 'DLQ_RETRIED'
+  | 'DLQ_DISCARDED'
+  | 'CONNECTION_TESTED'
+  | 'TELEGRAM_COMMAND'
+  | 'TELEGRAM_ALERT';
 
 export interface AuditEntry {
   seq: number;
@@ -518,6 +528,145 @@ export interface KernelConnectionConfig {
   bearerToken: string;
 }
 
+export type PolicyActionCategory =
+  | 'FILE_READ'
+  | 'FILE_CREATE'
+  | 'FILE_EDIT'
+  | 'FILE_DELETE'
+  | 'GIT_COMMIT'
+  | 'GIT_PUSH'
+  | 'GIT_PR'
+  | 'CODE_DEPLOY'
+  | 'EMAIL_SEND'
+  | 'CUSTOMER_COMMS'
+  | 'SOCIAL_PUBLISH'
+  | 'CRM_MODIFY'
+  | 'INVOICE_PREP'
+  | 'FINANCIAL_TX'
+  | 'SUBSCRIPTION_PURCHASE'
+  | 'AGENT_CREATE'
+  | 'AGENT_RETIRE'
+  | 'SECURITY_POLICY_CHANGE'
+  | 'PRODUCTION_CONFIG_CHANGE';
+
+export type PolicyVerdict =
+  | 'AUTO_ALLOW'
+  | 'REQUIRE_OWNER_APPROVAL'
+  | 'DENY'
+  | 'DENY_SPEND_LIMIT';
+
+export interface PolicyRule {
+  ruleId: string;
+  actionCategory: PolicyActionCategory;
+  minAutonomyLevel: AutonomyLevel;
+  autoApprove: boolean;
+  allowedScope: string[];
+  maxPerDay: number;
+  financialLimitInr: number;
+  requiresVerification: boolean;
+  rollbackStrategy: string;
+  escalationCondition: string;
+  lockedByOwner: boolean;
+  updatedAt: string;
+}
+
+export interface PolicyEvaluationInput {
+  actorId: string;
+  actionCategory: PolicyActionCategory;
+  targetScope?: string;
+  estimatedSpendInr?: number;
+  now?: Date;
+}
+
+export interface PolicyEvaluationResult {
+  verdict: PolicyVerdict;
+  actionCategory: PolicyActionCategory;
+  ruleId: string | null;
+  reason: string;
+  autonomyLevel: AutonomyLevel;
+  dailyCount: number;
+  maxPerDay: number;
+  financialLimitInr: number;
+  selfModificationBlocked: boolean;
+}
+
+export type IntegrationId =
+  | 'github'
+  | 'telegram'
+  | 'cloudflare_edge'
+  | 'gemini_free'
+  | 'groq_free'
+  | 'cloudflare_ai'
+  | 'openrouter_free'
+  | 'local_llamacpp'
+  | 'tavily_search'
+  | 'gmail_oauth'
+  | 'youtube_oauth';
+
+export type IntegrationCategory =
+  | 'llm'
+  | 'vcs'
+  | 'messaging'
+  | 'edge'
+  | 'search'
+  | 'workspace'
+  | 'media';
+
+export type IntegrationStatus =
+  | 'CONNECTED'
+  | 'DISCONNECTED'
+  | 'ERROR'
+  | 'EXPIRED';
+
+export interface IntegrationRecord {
+  integrationId: IntegrationId;
+  name: string;
+  category: IntegrationCategory;
+  authType: 'API_KEY' | 'BOT_TOKEN' | 'OAUTH2' | 'PAT' | 'LOCAL_HTTP';
+  requiredEnv: string[];
+  status: IntegrationStatus;
+  lastTestedAt: string | null;
+  lastError: string | null;
+  quotaSummary: Record<string, string | number | boolean | null>;
+  updatedAt: string;
+}
+
+export type DlqStatus = 'OPEN' | 'RETRIED' | 'RESOLVED' | 'DISCARDED';
+
+export interface DeadLetterItem {
+  dlqId: string;
+  taskId: string | null;
+  agentId: string;
+  toolId: string;
+  errorMessage: string;
+  attempts: number;
+  payload: Record<string, unknown>;
+  status: DlqStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ToolExecutionStatus =
+  | 'SUCCESS'
+  | 'FAILED'
+  | 'DENIED'
+  | 'PAUSED_APPROVAL'
+  | 'DLQ_ENQUEUED';
+
+export interface ToolExecutionRecord {
+  execId: string;
+  toolId: string;
+  agentId: string;
+  taskId: string | null;
+  actionCategory?: PolicyActionCategory | null;
+  policyVerdict: PolicyVerdict;
+  status: ToolExecutionStatus;
+  latencyMs: number;
+  attempts: number;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
 export interface PersistedCorpState {
   company: CompanyState;
   agents: Agent[];
@@ -533,5 +682,9 @@ export interface PersistedCorpState {
   crmLeads: CrmLead[];
   contentCalendar: ContentCalendarItem[];
   scheduledJobs: ScheduledJob[];
+  policyRules: PolicyRule[];
+  integrations: IntegrationRecord[];
+  deadLetterQueue: DeadLetterItem[];
+  toolExecutions: ToolExecutionRecord[];
   auditLog: AuditEntry[];
 }

@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
+import { AUTONOMY_LEVEL_DESCRIPTORS } from '../core/policyEngine.ts';
 import { PROVIDER_DAILY_LIMITS } from '../storage/adapter.ts';
 import type {
   AuditChainVerification,
@@ -38,42 +39,11 @@ interface OverviewViewProps {
       | 'growth'
       | 'approvals'
       | 'meetings'
+      | 'connections'
       | 'security',
   ) => void;
   onReset: () => Promise<void>;
 }
-
-const AUTONOMY_LEVELS: ReadonlyArray<{
-  level: AutonomyLevel;
-  name: string;
-  policy: string;
-}> = [
-  {
-    level: 0,
-    name: 'L0 Manual',
-    policy: 'Owner approves every task before execution.',
-  },
-  {
-    level: 1,
-    name: 'L1 Supervised',
-    policy: 'Low-risk tasks run; medium & high-risk pause.',
-  },
-  {
-    level: 2,
-    name: 'L2 Balanced',
-    policy: 'Dev/QA execute autonomously; ASI09 high-risk pauses.',
-  },
-  {
-    level: 3,
-    name: 'L3 Delegated',
-    policy: 'Full department delegation; ASI09 high-risk pauses.',
-  },
-  {
-    level: 4,
-    name: 'L4 Max Guarded',
-    policy: 'Maximum velocity; Deploy, Security, and Finance still pause.',
-  },
-];
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   state,
@@ -276,31 +246,40 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </section>
 
-      {/* Main Governance Controls: Autonomy Level Selector (0-4) + Emergency Kill Switch */}
+      {/* Main Governance Controls: Autonomy Level Selector (L0-L5) + Emergency Kill Switch */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="rounded-xl border border-slate-800 bg-[#0F1624] p-6 lg:col-span-8">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <h2 className="text-base font-semibold text-slate-100">
-                Autonomy Level Policy
+                Policy-Bounded Autonomy Selector (L0–L5)
               </h2>
               <p className="mt-1 text-sm text-slate-400">
-                Controls routine delegation thresholds. High-risk actions (Deploy,
-                Security Policy, Finance, Delete, Hire, External Comms) always pause
-                for human sign-off even at Level 4.
+                Governs all {state.policyRules.length} policy categories. The ₹0
+                spend ceiling and Self-Modification Lock remain unbreakable even
+                at Level 5.
               </p>
             </div>
-            <span className="font-mono text-xs tabular-nums text-sky-400">
-              Current: Level {state.company.autonomyLevel}
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-xs tabular-nums text-sky-400">
+                Current: L{state.company.autonomyLevel}
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('security')}
+                className="text-xs font-medium text-sky-400 hover:text-sky-300 whitespace-nowrap"
+              >
+                Policies &amp; DLQ
+              </button>
+            </div>
           </div>
 
           <div
             role="radiogroup"
             aria-label="Autonomy Level Selector"
-            className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-5"
+            className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
           >
-            {AUTONOMY_LEVELS.map((item) => {
+            {AUTONOMY_LEVEL_DESCRIPTORS.map((item) => {
               const selected = state.company.autonomyLevel === item.level;
               return (
                 <button
@@ -317,10 +296,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   }`}
                 >
                   <span className="font-mono text-xs font-semibold tabular-nums">
-                    {item.name}
+                    {item.shortLabel} {item.title}
                   </span>
-                  <span className="mt-2 text-xs leading-relaxed text-slate-400">
-                    {item.policy}
+                  <span className="mt-1.5 text-xs leading-relaxed text-slate-400">
+                    {item.description}
                   </span>
                 </button>
               );

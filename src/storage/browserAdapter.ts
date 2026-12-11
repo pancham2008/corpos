@@ -3,7 +3,12 @@
  * 100% browser-safe (zero Node imports) so Vite builds cleanly for GitHub Pages.
  */
 
-import { createBootstrapState, type StorageAdapter } from './adapter.ts';
+import {
+  createBootstrapState,
+  createDefaultIntegrations,
+  createDefaultPolicyRules,
+  type StorageAdapter,
+} from './adapter.ts';
 import type {
   Agent,
   AgentMessage,
@@ -12,16 +17,20 @@ import type {
   CompanyState,
   ContentCalendarItem,
   CrmLead,
+  DeadLetterItem,
+  IntegrationRecord,
   McpTool,
   Meeting,
   MemoryEntry,
   ObjectiveSpec,
   PersistedCorpState,
+  PolicyRule,
   PromptVersion,
   ProviderByokConfig,
   QuotaRecord,
   ScheduledJob,
   Task,
+  ToolExecutionRecord,
 } from '../core/types.ts';
 
 const DB_NAME = 'corpos_v1_idb';
@@ -155,7 +164,9 @@ export class BrowserStorageAdapter implements StorageAdapter {
   async init(): Promise<PersistedCorpState> {
     if (this.state) return this.state;
 
-    const isV3State = (candidate: PersistedCorpState | null | undefined): boolean =>
+    const isV3OrV4State = (
+      candidate: PersistedCorpState | null | undefined,
+    ): boolean =>
       Boolean(
         candidate &&
           Array.isArray(candidate.agents) &&
@@ -165,11 +176,47 @@ export class BrowserStorageAdapter implements StorageAdapter {
           Array.isArray(candidate.scheduledJobs),
       );
 
-    // 1. Try IndexedDB first (must be v3 29-agent schema)
+    const upgradeToV4 = (candidate: PersistedCorpState): PersistedCorpState => {
+      const defaultRules = createDefaultPolicyRules();
+      const existingRules = Array.isArray(candidate.policyRules)
+        ? candidate.policyRules
+        : [];
+      const existingCats = new Set(existingRules.map((r) => r.actionCategory));
+      const mergedRules = [
+        ...existingRules,
+        ...defaultRules.filter((r) => !existingCats.has(r.actionCategory)),
+      ];
+
+      const defaultIntegrations = createDefaultIntegrations();
+      const existingIntegrations = Array.isArray(candidate.integrations)
+        ? candidate.integrations
+        : [];
+      const existingIntIds = new Set(
+        existingIntegrations.map((i) => i.integrationId),
+      );
+      const mergedIntegrations = [
+        ...existingIntegrations,
+        ...defaultIntegrations.filter((i) => !existingIntIds.has(i.integrationId)),
+      ];
+
+      return {
+        ...candidate,
+        policyRules: mergedRules,
+        integrations: mergedIntegrations,
+        deadLetterQueue: Array.isArray(candidate.deadLetterQueue)
+          ? candidate.deadLetterQueue
+          : [],
+        toolExecutions: Array.isArray(candidate.toolExecutions)
+          ? candidate.toolExecutions
+          : [],
+      };
+    };
+
+    // 1. Try IndexedDB first (migrates v3 -> v4 in-place without losing user data)
     const idbState = await readFromIdb();
-    if (isV3State(idbState)) {
-      this.state = idbState!;
-      this.persistSyncMirror(this.state);
+    if (isV3OrV4State(idbState)) {
+      this.state = upgradeToV4(idbState!);
+      await this.persist();
       return this.state;
     }
 
@@ -179,9 +226,9 @@ export class BrowserStorageAdapter implements StorageAdapter {
         const raw = localStorage.getItem(LS_STATE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as PersistedCorpState;
-          if (isV3State(parsed)) {
-            this.state = parsed;
-            await writeToIdb(this.state);
+          if (isV3OrV4State(parsed)) {
+            this.state = upgradeToV4(parsed);
+            await this.persist();
             return this.state;
           }
         }
@@ -190,7 +237,7 @@ export class BrowserStorageAdapter implements StorageAdapter {
       }
     }
 
-    // 3. First run or v1/v2 -> v3 upgrade bootstrap
+    // 3. First run or legacy upgrade bootstrap
     this.state = await createBootstrapState();
     await this.persist();
     return this.state;
@@ -317,6 +364,39 @@ export class BrowserStorageAdapter implements StorageAdapter {
     const idx = s.scheduledJobs.findIndex((j) => j.jobId === job.jobId);
     if (idx >= 0) s.scheduledJobs[idx] = job;
     else s.scheduledJobs.push(job);
+    await this.persist();
+  }
+
+  async upsertPolicyRule(rule: PolicyRule): Promise<void> {
+    const s = this.getState();
+    const idx = s.policyRules.findIndex(
+      (r) => r.actionCategory === rule.actionCategory,
+    );
+    if (idx >= 0) s.policyRules[idx] = rule;
+    else s.policyRules.push(rule);
+    await this.persist();
+  }
+
+  async upsertIntegration(integration: IntegrationRecord): Promise<void> {
+    const s = this.getState();
+    const idx = s.integrations.findIndex(
+      (i) => i.integrationId === integration.integrationId,
+    );
+    if (idx >= 0) s.integrations[idx] = integration;
+    else s.integrations.push(integration);
+    await this.persist();
+  }
+
+  async upsertDlqItem(item: DeadLetterItem): Promise<void> {
+    const s = this.getState();
+    const idx = s.deadLetterQueue.findIndex((d) => d.dlqId === item.dlqId);
+    if (idx >= 0) s.deadLetterQueue[idx] = item;
+    else s.deadLetterQueue.unshift(item);
+    await this.persist();
+  }
+
+  async appendToolExecution(exec: ToolExecutionRecord): Promise<void> {
+    this.getState().toolExecutions.unshift(exec);
     await this.persist();
   }
 

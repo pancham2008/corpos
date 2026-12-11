@@ -15,6 +15,8 @@ import { createDefaultRegistry } from '../core/registry.ts';
 import { createDefaultMcpTools } from '../core/security.ts';
 import {
   createBootstrapState,
+  createDefaultIntegrations,
+  createDefaultPolicyRules,
   createDefaultScheduledJobs,
 } from './adapter.ts';
 
@@ -26,7 +28,7 @@ PRAGMA busy_timeout = 5000;
 CREATE TABLE IF NOT EXISTS company_state (
   id TEXT PRIMARY KEY,
   company_name TEXT NOT NULL,
-  autonomy_level INTEGER NOT NULL,
+  autonomy_level INTEGER NOT NULL CHECK (autonomy_level BETWEEN 0 AND 5),
   emergency_stopped INTEGER NOT NULL,
   emergency_reason TEXT,
   degraded_offline_mode INTEGER NOT NULL,
@@ -261,6 +263,61 @@ CREATE TABLE IF NOT EXISTS scheduled_jobs (
   next_run_at TEXT
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS policy_rules (
+  rule_id TEXT PRIMARY KEY,
+  action_category TEXT NOT NULL UNIQUE,
+  min_autonomy_level INTEGER NOT NULL CHECK (min_autonomy_level BETWEEN 0 AND 5),
+  auto_approve INTEGER NOT NULL,
+  allowed_scope_json TEXT NOT NULL,
+  max_per_day INTEGER NOT NULL,
+  financial_limit_inr INTEGER NOT NULL,
+  requires_verification INTEGER NOT NULL,
+  rollback_strategy TEXT NOT NULL,
+  escalation_condition TEXT NOT NULL,
+  locked_by_owner INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS integrations (
+  integration_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  auth_type TEXT NOT NULL,
+  required_env_json TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('CONNECTED','DISCONNECTED','ERROR','EXPIRED')),
+  last_tested_at TEXT,
+  last_error TEXT,
+  quota_summary_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS dead_letter_queue (
+  dlq_id TEXT PRIMARY KEY,
+  task_id TEXT,
+  agent_id TEXT NOT NULL,
+  tool_id TEXT NOT NULL,
+  error_message TEXT NOT NULL,
+  attempts INTEGER NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('OPEN','RETRIED','RESOLVED','DISCARDED')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS tool_executions (
+  exec_id TEXT PRIMARY KEY,
+  tool_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  task_id TEXT,
+  action_category TEXT,
+  policy_verdict TEXT NOT NULL,
+  status TEXT NOT NULL,
+  latency_ms INTEGER NOT NULL,
+  attempts INTEGER NOT NULL,
+  error_message TEXT,
+  created_at TEXT NOT NULL
+) STRICT;
+
 CREATE INDEX IF NOT EXISTS idx_tasks_queue_status ON tasks(status, department, updated_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_objective ON tasks(objective_id);
 CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status, created_at);
@@ -270,6 +327,10 @@ CREATE INDEX IF NOT EXISTS idx_audit_event_actor ON audit_log(event_type, actor_
 CREATE INDEX IF NOT EXISTS idx_crm_stage ON crm_leads(stage, updated_at);
 CREATE INDEX IF NOT EXISTS idx_content_status ON content_calendar(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_enabled ON scheduled_jobs(enabled, job_type);
+CREATE INDEX IF NOT EXISTS idx_policy_category ON policy_rules(action_category);
+CREATE INDEX IF NOT EXISTS idx_integrations_status ON integrations(status, category);
+CREATE INDEX IF NOT EXISTS idx_dlq_status ON dead_letter_queue(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_tool_exec_created ON tool_executions(action_category, created_at);
 `;
 
 export class SqliteStorageAdapter {
@@ -282,7 +343,49 @@ export class SqliteStorageAdapter {
     this.db = new DatabaseSync(dbPath);
     this.db.exec(SCHEMA_SQL);
     this._migrateQuotaColumns();
+    this._migrateCompanyStateToV4();
     this._cache = null;
+  }
+
+  _migrateCompanyStateToV4() {
+    const row = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'company_state'")
+      .get();
+    const ddl = String(row?.sql || '');
+    if (!ddl.includes('BETWEEN 0 AND 5')) {
+      this.db.exec(`
+        BEGIN IMMEDIATE;
+        CREATE TABLE company_state_v4 (
+          id TEXT PRIMARY KEY,
+          company_name TEXT NOT NULL,
+          autonomy_level INTEGER NOT NULL CHECK (autonomy_level BETWEEN 0 AND 5),
+          emergency_stopped INTEGER NOT NULL,
+          emergency_reason TEXT,
+          degraded_offline_mode INTEGER NOT NULL,
+          active_provider TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        ) STRICT;
+        INSERT INTO company_state_v4 (
+          id, company_name, autonomy_level, emergency_stopped, emergency_reason,
+          degraded_offline_mode, active_provider, created_at, updated_at
+        )
+        SELECT
+          id, company_name, autonomy_level, emergency_stopped, emergency_reason,
+          degraded_offline_mode, active_provider, created_at, updated_at
+        FROM company_state;
+        DROP TABLE company_state;
+        ALTER TABLE company_state_v4 RENAME TO company_state;
+        COMMIT;
+      `);
+    }
+
+    const teCols = new Set(
+      this.db.prepare('PRAGMA table_info(tool_executions)').all().map((c) => c.name),
+    );
+    if (!teCols.has('action_category')) {
+      this.db.exec('ALTER TABLE tool_executions ADD COLUMN action_category TEXT');
+    }
   }
 
   _migrateQuotaColumns() {
@@ -390,9 +493,32 @@ export class SqliteStorageAdapter {
       }
     }
 
+    const existingPolicyCats = new Set(
+      this._cache.policyRules.map((r) => r.actionCategory),
+    );
+    const existingIntegrationIds = new Set(
+      this._cache.integrations.map((i) => i.integrationId),
+    );
+    const seedPolicies = createDefaultPolicyRules();
+    const seedIntegrations = createDefaultIntegrations();
+
     for (const job of seedJobs) {
       if (!existingJobIds.has(job.jobId)) {
         await this.upsertScheduledJob(job);
+        mutated = true;
+      }
+    }
+
+    for (const rule of seedPolicies) {
+      if (!existingPolicyCats.has(rule.actionCategory)) {
+        await this.upsertPolicyRule(rule);
+        mutated = true;
+      }
+    }
+
+    for (const integration of seedIntegrations) {
+      if (!existingIntegrationIds.has(integration.integrationId)) {
+        await this.upsertIntegration(integration);
         mutated = true;
       }
     }
@@ -646,6 +772,73 @@ export class SqliteStorageAdapter {
         nextRunAt: r.next_run_at,
       }));
 
+    const policyRules = this.db
+      .prepare('SELECT * FROM policy_rules ORDER BY min_autonomy_level ASC, action_category ASC')
+      .all()
+      .map((r) => ({
+        ruleId: r.rule_id,
+        actionCategory: r.action_category,
+        minAutonomyLevel: r.min_autonomy_level,
+        autoApprove: Boolean(r.auto_approve),
+        allowedScope: JSON.parse(r.allowed_scope_json),
+        maxPerDay: r.max_per_day,
+        financialLimitInr: r.financial_limit_inr,
+        requiresVerification: Boolean(r.requires_verification),
+        rollbackStrategy: r.rollback_strategy,
+        escalationCondition: r.escalation_condition,
+        lockedByOwner: Boolean(r.locked_by_owner),
+        updatedAt: r.updated_at,
+      }));
+
+    const integrations = this.db
+      .prepare('SELECT * FROM integrations ORDER BY category ASC, integration_id ASC')
+      .all()
+      .map((r) => ({
+        integrationId: r.integration_id,
+        name: r.name,
+        category: r.category,
+        authType: r.auth_type,
+        requiredEnv: JSON.parse(r.required_env_json),
+        status: r.status,
+        lastTestedAt: r.last_tested_at,
+        lastError: r.last_error,
+        quotaSummary: JSON.parse(r.quota_summary_json),
+        updatedAt: r.updated_at,
+      }));
+
+    const deadLetterQueue = this.db
+      .prepare('SELECT * FROM dead_letter_queue ORDER BY created_at DESC')
+      .all()
+      .map((r) => ({
+        dlqId: r.dlq_id,
+        taskId: r.task_id,
+        agentId: r.agent_id,
+        toolId: r.tool_id,
+        errorMessage: r.error_message,
+        attempts: r.attempts,
+        payload: JSON.parse(r.payload_json),
+        status: r.status,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+
+    const toolExecutions = this.db
+      .prepare('SELECT * FROM tool_executions ORDER BY created_at DESC')
+      .all()
+      .map((r) => ({
+        execId: r.exec_id,
+        toolId: r.tool_id,
+        agentId: r.agent_id,
+        taskId: r.task_id,
+        actionCategory: r.action_category ?? null,
+        policyVerdict: r.policy_verdict,
+        status: r.status,
+        latencyMs: r.latency_ms,
+        attempts: r.attempts,
+        errorMessage: r.error_message,
+        createdAt: r.created_at,
+      }));
+
     const auditLog = this.db
       .prepare('SELECT * FROM audit_log ORDER BY seq ASC')
       .all()
@@ -677,6 +870,10 @@ export class SqliteStorageAdapter {
       crmLeads,
       contentCalendar,
       scheduledJobs,
+      policyRules,
+      integrations,
+      deadLetterQueue,
+      toolExecutions,
       auditLog,
     };
   }
@@ -704,6 +901,10 @@ export class SqliteStorageAdapter {
     for (const lead of next.crmLeads || []) await this.upsertCrmLead(lead);
     for (const item of next.contentCalendar || []) await this.upsertContentItem(item);
     for (const job of next.scheduledJobs || []) await this.upsertScheduledJob(job);
+    for (const rule of next.policyRules || []) await this.upsertPolicyRule(rule);
+    for (const integration of next.integrations || []) await this.upsertIntegration(integration);
+    for (const dlq of next.deadLetterQueue || []) await this.upsertDlqItem(dlq);
+    for (const exec of next.toolExecutions || []) await this.appendToolExecution(exec);
     for (const aud of next.auditLog) await this.appendAudit(aud);
     this._cache = this._loadAllFromDb();
   }
@@ -1219,6 +1420,153 @@ export class SqliteStorageAdapter {
     }
   }
 
+  async upsertPolicyRule(rule) {
+    this.db
+      .prepare(
+        `INSERT INTO policy_rules (
+          rule_id, action_category, min_autonomy_level, auto_approve,
+          allowed_scope_json, max_per_day, financial_limit_inr,
+          requires_verification, rollback_strategy, escalation_condition,
+          locked_by_owner, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(action_category) DO UPDATE SET
+          min_autonomy_level = excluded.min_autonomy_level,
+          auto_approve = excluded.auto_approve,
+          allowed_scope_json = excluded.allowed_scope_json,
+          max_per_day = excluded.max_per_day,
+          financial_limit_inr = excluded.financial_limit_inr,
+          requires_verification = excluded.requires_verification,
+          rollback_strategy = excluded.rollback_strategy,
+          escalation_condition = excluded.escalation_condition,
+          locked_by_owner = excluded.locked_by_owner,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        rule.ruleId,
+        rule.actionCategory,
+        rule.minAutonomyLevel,
+        rule.autoApprove ? 1 : 0,
+        JSON.stringify(rule.allowedScope),
+        rule.maxPerDay,
+        rule.financialLimitInr,
+        rule.requiresVerification ? 1 : 0,
+        rule.rollbackStrategy,
+        rule.escalationCondition,
+        rule.lockedByOwner ? 1 : 0,
+        rule.updatedAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.policyRules.findIndex(
+        (r) => r.actionCategory === rule.actionCategory,
+      );
+      if (idx >= 0) this._cache.policyRules[idx] = rule;
+      else this._cache.policyRules.push(rule);
+    }
+  }
+
+  async upsertIntegration(integration) {
+    this.db
+      .prepare(
+        `INSERT INTO integrations (
+          integration_id, name, category, auth_type, required_env_json,
+          status, last_tested_at, last_error, quota_summary_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(integration_id) DO UPDATE SET
+          name = excluded.name,
+          category = excluded.category,
+          auth_type = excluded.auth_type,
+          required_env_json = excluded.required_env_json,
+          status = excluded.status,
+          last_tested_at = excluded.last_tested_at,
+          last_error = excluded.last_error,
+          quota_summary_json = excluded.quota_summary_json,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        integration.integrationId,
+        integration.name,
+        integration.category,
+        integration.authType,
+        JSON.stringify(integration.requiredEnv),
+        integration.status,
+        integration.lastTestedAt,
+        integration.lastError,
+        JSON.stringify(integration.quotaSummary || {}),
+        integration.updatedAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.integrations.findIndex(
+        (i) => i.integrationId === integration.integrationId,
+      );
+      if (idx >= 0) this._cache.integrations[idx] = integration;
+      else this._cache.integrations.push(integration);
+    }
+  }
+
+  async upsertDlqItem(item) {
+    this.db
+      .prepare(
+        `INSERT INTO dead_letter_queue (
+          dlq_id, task_id, agent_id, tool_id, error_message,
+          attempts, payload_json, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(dlq_id) DO UPDATE SET
+          error_message = excluded.error_message,
+          attempts = excluded.attempts,
+          payload_json = excluded.payload_json,
+          status = excluded.status,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        item.dlqId,
+        item.taskId ?? null,
+        item.agentId,
+        item.toolId,
+        item.errorMessage,
+        item.attempts,
+        JSON.stringify(item.payload || {}),
+        item.status,
+        item.createdAt,
+        item.updatedAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.deadLetterQueue.findIndex(
+        (d) => d.dlqId === item.dlqId,
+      );
+      if (idx >= 0) this._cache.deadLetterQueue[idx] = item;
+      else this._cache.deadLetterQueue.unshift(item);
+    }
+  }
+
+  async appendToolExecution(exec) {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO tool_executions (
+          exec_id, tool_id, agent_id, task_id, action_category,
+          policy_verdict, status, latency_ms, attempts, error_message, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        exec.execId,
+        exec.toolId,
+        exec.agentId,
+        exec.taskId ?? null,
+        exec.actionCategory ?? null,
+        exec.policyVerdict,
+        exec.status,
+        exec.latencyMs,
+        exec.attempts,
+        exec.errorMessage ?? null,
+        exec.createdAt,
+      );
+    if (
+      this._cache &&
+      !this._cache.toolExecutions.some((e) => e.execId === exec.execId)
+    ) {
+      this._cache.toolExecutions.unshift(exec);
+    }
+  }
+
   async appendAudit(entry) {
     this.db
       .prepare(
@@ -1324,6 +1672,10 @@ export class SqliteStorageAdapter {
       DELETE FROM crm_leads;
       DELETE FROM content_calendar;
       DELETE FROM scheduled_jobs;
+      DELETE FROM policy_rules;
+      DELETE FROM integrations;
+      DELETE FROM dead_letter_queue;
+      DELETE FROM tool_executions;
       DELETE FROM audit_log;
       DELETE FROM agent_prompt_versions;
       DELETE FROM agents;

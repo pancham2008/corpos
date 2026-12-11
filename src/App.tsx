@@ -11,11 +11,13 @@ import {
   LayoutDashboard,
   ListChecks,
   Network,
+  Plug,
   Server,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
 import { ApprovalCenterView } from './components/ApprovalCenterView.tsx';
+import { ConnectionCenterView } from './components/ConnectionCenterView.tsx';
 import { GatewayKernelDrawer } from './components/GatewayKernelDrawer.tsx';
 import { GrowthCrmView } from './components/GrowthCrmView.tsx';
 import { MeetingsView } from './components/MeetingsView.tsx';
@@ -33,6 +35,7 @@ type TabId =
   | 'growth'
   | 'approvals'
   | 'meetings'
+  | 'connections'
   | 'security';
 
 const NAV_ITEMS: ReadonlyArray<{
@@ -85,13 +88,22 @@ const NAV_ITEMS: ReadonlyArray<{
     icon: CalendarClock,
   },
   {
+    id: 'connections',
+    label: 'Connection Center',
+    shortLabel: 'Connect',
+    title: 'Connection Center (11 Integrations)',
+    icon: Plug,
+  },
+  {
     id: 'security',
-    label: 'Security & Audit',
+    label: 'Security & Policies',
     shortLabel: 'Audit',
-    title: 'Security & SHA-256 Audit Center',
+    title: 'Security, Policies (L0–L5) & DLQ',
     icon: ShieldCheck,
   },
 ];
+
+const MOBILE_NAV_ITEMS = NAV_ITEMS.filter((item) => item.id !== 'connections');
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('overview');
@@ -103,11 +115,11 @@ export default function App() {
       <div className="flex min-h-screen items-center justify-center bg-[#090D16] p-6 text-slate-300">
         <div className="w-full max-w-sm rounded-xl border border-slate-800 bg-[#0F1624] p-6">
           <div className="text-base font-semibold text-slate-100">
-            Initializing CorpOS v3.0.0
+            Initializing CorpOS v4.0.0-stage4a
           </div>
           <p className="mt-2 text-xs text-slate-400">
             Verifying 29 signed agent manifests across 12 departments, 45 MCP
-            tool hashes, and SHA-256 audit chain...
+            tool hashes, 19 L0–L5 policy rules, and SHA-256 audit chain...
           </p>
         </div>
       </div>
@@ -116,6 +128,9 @@ export default function App() {
 
   const pendingApprovals = corp.state.approvals.filter(
     (a) => a.status === 'PENDING',
+  ).length;
+  const openDlqCount = corp.state.deadLetterQueue.filter(
+    (d) => d.status === 'OPEN' || d.status === 'RETRIED',
   ).length;
   const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
 
@@ -129,7 +144,7 @@ export default function App() {
               <span className="font-display text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap">
                 CorpOS
               </span>
-              <span className="font-mono text-[11px] text-slate-500">v3.0</span>
+              <span className="font-mono text-[11px] text-slate-500">v4.0</span>
             </div>
 
             <nav aria-label="Primary Sidebar Navigation" className="space-y-1 p-3">
@@ -159,6 +174,11 @@ export default function App() {
                     {item.id === 'approvals' && pendingApprovals > 0 && (
                       <span className="font-mono text-xs font-semibold tabular-nums text-amber-400">
                         {pendingApprovals}
+                      </span>
+                    )}
+                    {item.id === 'security' && openDlqCount > 0 && (
+                      <span className="font-mono text-xs font-semibold tabular-nums text-amber-400">
+                        {openDlqCount}
                       </span>
                     )}
                   </button>
@@ -214,8 +234,8 @@ export default function App() {
         {/* Main Viewport Column */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Compact Top Header (52px on mobile, 56px on desktop) */}
-          <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between gap-3 border-b border-slate-800 bg-[#090D16]/95 px-4 backdrop-blur-md lg:h-14 lg:px-8">
-            <div className="flex min-w-0 items-center gap-2.5">
+          <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between gap-2 border-b border-slate-800 bg-[#090D16]/95 px-3 backdrop-blur-md sm:px-4 lg:h-14 lg:px-8">
+            <div className="flex min-w-0 items-center gap-2">
               <span className="font-display text-base font-bold tracking-tight text-slate-100 whitespace-nowrap lg:hidden">
                 CorpOS
               </span>
@@ -228,12 +248,27 @@ export default function App() {
               </h1>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <PWAInstallButton />
+              <button
+                type="button"
+                onClick={() => setActiveTab('connections')}
+                aria-label="Open Connection Center"
+                title="Connection Center"
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 lg:hidden ${
+                  activeTab === 'connections'
+                    ? 'border-sky-500 bg-sky-500/10 text-sky-300'
+                    : 'border-slate-700 bg-[#0F1624] text-slate-200 hover:border-slate-600'
+                }`}
+              >
+                <Plug className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">Connections</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setGatewayDrawerOpen(true)}
                 aria-label="Open Model Gateway and Termux Kernel settings"
+                title="Model Gateway & Termux Kernel"
                 className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
                   corp.kernelStatus === 'connected'
                     ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
@@ -245,9 +280,6 @@ export default function App() {
                   {corp.kernelStatus === 'connected'
                     ? 'Kernel Live'
                     : 'Gateway / Kernel'}
-                </span>
-                <span className="sm:hidden">
-                  {corp.kernelStatus === 'connected' ? 'Live' : 'Gateway'}
                 </span>
               </button>
               <button
@@ -363,15 +395,29 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'connections' && (
+              <ConnectionCenterView
+                connections={corp.connections}
+                busy={corp.busy}
+                onTestConnection={corp.testConnection}
+              />
+            )}
+
             {activeTab === 'security' && (
               <SecurityAuditView
                 state={corp.state}
                 chainStatus={corp.chainStatus}
                 owaspMatrix={corp.owaspMatrix}
                 tamperSimulated={corp.tamperSimulated}
+                busy={corp.busy}
+                isSandbox={corp.kernelStatus !== 'connected'}
                 onVerifyChain={corp.verifyAuditNow}
                 onSimulateTamperToggle={corp.simulateAuditTamperToggle}
                 onRunSecretScanner={corp.runSecretScanner}
+                onUpdatePolicyRule={corp.updatePolicyRule}
+                onRetryDlqItem={corp.retryDlqItem}
+                onDiscardDlqItem={corp.discardDlqItem}
+                onSimulateDlqFailure={corp.simulateDlqFailure}
               />
             )}
           </main>
@@ -399,7 +445,7 @@ export default function App() {
         className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-800 bg-[#0B111D]/95 backdrop-blur-md pb-safe lg:hidden"
       >
         <div className="grid h-[60px] grid-cols-7 items-center">
-          {NAV_ITEMS.map((item) => {
+          {MOBILE_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (

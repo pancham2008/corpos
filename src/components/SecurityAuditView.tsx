@@ -7,21 +7,33 @@ import {
   ShieldCheck,
   ShieldX,
 } from 'lucide-react';
+import type { PolicyRulePatch } from '../core/policyEngine.ts';
 import type {
   AuditChainVerification,
   OwaspControlStatus,
   PersistedCorpState,
+  PolicyActionCategory,
   SecretScanResult,
 } from '../core/types.ts';
+import { PoliciesDlqPanel } from './PoliciesDlqPanel.tsx';
 
 interface SecurityAuditViewProps {
   state: PersistedCorpState;
   chainStatus: AuditChainVerification;
   owaspMatrix: OwaspControlStatus[];
   tamperSimulated: boolean;
+  busy: boolean;
+  isSandbox: boolean;
   onVerifyChain: () => Promise<AuditChainVerification | null>;
   onSimulateTamperToggle: () => Promise<void>;
   onRunSecretScanner: (payload: string) => SecretScanResult;
+  onUpdatePolicyRule: (
+    category: PolicyActionCategory,
+    patch: PolicyRulePatch,
+  ) => Promise<void>;
+  onRetryDlqItem: (dlqId: string) => Promise<void>;
+  onDiscardDlqItem: (dlqId: string, reason?: string) => Promise<void>;
+  onSimulateDlqFailure: () => Promise<void>;
 }
 
 const SAMPLE_LEAK_PAYLOAD =
@@ -32,10 +44,17 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
   chainStatus,
   owaspMatrix,
   tamperSimulated,
+  busy,
+  isSandbox,
   onVerifyChain,
   onSimulateTamperToggle,
   onRunSecretScanner,
+  onUpdatePolicyRule,
+  onRetryDlqItem,
+  onDiscardDlqItem,
+  onSimulateDlqFailure,
 }) => {
+  const [subTab, setSubTab] = useState<'owasp' | 'policies'>('owasp');
   const [dlpInput, setDlpInput] = useState(SAMPLE_LEAK_PAYLOAD);
   const [dlpResult, setDlpResult] = useState<SecretScanResult | null>(() =>
     onRunSecretScanner(SAMPLE_LEAK_PAYLOAD),
@@ -43,6 +62,10 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
   const [eventFilter, setEventFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [verifiedTimestamp, setVerifiedTimestamp] = useState<string | null>(null);
+
+  const openDlqCount = state.deadLetterQueue.filter(
+    (d) => d.status === 'OPEN' || d.status === 'RETRIED',
+  ).length;
 
   const handleVerifyClick = async () => {
     await onVerifyChain();
@@ -80,8 +103,59 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
 
   return (
     <div className="space-y-8">
-      {/* SHA-256 Audit Chain Verifier + Live Pre-Model Secret Scanner */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {/* Sub-navigation: OWASP & Audit vs Policies (19) & DLQ */}
+      <div
+        role="tablist"
+        aria-label="Security & Governance Sections"
+        className="flex flex-wrap gap-2 border-b border-slate-800 pb-4"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'owasp'}
+          onClick={() => setSubTab('owasp')}
+          className={`min-h-[40px] rounded-lg border px-4 py-2 text-xs font-semibold whitespace-nowrap ${
+            subTab === 'owasp'
+              ? 'border-sky-500 bg-sky-500/10 text-sky-300'
+              : 'border-slate-800 bg-[#0F1624] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+          }`}
+        >
+          OWASP ASI01–ASI10 &amp; Audit Chain
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'policies'}
+          onClick={() => setSubTab('policies')}
+          className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold whitespace-nowrap ${
+            subTab === 'policies'
+              ? 'border-sky-500 bg-sky-500/10 text-sky-300'
+              : 'border-slate-800 bg-[#0F1624] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+          }`}
+        >
+          <span>Governance Policies ({state.policyRules.length}) &amp; DLQ</span>
+          {openDlqCount > 0 && (
+            <span className="font-mono text-[11px] font-bold tabular-nums text-amber-400">
+              {openDlqCount} open
+            </span>
+          )}
+        </button>
+      </div>
+
+      {subTab === 'policies' ? (
+        <PoliciesDlqPanel
+          state={state}
+          busy={busy}
+          isSandbox={isSandbox}
+          onUpdatePolicyRule={onUpdatePolicyRule}
+          onRetryDlqItem={onRetryDlqItem}
+          onDiscardDlqItem={onDiscardDlqItem}
+          onSimulateDlqFailure={onSimulateDlqFailure}
+        />
+      ) : (
+        <>
+          {/* SHA-256 Audit Chain Verifier + Live Pre-Model Secret Scanner */}
+          <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* SHA-256 Chain Verifier */}
         <div className="rounded-xl border border-slate-800 bg-[#0F1624] p-6 lg:col-span-5">
           <div className="flex items-start justify-between gap-3">
@@ -434,6 +508,8 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
           </table>
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 };

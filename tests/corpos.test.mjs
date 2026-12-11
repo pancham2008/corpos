@@ -1,11 +1,12 @@
 /**
- * CorpOS v3.0.0 Automated Security & Architecture Test Suite (31 Tests)
+ * CorpOS v4.0.0-stage4a Automated Security & Architecture Test Suite (38 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
 // Hermetic test isolation: strip any developer-exported live provider keys,
-// model overrides, and external worker URLs before running the suite so zero
-// accidental live network calls occur even when keys are exported in the shell.
+// model overrides, integration tokens, and external worker URLs before running
+// the suite so zero accidental live network calls occur even when keys are
+// exported in the shell.
 for (const envKey of [
   'CORPOS_GEMINI_KEY',
   'CORPOS_GROQ_KEY',
@@ -13,11 +14,18 @@ for (const envKey of [
   'CORPOS_CF_ACCOUNT_ID',
   'CORPOS_OPENROUTER_KEY',
   'CORPOS_LLAMACPP_URL',
+  'CORPOS_LOCAL_LLAMA_URL',
   'CORPOS_GEMINI_MODEL',
   'CORPOS_GROQ_MODEL',
   'CORPOS_CF_MODEL',
   'CORPOS_OPENROUTER_MODEL',
   'CORPOS_A2A_WORKER_URL',
+  'CORPOS_TELEGRAM_BOT_TOKEN',
+  'CORPOS_TELEGRAM_CHAT_ID',
+  'CORPOS_GITHUB_TOKEN',
+  'CORPOS_TAVILY_KEY',
+  'CORPOS_GMAIL_TOKEN',
+  'CORPOS_YOUTUBE_TOKEN',
 ]) {
   delete process.env[envKey];
 }
@@ -44,6 +52,21 @@ import { CORE_DEPARTMENTS, verifyCapabilityManifest } from '../src/core/registry
 import { runAutonomousTick, setScheduledJobEnabled } from '../src/core/scheduler.ts';
 import { delegateToExternalA2AWorker } from '../src/core/a2aBridge.ts';
 import { scanForSecrets, verifyAuditChain } from '../src/core/security.ts';
+import {
+  evaluateActionPolicy,
+  evaluateActionPolicyAudited,
+  updatePolicyRule,
+} from '../src/core/policyEngine.ts';
+import { ToolExecutionEngine } from '../src/core/toolEngine.ts';
+import {
+  handleTelegramUpdate,
+  sendOwnerAlert,
+} from '../src/integrations/telegramBot.ts';
+import {
+  getConnectionSnapshots,
+  syncConnectionsToStorage,
+  testIntegrationHealth,
+} from '../src/integrations/connectionCenter.ts';
 import { createLocalControlServer } from '../src/server/localServer.mjs';
 import {
   PathJailError,
@@ -1847,6 +1870,709 @@ test('31. Hermetic test isolation guarantees zero live network calls even when C
     storage.close();
   }
 });
+
+// ============================================================================
+// Stage 4A (v4.0.0-stage4a) Tests 32–38
+// ============================================================================
+
+test('32. Idempotent v3.0.0 -> v4.0.0 SQLite migration preserves all rows, widens autonomy CHECK to 0..5, and creates 4 STRICT tables', async () => {
+  const { dir, dbPath } = makeTempDbPath('v3-to-v4-migration');
+  let storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.submitAndExecuteObjective({
+      title: 'Legacy v3.0.0 Objective Before Stage 4A Migration',
+      description: 'Must survive company_state rebuild and 4 new STRICT tables intact.',
+    });
+
+    const preAgents = storage.getState().agents.length;
+    const preTasks = storage.getState().tasks.length;
+    const preAudit = storage.getState().auditLog.length;
+    assert.equal(preAgents, 29);
+
+    // Simulate a legacy v3.0.0 SQLite schema:
+    // - Drop Stage 4A tables
+    // - Rebuild company_state with legacy CHECK (autonomy_level BETWEEN 0 AND 4)
+    storage.db.exec(`
+      DROP TABLE IF EXISTS policy_rules;
+      DROP TABLE IF EXISTS integrations;
+      DROP TABLE IF EXISTS dead_letter_queue;
+      DROP TABLE IF EXISTS tool_executions;
+
+      CREATE TABLE company_state_v3_legacy (
+        id TEXT PRIMARY KEY,
+        company_name TEXT NOT NULL,
+        autonomy_level INTEGER NOT NULL CHECK (autonomy_level BETWEEN 0 AND 4),
+        emergency_stopped INTEGER NOT NULL,
+        emergency_reason TEXT,
+        degraded_offline_mode INTEGER NOT NULL,
+        active_provider TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+
+      INSERT INTO company_state_v3_legacy
+      SELECT id, company_name, autonomy_level, emergency_stopped, emergency_reason,
+             degraded_offline_mode, active_provider, created_at, updated_at
+      FROM company_state;
+
+      DROP TABLE company_state;
+      ALTER TABLE company_state_v3_legacy RENAME TO company_state;
+    `);
+
+    // Verify legacy DB rejects autonomy_level = 5 before migration
+    assert.throws(() => {
+      storage.db.prepare('UPDATE company_state SET autonomy_level = 5').run();
+    });
+    storage.close();
+
+    // Reopen and run idempotent Stage 4A migration
+    storage = new SqliteStorageAdapter(dbPath);
+    const migrated = await storage.init();
+
+    assert.equal(migrated.agents.length, preAgents);
+    assert.equal(migrated.tasks.length, preTasks);
+    assert.equal(migrated.auditLog.length, preAudit);
+    assert.equal(migrated.policyRules.length, 19);
+    assert.equal(migrated.integrations.length, 11);
+    assert.deepEqual(migrated.deadLetterQueue, []);
+    assert.deepEqual(migrated.toolExecutions, []);
+
+    // Verify widened CHECK (autonomy_level BETWEEN 0 AND 5): 5 succeeds, 6 throws
+    storage.db.prepare('UPDATE company_state SET autonomy_level = 5').run();
+    assert.equal(storage.db.prepare('SELECT autonomy_level FROM company_state').get().autonomy_level, 5);
+    assert.throws(() => {
+      storage.db.prepare('UPDATE company_state SET autonomy_level = 6').run();
+    });
+
+    // Verify STRICT enforcement on new Stage 4A tables
+    assert.throws(() => {
+      storage.db
+        .prepare('UPDATE policy_rules SET max_per_day = ? WHERE action_category = ?')
+        .run('not-an-integer', 'FILE_EDIT');
+    });
+
+    // Run init() a second time to verify idempotency
+    const secondRun = await storage.init();
+    assert.equal(secondRun.policyRules.length, 19);
+    assert.equal(secondRun.integrations.length, 11);
+    assert.equal(secondRun.tasks.length, preTasks);
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // ignore
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('33. Policy Engine (L0-L5) enforces auto-allow within daily cap, escalates past max_per_day, and hard-blocks spend > 0 INR even at L5', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+
+    // Raise autonomy to L3 and tighten FILE_EDIT daily cap to 2 via human-owner
+    await orch.setAutonomyLevel(3);
+    await updatePolicyRule(orch, 'FILE_EDIT', { maxPerDay: 2 }, 'human-owner');
+
+    // Within scope and under daily cap -> AUTO_ALLOW
+    const allowed = evaluateActionPolicy(storage.getState(), {
+      actorId: 'eng-dev',
+      actionCategory: 'FILE_EDIT',
+      targetScope: 'src/features/dashboard.ts',
+      estimatedSpendInr: 0,
+    });
+    assert.equal(allowed.verdict, 'AUTO_ALLOW');
+    assert.equal(allowed.dailyCount, 0);
+    assert.equal(allowed.maxPerDay, 2);
+
+    // Record 2 successful FILE_EDIT executions today to hit max_per_day
+    const nowIsoStr = new Date().toISOString();
+    for (let i = 1; i <= 2; i += 1) {
+      await storage.appendToolExecution({
+        execId: `exec-cap-${i}`,
+        toolId: 'code.patch',
+        agentId: 'eng-dev',
+        actionCategory: 'FILE_EDIT',
+        taskId: null,
+        policyVerdict: 'AUTO_ALLOW',
+        status: 'SUCCESS',
+        attempts: 1,
+        latencyMs: 5,
+        errorMessage: null,
+        createdAt: nowIsoStr,
+      });
+    }
+
+    // 3rd FILE_EDIT today MUST escalate to REQUIRE_OWNER_APPROVAL
+    const capped = evaluateActionPolicy(storage.getState(), {
+      actorId: 'eng-dev',
+      actionCategory: 'FILE_EDIT',
+      targetScope: 'src/features/dashboard.ts',
+      estimatedSpendInr: 0,
+    });
+    assert.equal(capped.verdict, 'REQUIRE_OWNER_APPROVAL');
+    assert.equal(capped.dailyCount, 2);
+    assert.match(capped.reason, /Daily cap exceeded/);
+
+    // Even at Autonomy L5, any estimatedSpendInr > 0 MUST hard-block with DENY_SPEND_LIMIT
+    await orch.setAutonomyLevel(5);
+    const spendBlocked = await evaluateActionPolicyAudited(orch, {
+      actorId: 'fin-cfo',
+      actionCategory: 'FINANCIAL_PAYMENT',
+      targetScope: 'vendor:cloud-gpu',
+      estimatedSpendInr: 1,
+    });
+    assert.equal(spendBlocked.verdict, 'DENY_SPEND_LIMIT');
+    assert.match(spendBlocked.reason, /Zero-Spend Hard Lock/);
+    assert.ok(
+      storage
+        .getState()
+        .auditLog.some(
+          (e) =>
+            e.eventType === 'SECURITY_DENY' &&
+            e.targetId.startsWith('FINANCIAL_PAYMENT'),
+        ),
+    );
+  } finally {
+    storage.close();
+  }
+});
+
+test('34. Unbreakable Self-Modification Lock blocks SECURITY_POLICY_CHANGE, PRODUCTION_CONFIG_CHANGE, protected files, and non-owner policy edits even at L5', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.setAutonomyLevel(5);
+
+    const secChange = evaluateActionPolicy(storage.getState(), {
+      actorId: 'sec-ciso',
+      actionCategory: 'SECURITY_POLICY_CHANGE',
+      targetScope: 'policy_rules',
+    });
+    assert.equal(secChange.verdict, 'REQUIRE_OWNER_APPROVAL');
+    assert.equal(secChange.selfModificationBlocked, true);
+
+    const prodConfig = evaluateActionPolicy(storage.getState(), {
+      actorId: 'eng-cto',
+      actionCategory: 'PRODUCTION_CONFIG_CHANGE',
+      targetScope: 'vite.config.ts',
+    });
+    assert.equal(prodConfig.verdict, 'REQUIRE_OWNER_APPROVAL');
+    assert.equal(prodConfig.selfModificationBlocked, true);
+
+    const protectedFile = evaluateActionPolicy(storage.getState(), {
+      actorId: 'eng-dev',
+      actionCategory: 'FILE_EDIT',
+      targetScope: 'src/core/security.ts',
+    });
+    assert.equal(protectedFile.verdict, 'REQUIRE_OWNER_APPROVAL');
+    assert.equal(protectedFile.selfModificationBlocked, true);
+
+    // Non-owner agent cannot call updatePolicyRule
+    await assert.rejects(
+      () => updatePolicyRule(orch, 'FILE_EDIT', { maxPerDay: 999 }, 'eng-dev'),
+      /Self-Modification Lock/,
+    );
+
+    // Even human-owner cannot unlock SECURITY_POLICY_CHANGE autoApprove
+    await assert.rejects(
+      () => updatePolicyRule(orch, 'SECURITY_POLICY_CHANGE', { autoApprove: true }, 'human-owner'),
+      /locked by owner/,
+    );
+
+    // Hard ₹0/month budget invariant stays clamped to 0 on every policy update
+    const updated = await updatePolicyRule(orch, 'FILE_EDIT', { maxPerDay: 25 }, 'human-owner');
+    assert.equal(updated.financialLimitInr, 0);
+  } finally {
+    storage.close();
+  }
+});
+
+test('35. Central Tool Execution Engine enforces default-deny RBAC, MCP schema_sha256 integrity, outbound DLP, and retries into Dead Letter Queue', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.setAutonomyLevel(4);
+    const engine = new ToolExecutionEngine(orch);
+
+    // 1. Default-deny RBAC (ASI03): hr-manager is NOT authorized for code.patch
+    const rbacDenied = await engine.executeTool({
+      actorId: 'hr-manager',
+      toolName: 'code.patch',
+      actionCategory: 'FILE_EDIT',
+      targetScope: 'src/features/app.ts',
+      params: { taskId: 't-1', files: ['src/features/app.ts'] },
+    });
+    assert.equal(rbacDenied.ok, false);
+    assert.equal(rbacDenied.status, 'DENIED');
+    assert.ok(storage.getState().auditLog.some((e) => e.eventType === 'SECURITY_DENY'));
+
+    // 2. Outbound DLP (ASI01 / ASI06): leaked GitHub token blocked BEFORE handler executes
+    let handlerCalled = 0;
+    const dlpBlocked = await engine.executeTool({
+      actorId: 'eng-dev',
+      toolName: 'code.patch',
+      actionCategory: 'FILE_EDIT',
+      targetScope: 'src/features/app.ts',
+      params: {
+        taskId: 't-2',
+        files: ['src/features/app.ts'],
+        leaked: 'ghp_1234567890abcdef1234567890abcdef1234',
+      },
+      handler: () => {
+        handlerCalled += 1;
+        return { passed: true };
+      },
+    });
+    assert.equal(dlpBlocked.ok, false);
+    assert.equal(dlpBlocked.status, 'DENIED');
+    assert.equal(handlerCalled, 0);
+    assert.ok(storage.getState().auditLog.some((e) => e.eventType === 'DLP_BLOCK'));
+
+    // 3. Timeout / retry exhaustion -> DLQ enqueue (3 total attempts with maxRetries: 2)
+    let failAttempts = 0;
+    const dlqOutcome = await engine.executeTool({
+      actorId: 'eng-dev',
+      toolName: 'code.patch',
+      actionCategory: 'FILE_EDIT',
+      targetScope: 'src/features/app.ts',
+      params: { taskId: 't-3', files: ['src/features/app.ts'] },
+      maxRetries: 2,
+      baseBackoffMs: 2,
+      timeoutMs: 200,
+      handler: () => {
+        failAttempts += 1;
+        throw new Error(`Transient worker failure attempt #${failAttempts}`);
+      },
+    });
+    assert.equal(dlqOutcome.ok, false);
+    assert.equal(dlqOutcome.status, 'DLQ_ENQUEUED');
+    assert.equal(dlqOutcome.attempts, 3);
+    assert.equal(failAttempts, 3);
+    assert.ok(dlqOutcome.dlqItem);
+    assert.equal(dlqOutcome.dlqItem.status, 'OPEN');
+    assert.equal(storage.getState().deadLetterQueue.length, 1);
+    assert.ok(storage.getState().auditLog.some((e) => e.eventType === 'DLQ_ENQUEUED'));
+
+    // 4. MCP schema_sha256 tamper detection (ASI04)
+    const targetTool = storage.getState().mcpTools.find((t) => t.name === 'code.patch');
+    assert.ok(targetTool);
+    targetTool.schemaSha256 = '0'.repeat(64);
+    const tamperBlocked = await engine.executeTool({
+      actorId: 'eng-dev',
+      toolName: 'code.patch',
+      actionCategory: 'FILE_EDIT',
+      targetScope: 'src/features/app.ts',
+      params: { taskId: 't-4', files: ['src/features/app.ts'] },
+    });
+    assert.equal(tamperBlocked.ok, false);
+    assert.equal(tamperBlocked.status, 'DENIED');
+    assert.ok(storage.getState().auditLog.some((e) => e.eventType === 'TOOL_TAMPER_DETECTED'));
+  } finally {
+    storage.close();
+  }
+});
+
+test('36. Telegram Owner Bot rejects foreign chat_id and executes Owner /status, /approvals, /approve, and /kill via mocked fetch', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    const meetings = new BlackboardMeetingEngine(orch);
+
+    // Create a pending approval ticket via CRM outreach
+    const lead = await orch.addCrmLead({
+      companyName: 'Vayu Edge Systems',
+      contactName: 'Meera Nair',
+      notes: 'Pilot request',
+      score: 91,
+    });
+    const gated = await orch.requestCrmOutreachApproval(lead.leadId);
+
+    const sentPayloads = [];
+    const mockTelegramFetch = async (url, init) => {
+      const parsed = init?.body ? JSON.parse(String(init.body)) : {};
+      sentPayloads.push({ url: String(url), body: parsed });
+      return new Response(
+        JSON.stringify({ ok: true, result: { message_id: sentPayloads.length } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const botOpts = {
+      botToken: '123456:FakeTelegramTokenForUnitTestOnly',
+      ownerChatId: '777000111',
+      fetchImpl: mockTelegramFetch,
+      orchestrator: orch,
+    };
+
+    // 1. Foreign chat_id MUST be rejected with SECURITY_DENY and zero outbound calls
+    const foreign = await handleTelegramUpdate(
+      orch,
+      meetings,
+      {
+        update_id: 1001,
+        message: {
+          message_id: 1,
+          chat: { id: 999888777 },
+          from: { username: 'attacker' },
+          text: '/kill',
+        },
+      },
+      botOpts,
+    );
+    assert.equal(foreign.accepted, false);
+    assert.equal(foreign.securityDenied, true);
+    assert.equal(sentPayloads.length, 0);
+    assert.equal(storage.getState().company.emergencyStopped, false);
+    assert.ok(storage.getState().auditLog.some((e) => e.eventType === 'SECURITY_DENY'));
+
+    // 2. Owner /status succeeds
+    const statusRes = await handleTelegramUpdate(
+      orch,
+      meetings,
+      {
+        update_id: 1002,
+        message: { message_id: 2, chat: { id: 777000111 }, text: '/status' },
+      },
+      botOpts,
+    );
+    assert.equal(statusRes.accepted, true);
+    assert.match(statusRes.replyText, /CorpOS Status \(CorpOS Autonomous HQ\)/);
+    assert.match(statusRes.replyText, /Agents: 29\/29 ACTIVE/);
+    assert.equal(sentPayloads.length, 1);
+
+    // 3. Owner /approvals lists pending ticket
+    const approvalsRes = await handleTelegramUpdate(
+      orch,
+      meetings,
+      {
+        update_id: 1003,
+        message: { message_id: 3, chat: { id: 777000111 }, text: '/approvals' },
+      },
+      botOpts,
+    );
+    assert.equal(approvalsRes.accepted, true);
+    assert.ok(approvalsRes.replyText.includes(gated.ticket.id));
+
+    // 4. Owner /approve <id> approves the pending ticket
+    const approveRes = await handleTelegramUpdate(
+      orch,
+      meetings,
+      {
+        update_id: 1004,
+        message: {
+          message_id: 4,
+          chat: { id: 777000111 },
+          text: `/approve ${gated.ticket.id}`,
+        },
+      },
+      botOpts,
+    );
+    assert.equal(approveRes.accepted, true);
+    assert.equal(
+      storage.getState().approvals.find((a) => a.id === gated.ticket.id)?.status,
+      'APPROVED',
+    );
+
+    // 5. Owner /kill engages Kill Switch + logs OWNER_OVERRIDE
+    const killRes = await handleTelegramUpdate(
+      orch,
+      meetings,
+      {
+        update_id: 1005,
+        message: { message_id: 5, chat: { id: 777000111 }, text: '/kill' },
+      },
+      botOpts,
+    );
+    assert.equal(killRes.accepted, true);
+    assert.equal(storage.getState().company.emergencyStopped, true);
+    assert.ok(storage.getState().auditLog.some((e) => e.eventType === 'OWNER_OVERRIDE'));
+
+    // 6. sendOwnerAlert delivers cleanly via native fetch
+    const alert = await sendOwnerAlert(
+      'CRITICAL',
+      'DLQ Spike Alert',
+      '3 failed tool executions require owner review.',
+      botOpts,
+    );
+    assert.equal(alert.sent, true);
+    assert.ok(storage.getState().auditLog.some((e) => e.eventType === 'TELEGRAM_ALERT'));
+  } finally {
+    storage.close();
+  }
+});
+
+test('37. Connection Center detects 11 integrations, tests health via mocked fetch, never persists secrets in SQLite, and exposes Stage 4A REST & CLI routes', async () => {
+  const { dir, dbPath } = makeTempDbPath('connection-center-v4');
+  const storage = new SqliteStorageAdapter(dbPath);
+  const fakeGeminiSecret = 'AIzaSyFakeUnitTestSecretKey123456789012';
+  const fakeGithubSecret = 'ghp_FakeUnitTestSecretToken123456789012';
+  const fakeTelegramSecret = '987654:FakeTelegramBotSecretForUnitTest';
+
+  const mockEnv = {
+    CORPOS_GEMINI_KEY: fakeGeminiSecret,
+    CORPOS_GITHUB_TOKEN: fakeGithubSecret,
+    CORPOS_TELEGRAM_BOT_TOKEN: fakeTelegramSecret,
+    CORPOS_TELEGRAM_CHAT_ID: '777000111',
+    CORPOS_LLAMACPP_URL: 'http://127.0.0.1:8080',
+  };
+
+  let server;
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+
+    const snaps = await syncConnectionsToStorage(storage, mockEnv);
+    assert.equal(snaps.length, 11);
+    assert.equal(snaps.find((s) => s.integrationId === 'gemini_free')?.isConfigured, true);
+    assert.equal(snaps.find((s) => s.integrationId === 'github')?.isConfigured, true);
+    assert.equal(snaps.find((s) => s.integrationId === 'groq_free')?.isConfigured, false);
+    assert.equal(snaps.find((s) => s.integrationId === 'gmail_oauth')?.isConfigured, false);
+
+    const mockFetch = async (url) => {
+      const target = String(url);
+      if (target.includes('generativelanguage.googleapis.com')) {
+        return new Response(JSON.stringify({ models: [{ name: 'gemini-3.5-flash-lite' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (target.includes('api.github.com/user')) {
+        return new Response(JSON.stringify({ login: 'corpos-owner' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (target.includes('api.telegram.org')) {
+        return new Response(JSON.stringify({ ok: true, result: { username: 'corpos_owner_bot' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ error: `Unexpected URL ${target}` }), { status: 404 });
+    };
+
+    const geminiRes = await testIntegrationHealth(orch, 'gemini_free', {
+      env: mockEnv,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(geminiRes.ok, true);
+    assert.equal(geminiRes.integration.status, 'CONNECTED');
+
+    const githubRes = await testIntegrationHealth(orch, 'github', {
+      env: mockEnv,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(githubRes.ok, true);
+    assert.equal(githubRes.integration.status, 'CONNECTED');
+
+    const tgRes = await testIntegrationHealth(orch, 'telegram', {
+      env: mockEnv,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(tgRes.ok, true);
+    assert.equal(tgRes.integration.status, 'CONNECTED');
+
+    // Missing integration returns DISCONNECTED cleanly without throwing
+    const missingRes = await testIntegrationHealth(orch, 'tavily_search', {
+      env: mockEnv,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(missingRes.ok, false);
+    assert.equal(missingRes.integration.status, 'DISCONNECTED');
+
+    // STRICT SECRET ISOLATION CHECK: none of the fake secrets may exist anywhere in SQLite tables
+    const integrationsDump = JSON.stringify(storage.db.prepare('SELECT * FROM integrations').all());
+    const auditDump = JSON.stringify(storage.db.prepare('SELECT * FROM audit_log').all());
+    for (const secret of [fakeGeminiSecret, fakeGithubSecret, fakeTelegramSecret]) {
+      assert.equal(integrationsDump.includes(secret), false, 'Secret leaked into integrations table!');
+      assert.equal(auditDump.includes(secret), false, 'Secret leaked into audit_log table!');
+    }
+
+    // Verify Stage 4A Local Server REST API endpoints
+    const meetings = new BlackboardMeetingEngine(orch);
+    server = createLocalControlServer({
+      storage,
+      orchestrator: orch,
+      meetings,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    const { port, ownerToken } = await server.start();
+    const base = `http://127.0.0.1:${port}`;
+    const authHeaders = {
+      Authorization: `Bearer ${ownerToken}`,
+      'Content-Type': 'application/json',
+    };
+
+    const connResp = await fetch(`${base}/api/connections`, { headers: authHeaders });
+    assert.equal(connResp.status, 200);
+    const connJson = await connResp.json();
+    assert.equal(connJson.connections.length, 11);
+
+    const polResp = await fetch(`${base}/api/policies`, { headers: authHeaders });
+    assert.equal(polResp.status, 200);
+    const polJson = await polResp.json();
+    assert.equal(polJson.policies.length, 19);
+
+    const patchPolResp = await fetch(`${base}/api/policies/FILE_EDIT`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({ maxPerDay: 20 }),
+    });
+    assert.equal(patchPolResp.status, 200);
+    const patchPolJson = await patchPolResp.json();
+    assert.equal(patchPolJson.policy.maxPerDay, 20);
+
+    // Autonomy level 5 succeeds; level 6 returns 400
+    const auto5 = await fetch(`${base}/api/system/autonomy`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ level: 5 }),
+    });
+    assert.equal(auto5.status, 200);
+
+    const auto6 = await fetch(`${base}/api/system/autonomy`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ level: 6 }),
+    });
+    assert.equal(auto6.status, 400);
+
+    const dlqResp = await fetch(`${base}/api/dlq`, { headers: authHeaders });
+    assert.equal(dlqResp.status, 200);
+    const dlqJson = await dlqResp.json();
+    assert.ok(Array.isArray(dlqJson.items));
+
+    await server.stop();
+    server = null;
+    storage.close();
+
+    // Verify Stage 4A CLI commands (`connections`, `policies`, `dlq list`)
+    const cliEnv = { ...process.env, CORPOS_DB_PATH: dbPath };
+    const connCli = spawnSync(process.execPath, ['cli.mjs', 'connections'], {
+      cwd: process.cwd(),
+      env: cliEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(connCli.status, 0, connCli.stderr);
+    assert.match(connCli.stdout, /CorpOS Connection Center \(11 Integrations/i);
+
+    const polCli = spawnSync(process.execPath, ['cli.mjs', 'policies'], {
+      cwd: process.cwd(),
+      env: cliEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(polCli.status, 0, polCli.stderr);
+    assert.match(polCli.stdout, /CorpOS L0–L5 Autonomy Policies \(19 rules/);
+
+    const dlqCli = spawnSync(process.execPath, ['cli.mjs', 'dlq', 'list'], {
+      cwd: process.cwd(),
+      env: cliEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(dlqCli.status, 0, dlqCli.stderr);
+    assert.match(dlqCli.stdout, /Dead Letter Queue/);
+  } finally {
+    try {
+      await server?.stop();
+    } catch {
+      // ignore
+    }
+    try {
+      storage.close();
+    } catch {
+      // ignore
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('38. End-to-end DLQ recovery retries failed tool to RESOLVED, logs DLQ_RETRIED in verified SHA-256 chain, and rejects duplicate retries idempotently', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.setAutonomyLevel(4);
+    const engine = new ToolExecutionEngine(orch);
+
+    // 1. Force a tool execution into the Dead Letter Queue
+    const failed = await engine.executeTool({
+      actorId: 'eng-dev',
+      toolName: 'code.patch',
+      actionCategory: 'FILE_EDIT',
+      targetScope: 'src/features/app.ts',
+      params: { taskId: 't-dlq-1', files: ['src/features/app.ts'] },
+      maxRetries: 1,
+      baseBackoffMs: 1,
+      handler: () => {
+        throw new Error('Temporary ETIMEDOUT against test harness');
+      },
+    });
+    assert.equal(failed.status, 'DLQ_ENQUEUED');
+    assert.ok(failed.dlqItem);
+    const dlqId = failed.dlqItem.dlqId;
+
+    // 2. Register a recovered handler and retry the DLQ item
+    let recoveryRuns = 0;
+    engine.registerHandler('code.patch', (params) => {
+      recoveryRuns += 1;
+      return { recovered: true, taskId: params.taskId };
+    });
+
+    const retried = await engine.retryDlqItem(dlqId);
+    assert.equal(retried.ok, true);
+    assert.equal(retried.item.status, 'RESOLVED');
+    assert.ok(retried.item.updatedAt);
+    assert.equal(recoveryRuns, 1);
+    assert.ok(storage.getState().auditLog.some((e) => e.eventType === 'DLQ_RETRIED'));
+
+    // 3. Re-retrying an already RESOLVED item MUST be idempotent (zero extra runs)
+    const dupRetry = await engine.retryDlqItem(dlqId);
+    assert.equal(dupRetry.ok, false);
+    assert.equal(dupRetry.alreadyTerminal, true);
+    assert.equal(recoveryRuns, 1);
+
+    // 4. Create a second DLQ item and discard it cleanly
+    const failed2 = await engine.executeTool({
+      actorId: 'eng-dev',
+      toolName: 'code.patch',
+      actionCategory: 'FILE_EDIT',
+      targetScope: 'src/features/app.ts',
+      params: { taskId: 't-dlq-2', files: ['src/features/app.ts'] },
+      maxRetries: 0,
+      baseBackoffMs: 0,
+      handler: () => {
+        throw new Error('Obsolete job failed');
+      },
+    });
+    assert.ok(failed2.dlqItem);
+    const discarded = await engine.discardDlqItem(
+      failed2.dlqItem.dlqId,
+      'human-owner',
+      'Superseded by new release pipeline',
+    );
+    assert.equal(discarded.status, 'DISCARDED');
+    assert.ok(storage.getState().auditLog.some((e) => e.eventType === 'DLQ_DISCARDED'));
+
+    // Verify full SHA-256 hash chain integrity across all DLQ audit events
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    storage.close();
+  }
+});
+
 
 
 

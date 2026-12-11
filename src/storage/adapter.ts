@@ -1,5 +1,5 @@
 /**
- * CorpOS v3.0.0 Storage Adapter Interface + Isomorphic In-Memory Reference Implementation.
+ * CorpOS v4.0.0-stage4a Storage Adapter Interface + Isomorphic In-Memory Reference Implementation.
  * BrowserAdapter (IndexedDB/localStorage) and SqliteAdapter (Node 24 node:sqlite)
  * both conform to this exact contract.
  */
@@ -16,16 +16,20 @@ import type {
   CompanyState,
   ContentCalendarItem,
   CrmLead,
+  DeadLetterItem,
+  IntegrationRecord,
   McpTool,
   Meeting,
   MemoryEntry,
   ObjectiveSpec,
   PersistedCorpState,
+  PolicyRule,
   PromptVersion,
   ProviderId,
   QuotaRecord,
   ScheduledJob,
   Task,
+  ToolExecutionRecord,
 } from '../core/types.ts';
 
 export const PROVIDER_DAILY_LIMITS: Record<
@@ -213,6 +217,414 @@ export function createDefaultContentCalendar(timestamp = nowIso()): ContentCalen
   ];
 }
 
+export function createDefaultPolicyRules(timestamp = nowIso()): PolicyRule[] {
+  return [
+    {
+      ruleId: 'pol-file-read',
+      actionCategory: 'FILE_READ',
+      minAutonomyLevel: 1,
+      autoApprove: true,
+      allowedScope: ['workspace/**', 'docs/**', 'src/**', 'tests/**'],
+      maxPerDay: 500,
+      financialLimitInr: 0,
+      requiresVerification: false,
+      rollbackStrategy: 'Read-only operation — no rollback required',
+      escalationCondition: 'Access to protected secret path or cap exceeded',
+      lockedByOwner: false,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-file-create',
+      actionCategory: 'FILE_CREATE',
+      minAutonomyLevel: 3,
+      autoApprove: true,
+      allowedScope: ['workspace/**', 'drafts/**', 'docs/**', 'src/**'],
+      maxPerDay: 50,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Delete newly created file via git clean',
+      escalationCondition: 'Outside workspace scope or daily cap exceeded',
+      lockedByOwner: false,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-file-edit',
+      actionCategory: 'FILE_EDIT',
+      minAutonomyLevel: 3,
+      autoApprove: true,
+      allowedScope: ['workspace/**', 'drafts/**', 'docs/**', 'src/**'],
+      maxPerDay: 80,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Revert edited file via git checkout',
+      escalationCondition: 'Protected security/policy file or daily cap exceeded',
+      lockedByOwner: false,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-file-delete',
+      actionCategory: 'FILE_DELETE',
+      minAutonomyLevel: 4,
+      autoApprove: false,
+      allowedScope: ['drafts/**', 'tmp/**'],
+      maxPerDay: 10,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Restore file from git history or encrypted SQLite backup',
+      escalationCondition: 'Destructive deletion requires Owner approval',
+      lockedByOwner: false,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-git-commit',
+      actionCategory: 'GIT_COMMIT',
+      minAutonomyLevel: 3,
+      autoApprove: true,
+      allowedScope: ['branch:feature/*', 'branch:chore/*', 'branch:docs/*', 'repo:corpos'],
+      maxPerDay: 30,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Run git revert on commit SHA',
+      escalationCondition: 'Protected branch target or daily cap exceeded',
+      lockedByOwner: false,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-git-push',
+      actionCategory: 'GIT_PUSH',
+      minAutonomyLevel: 4,
+      autoApprove: true,
+      allowedScope: ['branch:feature/*', 'branch:staging'],
+      maxPerDay: 15,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Push signed revert commit to remote feature branch',
+      escalationCondition: 'Push to main/production requires Owner approval',
+      lockedByOwner: false,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-git-pr',
+      actionCategory: 'GIT_PR',
+      minAutonomyLevel: 3,
+      autoApprove: true,
+      allowedScope: ['repo:corpos', 'branch:feature/*'],
+      maxPerDay: 10,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Close Pull Request without merging',
+      escalationCondition: 'PR modifies security/policy or CI workflows',
+      lockedByOwner: false,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-code-deploy',
+      actionCategory: 'CODE_DEPLOY',
+      minAutonomyLevel: 5,
+      autoApprove: false,
+      allowedScope: ['env:staging'],
+      maxPerDay: 3,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Redeploy previous verified artifact SHA',
+      escalationCondition: 'Deployments always require Owner approval',
+      lockedByOwner: true,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-email-send',
+      actionCategory: 'EMAIL_SEND',
+      minAutonomyLevel: 4,
+      autoApprove: false,
+      allowedScope: ['internal@corpos.local'],
+      maxPerDay: 10,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Send corrective follow-up (external delivery irreversible)',
+      escalationCondition: 'Outbound email always requires Owner approval',
+      lockedByOwner: false,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-customer-comms',
+      actionCategory: 'CUSTOMER_COMMS',
+      minAutonomyLevel: 4,
+      autoApprove: false,
+      allowedScope: ['crm:drafts/*'],
+      maxPerDay: 15,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Hold in CRM draft queue prior to Owner approval',
+      escalationCondition: 'Customer outreach requires Owner approval',
+      lockedByOwner: false,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-social-publish',
+      actionCategory: 'SOCIAL_PUBLISH',
+      minAutonomyLevel: 4,
+      autoApprove: false,
+      allowedScope: ['marketing:staging/*'],
+      maxPerDay: 5,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Unpublish or archive social post immediately',
+      escalationCondition: 'Public social publishing requires Owner approval',
+      lockedByOwner: false,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-crm-modify',
+      actionCategory: 'CRM_MODIFY',
+      minAutonomyLevel: 3,
+      autoApprove: true,
+      allowedScope: ['crm:leads/*', 'crm:notes/*'],
+      maxPerDay: 40,
+      financialLimitInr: 0,
+      requiresVerification: false,
+      rollbackStrategy: 'Restore lead record from SHA-256 audit history',
+      escalationCondition: 'Daily CRM mutation cap exceeded',
+      lockedByOwner: false,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-invoice-prep',
+      actionCategory: 'INVOICE_PREP',
+      minAutonomyLevel: 3,
+      autoApprove: true,
+      allowedScope: ['finance:drafts/*'],
+      maxPerDay: 20,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Void draft invoice record before issuance',
+      escalationCondition: 'Any non-zero financial spend blocked immediately',
+      lockedByOwner: false,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-financial-tx',
+      actionCategory: 'FINANCIAL_TX',
+      minAutonomyLevel: 5,
+      autoApprove: false,
+      allowedScope: ['finance:zero-spend-only'],
+      maxPerDay: 0,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Hard blocked — ₹0 budget ceiling prevents execution',
+      escalationCondition: 'Any estimated spend > ₹0 triggers DENY_SPEND_LIMIT',
+      lockedByOwner: true,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-subscription-purchase',
+      actionCategory: 'SUBSCRIPTION_PURCHASE',
+      minAutonomyLevel: 5,
+      autoApprove: false,
+      allowedScope: ['finance:zero-spend-only'],
+      maxPerDay: 0,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Hard blocked — ₹0 budget ceiling prevents paid plans',
+      escalationCondition: 'Any paid subscription > ₹0 triggers DENY_SPEND_LIMIT',
+      lockedByOwner: true,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-agent-create',
+      actionCategory: 'AGENT_CREATE',
+      minAutonomyLevel: 4,
+      autoApprove: false,
+      allowedScope: ['registry:draft'],
+      maxPerDay: 2,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Quarantine and delete newly spawned agent record',
+      escalationCondition: 'Hiring/creating agents requires Owner approval',
+      lockedByOwner: true,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-agent-retire',
+      actionCategory: 'AGENT_RETIRE',
+      minAutonomyLevel: 4,
+      autoApprove: false,
+      allowedScope: ['registry:tier3'],
+      maxPerDay: 2,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Reactivate retired agent status to ACTIVE',
+      escalationCondition: 'Retiring agents requires Owner approval',
+      lockedByOwner: true,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-security-policy-change',
+      actionCategory: 'SECURITY_POLICY_CHANGE',
+      minAutonomyLevel: 5,
+      autoApprove: false,
+      allowedScope: ['owner-only'],
+      maxPerDay: 0,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Restore signed policy_rules snapshot and verify audit chain',
+      escalationCondition: 'Unbreakable Self-Modification Lock — always requires Owner approval even at L5',
+      lockedByOwner: true,
+      updatedAt: timestamp,
+    },
+    {
+      ruleId: 'pol-production-config-change',
+      actionCategory: 'PRODUCTION_CONFIG_CHANGE',
+      minAutonomyLevel: 5,
+      autoApprove: false,
+      allowedScope: ['owner-only'],
+      maxPerDay: 0,
+      financialLimitInr: 0,
+      requiresVerification: true,
+      rollbackStrategy: 'Restore verified production configuration from encrypted backup',
+      escalationCondition: 'Unbreakable Self-Modification Lock — always requires Owner approval even at L5',
+      lockedByOwner: true,
+      updatedAt: timestamp,
+    },
+  ];
+}
+
+export function createDefaultIntegrations(timestamp = nowIso()): IntegrationRecord[] {
+  return [
+    {
+      integrationId: 'github',
+      name: 'GitHub REST API',
+      category: 'vcs',
+      authType: 'PAT',
+      requiredEnv: ['CORPOS_GITHUB_TOKEN'],
+      status: 'DISCONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+      quotaSummary: { tier: '₹0 Free Tier', limit: '5,000 req/hr' },
+      updatedAt: timestamp,
+    },
+    {
+      integrationId: 'telegram',
+      name: 'Telegram Owner Bot',
+      category: 'messaging',
+      authType: 'BOT_TOKEN',
+      requiredEnv: ['CORPOS_TELEGRAM_BOT_TOKEN', 'CORPOS_TELEGRAM_CHAT_ID'],
+      status: 'DISCONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+      quotaSummary: { tier: '₹0 Free Bot API', ownerLock: true },
+      updatedAt: timestamp,
+    },
+    {
+      integrationId: 'cloudflare_edge',
+      name: 'Cloudflare Edge Workers',
+      category: 'edge',
+      authType: 'API_KEY',
+      requiredEnv: ['CORPOS_CF_TOKEN', 'CORPOS_CF_ACCOUNT_ID'],
+      status: 'DISCONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+      quotaSummary: { tier: '₹0 Free Tier', limit: '100k req/day' },
+      updatedAt: timestamp,
+    },
+    {
+      integrationId: 'gemini_free',
+      name: 'Google Gemini Free Tier',
+      category: 'llm',
+      authType: 'API_KEY',
+      requiredEnv: ['CORPOS_GEMINI_KEY'],
+      status: 'DISCONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+      quotaSummary: { tier: '₹0 Free Tier', limit: '1,500 req/day' },
+      updatedAt: timestamp,
+    },
+    {
+      integrationId: 'groq_free',
+      name: 'Groq Free Tier',
+      category: 'llm',
+      authType: 'API_KEY',
+      requiredEnv: ['CORPOS_GROQ_KEY'],
+      status: 'DISCONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+      quotaSummary: { tier: '₹0 Free Tier', limit: '1,000 req/day' },
+      updatedAt: timestamp,
+    },
+    {
+      integrationId: 'cloudflare_ai',
+      name: 'Cloudflare Workers AI',
+      category: 'llm',
+      authType: 'API_KEY',
+      requiredEnv: ['CORPOS_CF_TOKEN', 'CORPOS_CF_ACCOUNT_ID'],
+      status: 'DISCONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+      quotaSummary: { tier: '₹0 Free Tier', limit: '10,000 neurons/day' },
+      updatedAt: timestamp,
+    },
+    {
+      integrationId: 'openrouter_free',
+      name: 'OpenRouter :free Models',
+      category: 'llm',
+      authType: 'API_KEY',
+      requiredEnv: ['CORPOS_OPENROUTER_KEY'],
+      status: 'DISCONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+      quotaSummary: { tier: '₹0 :free Tier', limit: '200 req/day' },
+      updatedAt: timestamp,
+    },
+    {
+      integrationId: 'local_llamacpp',
+      name: 'Local llama.cpp Server',
+      category: 'llm',
+      authType: 'LOCAL_HTTP',
+      requiredEnv: ['CORPOS_LLAMACPP_URL'],
+      status: 'DISCONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+      quotaSummary: { tier: '₹0 Offline Local', endpoint: '127.0.0.1:8080' },
+      updatedAt: timestamp,
+    },
+    {
+      integrationId: 'tavily_search',
+      name: 'Tavily Research Search',
+      category: 'search',
+      authType: 'API_KEY',
+      requiredEnv: ['CORPOS_TAVILY_KEY'],
+      status: 'DISCONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+      quotaSummary: { tier: '₹0 Free Tier', limit: '1,000 searches/mo' },
+      updatedAt: timestamp,
+    },
+    {
+      integrationId: 'gmail_oauth',
+      name: 'Gmail OAuth Workspace',
+      category: 'workspace',
+      authType: 'OAUTH2',
+      requiredEnv: ['CORPOS_GMAIL_TOKEN'],
+      status: 'DISCONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+      quotaSummary: { tier: '₹0 Free Quota', scope: 'gmail.readonly+drafts' },
+      updatedAt: timestamp,
+    },
+    {
+      integrationId: 'youtube_oauth',
+      name: 'YouTube Data OAuth',
+      category: 'media',
+      authType: 'OAUTH2',
+      requiredEnv: ['CORPOS_YOUTUBE_TOKEN'],
+      status: 'DISCONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+      quotaSummary: { tier: '₹0 Free Quota', limit: '10,000 units/day' },
+      updatedAt: timestamp,
+    },
+  ];
+}
+
 export async function createBootstrapState(
   companyName = 'CorpOS Autonomous HQ',
 ): Promise<PersistedCorpState> {
@@ -223,6 +635,8 @@ export async function createBootstrapState(
   const scheduledJobs = createDefaultScheduledJobs(timestamp);
   const crmLeads = createDefaultCrmLeads(timestamp);
   const contentCalendar = createDefaultContentCalendar(timestamp);
+  const policyRules = createDefaultPolicyRules(timestamp);
+  const integrations = createDefaultIntegrations(timestamp);
 
   const company: CompanyState = {
     id: 'singleton',
@@ -240,9 +654,9 @@ export async function createBootstrapState(
     prevEntry: undefined,
     actorId: 'system',
     eventType: 'SYSTEM_INIT',
-    targetId: 'corpos-v3.0.0',
+    targetId: 'corpos-v4.0.0-stage4a',
     outcome: 'INFO',
-    details: `Initialized CorpOS v3.0.0 with 12 departments, ${agents.length} signed agents, ${mcpTools.length} signed MCP tools, and zero-cost Deterministic Offline Mode.`,
+    details: `Initialized CorpOS v4.0.0-stage4a with 12 departments, ${agents.length} signed agents, ${mcpTools.length} signed MCP tools, ${policyRules.length} L0–L5 policy rules, ${integrations.length} integrations, and zero-cost Deterministic Offline Mode.`,
     timestamp,
   });
 
@@ -303,6 +717,10 @@ export async function createBootstrapState(
     crmLeads,
     contentCalendar,
     scheduledJobs,
+    policyRules,
+    integrations,
+    deadLetterQueue: [],
+    toolExecutions: [],
     auditLog: [initAudit],
   };
 }
@@ -326,6 +744,10 @@ export interface StorageAdapter {
   upsertCrmLead(lead: CrmLead): Promise<void>;
   upsertContentItem(item: ContentCalendarItem): Promise<void>;
   upsertScheduledJob(job: ScheduledJob): Promise<void>;
+  upsertPolicyRule(rule: PolicyRule): Promise<void>;
+  upsertIntegration(integration: IntegrationRecord): Promise<void>;
+  upsertDlqItem(item: DeadLetterItem): Promise<void>;
+  appendToolExecution(exec: ToolExecutionRecord): Promise<void>;
   appendAudit(entry: AuditEntry): Promise<void>;
   reset(): Promise<PersistedCorpState>;
 }
@@ -447,6 +869,33 @@ export class InMemoryStorageAdapter implements StorageAdapter {
     const idx = s.scheduledJobs.findIndex((j) => j.jobId === job.jobId);
     if (idx >= 0) s.scheduledJobs[idx] = job;
     else s.scheduledJobs.push(job);
+  }
+
+  async upsertPolicyRule(rule: PolicyRule): Promise<void> {
+    const s = this.getState();
+    const idx = s.policyRules.findIndex((r) => r.actionCategory === rule.actionCategory);
+    if (idx >= 0) s.policyRules[idx] = rule;
+    else s.policyRules.push(rule);
+  }
+
+  async upsertIntegration(integration: IntegrationRecord): Promise<void> {
+    const s = this.getState();
+    const idx = s.integrations.findIndex(
+      (i) => i.integrationId === integration.integrationId,
+    );
+    if (idx >= 0) s.integrations[idx] = integration;
+    else s.integrations.push(integration);
+  }
+
+  async upsertDlqItem(item: DeadLetterItem): Promise<void> {
+    const s = this.getState();
+    const idx = s.deadLetterQueue.findIndex((d) => d.dlqId === item.dlqId);
+    if (idx >= 0) s.deadLetterQueue[idx] = item;
+    else s.deadLetterQueue.unshift(item);
+  }
+
+  async appendToolExecution(exec: ToolExecutionRecord): Promise<void> {
+    this.getState().toolExecutions.unshift(exec);
   }
 
   async appendAudit(entry: AuditEntry): Promise<void> {

@@ -7,6 +7,10 @@ import { ModelGateway, type ProviderTestResult } from '../core/gateway.ts';
 import { BlackboardMeetingEngine } from '../core/meetings.ts';
 import { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import {
+  updatePolicyRule as applyPolicyRuleUpdate,
+  type PolicyRulePatch,
+} from '../core/policyEngine.ts';
+import {
   runAutonomousTick,
   setScheduledJobEnabled,
 } from '../core/scheduler.ts';
@@ -15,21 +19,31 @@ import {
   scanForSecrets,
   verifyAuditChain,
 } from '../core/security.ts';
+import { ToolExecutionEngine } from '../core/toolEngine.ts';
 import type {
   AgentStatus,
   AuditChainVerification,
   AutonomousTickResult,
   AutonomyLevel,
   DataQualityReport,
+  IntegrationId,
   KernelConnectionConfig,
   ObjectiveSpec,
   OperationalBiReport,
   OwaspControlStatus,
   PersistedCorpState,
+  PolicyActionCategory,
   ProviderByokConfig,
   ProviderId,
   SecretScanResult,
 } from '../core/types.ts';
+import {
+  getConnectionSnapshots,
+  testAllIntegrations,
+  testIntegrationHealth,
+  type ConnectionSnapshot,
+  type ConnectionTestResult,
+} from '../integrations/connectionCenter.ts';
 import {
   BrowserStorageAdapter,
   loadBrowserByokConfig,
@@ -97,6 +111,15 @@ export interface CorpOSController {
   }) => Promise<{ agentId: string; assessment: string; digestSha256: string } | null>;
   updateByokConfig: (next: ProviderByokConfig) => void;
   testProvider: (providerId: ProviderId) => Promise<ProviderTestResult>;
+  connections: ConnectionSnapshot[];
+  testConnection: (integrationId?: IntegrationId) => Promise<ConnectionTestResult[] | null>;
+  updatePolicyRule: (
+    category: PolicyActionCategory,
+    patch: PolicyRulePatch,
+  ) => Promise<void>;
+  retryDlqItem: (dlqId: string) => Promise<void>;
+  discardDlqItem: (dlqId: string, reason?: string) => Promise<void>;
+  simulateDlqFailure: () => Promise<void>;
   connectTermuxKernel: (baseUrl: string, bearerToken: string) => Promise<boolean>;
   disconnectTermuxKernel: () => Promise<void>;
   resetWorkspace: () => Promise<void>;
@@ -124,6 +147,7 @@ export function useCorpOS(): CorpOSController {
   const storageRef = useRef<BrowserStorageAdapter | null>(null);
   const orchestratorRef = useRef<CorpOSOrchestrator | null>(null);
   const meetingsRef = useRef<BlackboardMeetingEngine | null>(null);
+  const toolEngineRef = useRef<ToolExecutionEngine | null>(null);
   const savedAuditDetailsRef = useRef<string | null>(null);
   const sseAbortRef = useRef<AbortController | null>(null);
 
@@ -243,10 +267,12 @@ export function useCorpOS(): CorpOSController {
       const gateway = new ModelGateway(storage, loadBrowserByokConfig());
       const orchestrator = new CorpOSOrchestrator(storage, gateway);
       const meetings = new BlackboardMeetingEngine(orchestrator);
+      const toolEngine = new ToolExecutionEngine(orchestrator);
 
       storageRef.current = storage;
       orchestratorRef.current = orchestrator;
       meetingsRef.current = meetings;
+      toolEngineRef.current = toolEngine;
 
       if (!active) return;
       await syncSnapshot();
@@ -732,6 +758,137 @@ export function useCorpOS(): CorpOSController {
     [syncSnapshot],
   );
 
+  const sandboxEnvMap = useMemo<Record<string, string | undefined>>(
+    () => ({
+      CORPOS_GEMINI_KEY: byokConfig.geminiApiKey || undefined,
+      CORPOS_GROQ_KEY: byokConfig.groqApiKey || undefined,
+      CORPOS_CF_TOKEN: byokConfig.cloudflareApiToken || undefined,
+      CORPOS_CF_ACCOUNT_ID: byokConfig.cloudflareAccountId || undefined,
+      CORPOS_OPENROUTER_KEY: byokConfig.openrouterApiKey || undefined,
+      CORPOS_LLAMACPP_URL: byokConfig.localLlamaUrl || undefined,
+    }),
+    [byokConfig],
+  );
+
+  const connections = useMemo<ConnectionSnapshot[]>(() => {
+    if (!state) return [];
+    if (kernelConfig.mode === 'termux_kernel') {
+      return (state.integrations || []).map((i) => ({
+        ...i,
+        configuredEnv: i.status === 'CONNECTED' ? [...i.requiredEnv] : [],
+        missingEnv: i.status === 'DISCONNECTED' ? [...i.requiredEnv] : [],
+        isConfigured: i.status !== 'DISCONNECTED',
+      }));
+    }
+    return getConnectionSnapshots(state, sandboxEnvMap);
+  }, [state, kernelConfig.mode, sandboxEnvMap]);
+
+  const testConnection = useCallback(
+    async (integrationId?: IntegrationId): Promise<ConnectionTestResult[] | null> => {
+      return withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          if (integrationId) {
+            const data = await kernelFetchJson<{ result: ConnectionTestResult }>(
+              '/api/connections/test',
+              { method: 'POST', body: { integrationId } },
+            );
+            return [data.result];
+          }
+          const data = await kernelFetchJson<{ results: ConnectionTestResult[] }>(
+            '/api/connections/test',
+            { method: 'POST', body: {} },
+          );
+          return data.results;
+        }
+        const orch = orchestratorRef.current!;
+        if (integrationId) {
+          const single = await testIntegrationHealth(orch, integrationId, {
+            env: sandboxEnvMap,
+          });
+          return [single];
+        }
+        return testAllIntegrations(orch, { env: sandboxEnvMap });
+      });
+    },
+    [withAction, kernelFetchJson, sandboxEnvMap],
+  );
+
+  const updatePolicyRule = useCallback(
+    async (category: PolicyActionCategory, patch: PolicyRulePatch) => {
+      await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          await kernelFetchJson(`/api/policies/${encodeURIComponent(category)}`, {
+            method: 'PATCH',
+            body: patch,
+          });
+          return;
+        }
+        await applyPolicyRuleUpdate(orchestratorRef.current!, category, patch);
+      });
+    },
+    [withAction, kernelFetchJson],
+  );
+
+  const retryDlqItem = useCallback(
+    async (dlqId: string) => {
+      await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          await kernelFetchJson(`/api/dlq/${encodeURIComponent(dlqId)}/retry`, {
+            method: 'POST',
+            body: {},
+          });
+          return;
+        }
+        await toolEngineRef.current!.retryDlqItem(
+          dlqId,
+          async (params) => ({
+            recovered: true,
+            params,
+          }),
+          { ownerApproved: true },
+        );
+      });
+    },
+    [withAction, kernelFetchJson],
+  );
+
+  const discardDlqItem = useCallback(
+    async (dlqId: string, reason?: string) => {
+      await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          await kernelFetchJson(`/api/dlq/${encodeURIComponent(dlqId)}/discard`, {
+            method: 'POST',
+            body: { reason },
+          });
+          return;
+        }
+        await toolEngineRef.current!.discardDlqItem(dlqId, reason);
+      });
+    },
+    [withAction, kernelFetchJson],
+  );
+
+  const simulateDlqFailure = useCallback(async () => {
+    if (kernelConfigRef.current.mode === 'termux_kernel') {
+      setError('DLQ failure simulation is only available in Browser Sandbox mode.');
+      return;
+    }
+    await withAction(async () => {
+      await toolEngineRef.current!.executeTool({
+        actorId: 'sec-ciso',
+        toolName: 'security.audit',
+        actionCategory: 'FILE_READ',
+        targetScope: 'workspace/audit.ts',
+        params: { scope: 'workspace' },
+        maxRetries: 1,
+        baseBackoffMs: 5,
+        handler: async () => {
+          throw new Error('Simulated transient upstream timeout for DLQ recovery test');
+        },
+      });
+    });
+  }, [withAction]);
+
   const resetWorkspace = useCallback(async () => {
     if (kernelConfigRef.current.mode === 'termux_kernel') {
       setError('Workspace reset is disabled while connected to a live Termux Kernel.');
@@ -795,6 +952,12 @@ export function useCorpOS(): CorpOSController {
     runLegalSampleAudit,
     updateByokConfig,
     testProvider,
+    connections,
+    testConnection,
+    updatePolicyRule,
+    retryDlqItem,
+    discardDlqItem,
+    simulateDlqFailure,
     connectTermuxKernel,
     disconnectTermuxKernel,
     resetWorkspace,

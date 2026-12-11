@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CorpOS v3.0.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 29 Agents).
+ * CorpOS v4.0.0-stage4a Termux ARM64 & Node.js 24 CLI (12 Departments, 29 Agents, L0–L5 Policy Engine).
  * Commands:
  *   corpos init
  *   corpos status
@@ -11,6 +11,10 @@
  *   corpos meeting [daily|executive] [--provider <name>]
  *   corpos tick [--provider <name>]
  *   corpos daemon [--interval-min 30] [--provider <name>]
+ *   corpos connections [test [id]]
+ *   corpos policies
+ *   corpos dlq [list | retry <dlq_id> | discard <dlq_id>]
+ *   corpos telegram [test | poll]
  *   corpos crm [list | add "<company>" "<notes>"]
  *   corpos marketing [list | draft "<campaign>" "<title>"]
  *   corpos audit verify
@@ -34,6 +38,17 @@ import { runAutonomousTick } from './src/core/scheduler.ts';
 import { computeOperationalBiReport, runDataQualityAudit } from './src/core/analytics.ts';
 import { CORE_DEPARTMENTS } from './src/core/registry.ts';
 import { verifyAuditChain } from './src/core/security.ts';
+import { ToolExecutionEngine } from './src/core/toolEngine.ts';
+import {
+  getConnectionSnapshots,
+  syncConnectionsToStorage,
+  testAllIntegrations,
+  testIntegrationHealth,
+} from './src/integrations/connectionCenter.ts';
+import {
+  pollTelegramUpdates,
+  testTelegramBot,
+} from './src/integrations/telegramBot.ts';
 import { createLocalControlServer } from './src/server/localServer.mjs';
 import {
   scanWorkspaceLicenses,
@@ -43,7 +58,7 @@ import {
 const DB_PATH = process.env.CORPOS_DB_PATH || path.resolve('.corpos/corpos.sqlite');
 
 function printHelp() {
-  console.log(`CorpOS v3.0.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 29 Agents)
+  console.log(`CorpOS v4.0.0-stage4a CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 29 Agents, L0–L5 Policy Engine)
 Usage:
   node cli.mjs init
   node cli.mjs status
@@ -54,6 +69,14 @@ Usage:
   node cli.mjs meeting [daily|executive] [--provider <name>]
   node cli.mjs tick [--provider <name>]
   node cli.mjs daemon [--interval-min 30] [--provider <name>]
+  node cli.mjs connections
+  node cli.mjs connections test [integration_id]
+  node cli.mjs policies
+  node cli.mjs dlq list
+  node cli.mjs dlq retry <dlq_id>
+  node cli.mjs dlq discard <dlq_id>
+  node cli.mjs telegram test
+  node cli.mjs telegram poll
   node cli.mjs crm list
   node cli.mjs crm add "<company>" "<notes>"
   node cli.mjs marketing list
@@ -216,16 +239,18 @@ async function main() {
 
     const orchestrator = new CorpOSOrchestrator(storage, gateway);
     const meetings = new BlackboardMeetingEngine(orchestrator);
+    const toolEngine = new ToolExecutionEngine(orchestrator);
 
     if (cmd === 'init') {
+      await syncConnectionsToStorage(storage);
       const state = storage.getState();
       const pragmas = storage.getPragmas();
-      console.log(`CorpOS v3.0.0 initialized at ${DB_PATH}`);
+      console.log(`CorpOS v4.0.0-stage4a initialized at ${DB_PATH}`);
       console.log(
         `SQLite: journal_mode=${pragmas.journal_mode}, foreign_keys=${pragmas.foreign_keys}, busy_timeout=${pragmas.busy_timeout}ms`,
       );
       console.log(
-        `Registry: ${CORE_DEPARTMENTS.length} departments, ${state.agents.length} agents, ${state.mcpTools.length} signed MCP tools, ${state.scheduledJobs.length} scheduled jobs, ${state.auditLog.length} audit entries`,
+        `Registry: ${CORE_DEPARTMENTS.length} departments, ${state.agents.length} agents, ${state.mcpTools.length} signed MCP tools, ${state.policyRules.length} policy rules, ${state.integrations.length} integrations, ${state.scheduledJobs.length} scheduled jobs, ${state.auditLog.length} audit entries`,
       );
       console.log(
         `Provider Mode: ${gateway.getPrimaryProvider()}${gateway.isLiveMode() ? ' (live free-tier auto-detected)' : ' (₹0 deterministic offline)'}`,
@@ -236,15 +261,19 @@ async function main() {
     if (cmd === 'status') {
       const state = storage.getState();
       const pendingApprovals = state.approvals.filter((a) => a.status === 'PENDING').length;
+      const openDlq = state.deadLetterQueue.filter((d) => d.status === 'OPEN').length;
+      const connectedCount = getConnectionSnapshots(state).filter((c) => c.isConfigured).length;
       const bi = computeOperationalBiReport(state);
       const dq = runDataQualityAudit(state);
       const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
-      console.log(`=== CorpOS v3.0.0 Status ===`);
+      console.log(`=== CorpOS v4.0.0-stage4a Status ===`);
       console.log(`Company:           ${state.company.companyName}`);
-      console.log(`Autonomy Level:    L${state.company.autonomyLevel}`);
+      console.log(`Autonomy Level:    L${state.company.autonomyLevel} (L0–L5 Policy-Bounded)`);
       console.log(`Kill Switch:       ${state.company.emergencyStopped ? 'ENGAGED (HALTED)' : 'DISENGAGED (NOMINAL)'}`);
       console.log(`Provider Mode:     ${state.company.activeProvider} (${state.company.degradedOfflineMode ? 'Degraded Offline' : gateway.isLiveMode() ? 'Live Free Tier' : '₹0 Local'})`);
       console.log(`Agents Active:     ${state.agents.filter((a) => a.status === 'ACTIVE').length}/${state.agents.length} (${CORE_DEPARTMENTS.length} departments)`);
+      console.log(`Policies / DLQ:    ${state.policyRules.length} L0–L5 rules (₹0 cap) | ${openDlq} open DLQ job(s)`);
+      console.log(`Connections:       ${connectedCount}/${state.integrations.length} configured via process.env`);
       console.log(`Tasks Verified:    ${bi.verifiedTasks}/${bi.totalTasks} (${bi.verificationRatePercent}% verified, ${bi.failureRatePercent}% failed)`);
       console.log(`Tokens Burned:     ${bi.totalTokensBurned} (prompt=${bi.totalPromptTokens}, completion=${bi.totalCompletionTokens})`);
       console.log(`CRM / Marketing:   ${state.crmLeads.length} lead(s), ${state.contentCalendar.length} content draft(s)`);
@@ -401,6 +430,135 @@ async function main() {
       process.exit(1);
     }
 
+    if (cmd === 'connections') {
+      const sub = positionalArgs[0];
+      if (sub === 'test') {
+        const targetId = positionalArgs[1];
+        if (targetId) {
+          const result = await testIntegrationHealth(orchestrator, targetId);
+          console.log(
+            `[${result.integration.status}] ${result.integration.integrationId} (${result.integration.name}) — ${result.message}`,
+          );
+          if (result.missingEnv.length > 0) {
+            console.log(`  Missing env vars: ${result.missingEnv.join(', ')}`);
+          }
+          return;
+        }
+        const results = await testAllIntegrations(orchestrator);
+        console.log(`=== CorpOS Connection Center Health Checks (${results.length}) ===`);
+        for (const r of results) {
+          console.log(
+            `  ${r.integration.integrationId.padEnd(18)} ${r.integration.status.padEnd(13)} ${r.message}`,
+          );
+        }
+        return;
+      }
+
+      const snapshots = await syncConnectionsToStorage(storage);
+      console.log(`=== CorpOS Connection Center (${snapshots.length} Integrations — Zero Secrets in SQLite) ===`);
+      for (const s of snapshots) {
+        const envHint =
+          s.missingEnv.length > 0
+            ? `missing: ${s.missingEnv.join(', ')}`
+            : `env ok (${s.configuredEnv.join(', ')})`;
+        console.log(
+          `  ${s.integrationId.padEnd(18)} ${s.category.padEnd(10)} ${s.status.padEnd(13)} ${envHint}`,
+        );
+      }
+      return;
+    }
+
+    if (cmd === 'policies') {
+      const state = storage.getState();
+      console.log(
+        `=== CorpOS L0–L5 Autonomy Policies (${state.policyRules.length} rules | Active: L${state.company.autonomyLevel}) ===`,
+      );
+      for (const r of state.policyRules) {
+        const mode = r.lockedByOwner
+          ? 'OWNER-LOCK'
+          : r.autoApprove
+            ? 'AUTO_ALLOW'
+            : 'APPROVAL  ';
+        console.log(
+          `  ${r.actionCategory.padEnd(26)} min=L${r.minAutonomyLevel}  ${mode}  cap=${String(r.maxPerDay).padStart(3)}/day  limit=₹${r.financialLimitInr}  scope=[${r.allowedScope.join(', ')}]`,
+        );
+      }
+      return;
+    }
+
+    if (cmd === 'dlq') {
+      const sub = positionalArgs[0] || 'list';
+      if (sub === 'list') {
+        const items = storage.getState().deadLetterQueue;
+        if (items.length === 0) {
+          console.log('Dead Letter Queue is empty (0 failed tool jobs).');
+          return;
+        }
+        console.log(`=== Dead Letter Queue (${items.length}) ===`);
+        for (const d of items) {
+          console.log(
+            `  - ${d.dlqId} [${d.status}] tool=${d.toolId} agent=${d.agentId} attempts=${d.attempts} err="${d.errorMessage}"`,
+          );
+        }
+        return;
+      }
+      if (sub === 'retry') {
+        const dlqId = positionalArgs[1];
+        if (!dlqId) {
+          console.error('Error: Usage: node cli.mjs dlq retry <dlq_id>');
+          process.exit(1);
+        }
+        const outcome = await toolEngine.retryDlqItem(dlqId);
+        console.log(
+          `DLQ ${outcome.item.dlqId} -> ${outcome.item.status} (ok=${outcome.ok}, attempts=${outcome.item.attempts})${outcome.error ? ` — ${outcome.error}` : ''}`,
+        );
+        return;
+      }
+      if (sub === 'discard') {
+        const dlqId = positionalArgs[1];
+        if (!dlqId) {
+          console.error('Error: Usage: node cli.mjs dlq discard <dlq_id>');
+          process.exit(1);
+        }
+        const item = await toolEngine.discardDlqItem(dlqId);
+        console.log(`DLQ ${item.dlqId} -> ${item.status}`);
+        return;
+      }
+      console.error('Usage: node cli.mjs dlq [list | retry <dlq_id> | discard <dlq_id>]');
+      process.exit(1);
+    }
+
+    if (cmd === 'telegram') {
+      const sub = positionalArgs[0] || 'test';
+      if (sub === 'test') {
+        const res = await testTelegramBot({ sendTestMessage: true, orchestrator });
+        if (!res.ok) {
+          console.log(`Telegram test: DISCONNECTED / ERROR — ${res.error}`);
+        } else {
+          console.log(
+            `Telegram test: CONNECTED (@${res.botUsername}) | alertSent=${res.alertSent}`,
+          );
+        }
+        return;
+      }
+      if (sub === 'poll') {
+        const res = await pollTelegramUpdates(orchestrator, meetings);
+        if (!res.ok) {
+          console.log(`Telegram poll failed: ${res.error}`);
+          return;
+        }
+        console.log(`Telegram poll processed ${res.processed.length} update(s).`);
+        for (const p of res.processed) {
+          console.log(
+            `  - update=${p.updateId} accepted=${p.accepted} denied=${p.securityDenied} cmd=${p.command}`,
+          );
+        }
+        return;
+      }
+      console.error('Usage: node cli.mjs telegram [test | poll]');
+      process.exit(1);
+    }
+
     if (cmd === 'approvals') {
       const pending = storage
         .getState()
@@ -516,7 +674,7 @@ async function main() {
       });
       const info = await controlServer.start();
       keepOpenForLongRunning = true;
-      console.log(`=== CorpOS v3.0.0 Local Control Server ===`);
+      console.log(`=== CorpOS v4.0.0-stage4a Local Control Server ===`);
       console.log(`Listening:    http://${info.host}:${info.port}`);
       console.log(`Owner Token:  ${info.ownerToken}`);
       console.log(`Provider:     ${gateway.getPrimaryProvider()}`);

@@ -1,18 +1,26 @@
 /**
- * CorpOS v3.0.0 Termux Local Control Server (`node:http`).
+ * CorpOS v4.0.0-stage4a Termux Local Control Server (`node:http`).
  * - Strictly bound to 127.0.0.1 (never 0.0.0.0).
  * - Protects all `/api/*` endpoints with a constant-time verified Owner Bearer Token.
  * - Strict CORS allowlist (`http://localhost:*`, `http://127.0.0.1:*`, `https://praduman-supanekar.github.io`), never `*`.
- * - Exposes REST controls (Org, Objectives, Approvals, Meetings, CRM, Marketing, Autonomous Ops) + SSE stream.
+ * - Exposes REST controls (Org, Objectives, Approvals, Meetings, CRM, Marketing, Autonomous Ops,
+ *   Connection Center, L0–L5 Policies, and DLQ) + SSE stream.
  */
 
 import http from 'node:http';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { computeOperationalBiReport, runDataQualityAudit } from '../core/analytics.ts';
+import { updatePolicyRule } from '../core/policyEngine.ts';
 import { CORE_DEPARTMENTS } from '../core/registry.ts';
 import { runAutonomousTick, setScheduledJobEnabled } from '../core/scheduler.ts';
 import { evaluateOwaspMatrix, verifyAuditChain } from '../core/security.ts';
+import { ToolExecutionEngine } from '../core/toolEngine.ts';
+import {
+  getConnectionSnapshots,
+  testAllIntegrations,
+  testIntegrationHealth,
+} from '../integrations/connectionCenter.ts';
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const MAX_BODY_BYTES = 256 * 1024;
@@ -115,6 +123,8 @@ export function createLocalControlServer(options) {
     options.ownerToken ||
     process.env.CORPOS_OWNER_TOKEN ||
     crypto.randomBytes(32).toString('hex');
+
+  const toolEngine = options.toolEngine || new ToolExecutionEngine(orchestrator);
 
   /** @type {Set<import('node:http').ServerResponse>} */
   const sseClients = new Set();
@@ -346,8 +356,8 @@ export function createLocalControlServer(options) {
       if (req.method === 'POST' && pathname === '/api/system/autonomy') {
         const body = await readJsonBody(req);
         const level = Number(body.level);
-        if (!Number.isInteger(level) || level < 0 || level > 4) {
-          sendJson(req, res, 400, { error: 'Autonomy level must be an integer between 0 and 4.' });
+        if (!Number.isInteger(level) || level < 0 || level > 5) {
+          sendJson(req, res, 400, { error: 'Autonomy level must be an integer between 0 and 5.' });
           return;
         }
         await orchestrator.setAutonomyLevel(level);
@@ -523,6 +533,105 @@ export function createLocalControlServer(options) {
         const job = await setScheduledJobEnabled(orchestrator, jobId, body.enabled);
         broadcast('state_updated', { kind: 'scheduled_job_updated', jobId, enabled: job.enabled });
         sendJson(req, res, 200, { job });
+        return;
+      }
+
+      // GET /api/connections
+      if (req.method === 'GET' && pathname === '/api/connections') {
+        const connections = getConnectionSnapshots(storage.getState());
+        sendJson(req, res, 200, { connections });
+        return;
+      }
+
+      // POST /api/connections/test
+      if (req.method === 'POST' && pathname === '/api/connections/test') {
+        const body = await readJsonBody(req);
+        if (typeof body.integrationId === 'string' && body.integrationId.trim()) {
+          const result = await testIntegrationHealth(
+            orchestrator,
+            body.integrationId.trim(),
+          );
+          broadcast('state_updated', {
+            kind: 'connection_tested',
+            integrationId: result.integration.integrationId,
+            status: result.integration.status,
+          });
+          sendJson(req, res, 200, { result });
+          return;
+        }
+        const results = await testAllIntegrations(orchestrator);
+        broadcast('state_updated', { kind: 'connections_tested', count: results.length });
+        sendJson(req, res, 200, { results });
+        return;
+      }
+
+      // GET /api/policies
+      if (req.method === 'GET' && pathname === '/api/policies') {
+        const state = storage.getState();
+        sendJson(req, res, 200, {
+          autonomyLevel: state.company.autonomyLevel,
+          policies: state.policyRules,
+        });
+        return;
+      }
+
+      // PATCH /api/policies/:category
+      const policyPatchMatch = /^\/api\/policies\/([^/]+)$/.exec(pathname);
+      if (req.method === 'PATCH' && policyPatchMatch) {
+        const category = decodeURIComponent(policyPatchMatch[1]);
+        const body = await readJsonBody(req);
+        const updated = await updatePolicyRule(orchestrator, category, {
+          minAutonomyLevel:
+            body.minAutonomyLevel !== undefined
+              ? Number(body.minAutonomyLevel)
+              : undefined,
+          autoApprove:
+            typeof body.autoApprove === 'boolean' ? body.autoApprove : undefined,
+          maxPerDay:
+            body.maxPerDay !== undefined ? Number(body.maxPerDay) : undefined,
+          requiresVerification:
+            typeof body.requiresVerification === 'boolean'
+              ? body.requiresVerification
+              : undefined,
+        });
+        broadcast('state_updated', { kind: 'policy_updated', category });
+        sendJson(req, res, 200, { policy: updated });
+        return;
+      }
+
+      // GET /api/dlq
+      if (req.method === 'GET' && pathname === '/api/dlq') {
+        const state = storage.getState();
+        sendJson(req, res, 200, {
+          items: state.deadLetterQueue,
+          toolExecutions: state.toolExecutions.slice(0, 100),
+        });
+        return;
+      }
+
+      // POST /api/dlq/:id/retry
+      const dlqRetryMatch = /^\/api\/dlq\/([^/]+)\/retry$/.exec(pathname);
+      if (req.method === 'POST' && dlqRetryMatch) {
+        const dlqId = decodeURIComponent(dlqRetryMatch[1]);
+        const outcome = await toolEngine.retryDlqItem(dlqId);
+        broadcast('state_updated', { kind: 'dlq_retried', dlqId, ok: outcome.ok });
+        sendJson(req, res, 200, outcome);
+        return;
+      }
+
+      // POST /api/dlq/:id/discard
+      const dlqDiscardMatch = /^\/api\/dlq\/([^/]+)\/discard$/.exec(pathname);
+      if (req.method === 'POST' && dlqDiscardMatch) {
+        const dlqId = decodeURIComponent(dlqDiscardMatch[1]);
+        const body = await readJsonBody(req);
+        const item = await toolEngine.discardDlqItem(
+          dlqId,
+          typeof body.reason === 'string' && body.reason.trim()
+            ? body.reason.trim()
+            : 'Discarded by Owner via Control Server',
+        );
+        broadcast('state_updated', { kind: 'dlq_discarded', dlqId });
+        sendJson(req, res, 200, { item });
         return;
       }
 
