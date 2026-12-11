@@ -660,7 +660,7 @@ export function VirtualOfficeView({
               viewBox="0 0 1200 820"
               className="block h-auto w-full select-none"
               role="img"
-              aria-label="CorpOS Interactive 32-Agent Virtual Office Floorplan across 6 Departmental Zones"
+              aria-label="CorpOS Interactive 34-Agent Virtual Office Floorplan across 6 Departmental Zones"
             >
               <defs>
                 {/* Architectural Blueprint Hairline Grid */}

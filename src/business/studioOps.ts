@@ -11,6 +11,7 @@
  *      Topic research -> `content_calendar` entry -> script + SEO tags + thumbnail brief + `private` upload metadata draft
  */
 
+import { buildCompanyBrainContext } from '../core/companyBrain.ts';
 import { generateId, nowIso } from '../core/crypto.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import { evaluateActionPolicy } from '../core/policyEngine.ts';
@@ -181,6 +182,11 @@ export async function createInvoiceDraft(
     createdAt: ts,
   };
 
+  const brainContext = buildCompanyBrainContext(
+    orchestrator.getState().companyBrain || [],
+    'nikhil',
+  );
+
   await orchestrator.storage.upsertInvoice(invoice);
 
   await orchestrator.appendAudit({
@@ -188,7 +194,7 @@ export async function createInvoiceDraft(
     eventType: 'INVOICE_DRAFTED',
     targetId: invoice.invoiceId,
     outcome: 'ALLOW',
-    details: `Prepared DRAFT invoice ${invoice.invoiceId} for ${clientName} (${invoice.currency} ${amountInr}, due ${invoice.dueDate}). Automated payment execution remains permanently locked (FINANCIAL_TX ₹0 cap).`,
+    details: `Prepared DRAFT invoice ${invoice.invoiceId} for ${clientName} (${invoice.currency} ${amountInr}, due ${invoice.dueDate}, companyBrainApplied=${brainContext.summary.length > 0}). Automated payment execution remains permanently locked (FINANCIAL_TX ₹0 cap).`,
   });
 
   return { invoice, financialLockVerified };

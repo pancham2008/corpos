@@ -24,6 +24,10 @@ export interface AutonomousTickOptions {
   onSecurityScan?: () => Promise<string> | string;
   /** Optional CLI hook to create an AES-256-GCM encrypted SQLite backup during ENCRYPTED_BACKUP. */
   onEncryptedBackup?: () => Promise<string> | string;
+  /** Optional env map for Telegram delivery in MONDAY_DIGEST. */
+  env?: Record<string, string | undefined>;
+  /** Optional fetch implementation for hermetic tests. */
+  fetchImpl?: typeof fetch;
 }
 
 function computeNextRunIso(cadence: string, fromMs: number): string {
@@ -36,6 +40,9 @@ function computeNextRunIso(cadence: string, fromMs: number): string {
   }
   if (lower.includes('12h')) {
     return new Date(fromMs + 12 * 60 * 60_000).toISOString();
+  }
+  if (lower.includes('weekly') || lower.includes('7d') || lower.includes('monday')) {
+    return new Date(fromMs + 7 * 24 * 60 * 60_000).toISOString();
   }
   return new Date(fromMs + 24 * 60 * 60_000).toISOString();
 }
@@ -196,6 +203,14 @@ export async function runAutonomousTick(
           });
           summary = `Verified snapshot backup checksum ${digest.slice(0, 12)} (${state.auditLog.length} audit entries).`;
         }
+      } else if (job.jobType === 'MONDAY_DIGEST') {
+        const { generateMondayDigest } = await import('../agency/mondayDigest.ts');
+        const digest = await generateMondayDigest(orchestrator, {
+          env: options.env,
+          fetchImpl: options.fetchImpl,
+          sendTelegram: Boolean(options.env?.CORPOS_TELEGRAM_BOT_TOKEN),
+        });
+        summary = `Monday CEO Revenue Digest: collected INR ${digest.collectedRevenueInr}, pending INR ${digest.pendingPaymentInr}, stalled follow-ups ${digest.stalledFollowupsCount}.`;
       }
 
       job.lastRunAt = ranAt;

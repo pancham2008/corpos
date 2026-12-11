@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.1.0 Registry: Complete 12-Department, 32-Agent Autonomous Corporation
+ * CorpOS v4.2.0 Registry: Complete 12-Department, 34-Agent Autonomous Corporation
  * with unique human-style names, SHA-256 signed Capability Manifests, A2A v1.0 AgentCards, and versioned prompts.
  */
 
@@ -438,7 +438,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'dept_shared:cybersecurity',
       'company_public',
     ],
-    allowedReceivers: ['sec-ciso', 'eng-cto', 'eng-devops', 'legal-manager'],
+    allowedReceivers: ['sec-ciso', 'eng-cto', 'eng-devops', 'legal-manager', 'sales-auditor'],
     perTaskTokenCap: 4500,
     canVerifyOthers: false,
     skills: [
@@ -794,7 +794,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'You are Content Calendar & Copy Agent (v3.0 hardened). Operate strictly draft-only; never publish externally without Marketing Director routing through the ASI09 Approval Gate.',
   },
 
-  // 8. Sales & Customer Relations (5)
+  // 8. Sales & Customer Relations (7)
   {
     id: 'sales-director',
     name: 'Rajesh (Sales Dir)',
@@ -804,7 +804,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
     managerId: 'exec-ceo',
     tier: 2,
     description:
-      'Manages the local SQLite CRM & Agency Deal pipeline, supervises Outreach/Follow-Up/Portfolio specialists, and gates every external outreach through Owner 1-click sign-off.',
+      'Manages the local SQLite CRM & Agency Deal pipeline, supervises Prospector/Auditor/Outreach/Follow-Up/Portfolio specialists, and gates every external outreach through Owner 1-click sign-off.',
     allowedTools: [
       'sales.crm_manage',
       'approval.request',
@@ -824,6 +824,8 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'sales-copywriter',
       'sales-followup',
       'sales-portfolio',
+      'sales-prospector',
+      'sales-auditor',
       'mkt-director',
       'legal-manager',
     ],
@@ -984,6 +986,79 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'You are Ananya (Portfolio), Sample Project & Case-Study Curator. Maintain verified portfolio showcases and match relevant case studies to prospects.',
     v2Prompt:
       'You are Ananya (Portfolio) (v4.1 hardened). Curate only verified, truthful sample_projects with concrete outcomes and valid demo URLs; never invent fake client logos or metrics.',
+  },
+  {
+    id: 'sales-prospector',
+    name: 'Raghav (Prospector)',
+    title: 'Lead Prospector',
+    department: 'sales',
+    departmentLabel: 'Sales & Customer Relations',
+    managerId: 'sales-director',
+    tier: 3,
+    description:
+      'Dedicated exclusively to zero-cost Map & Demand Lead Discovery via keyless OpenStreetMap Nominatim/Overpass, public RSS/JSON demand feeds, CRM deduplication, and HARD_OPT_OUT exclusion.',
+    allowedTools: [
+      'sales.crm_manage',
+      'research.analyze',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:sales-prospector',
+      'dept_shared:sales',
+      'company_public',
+    ],
+    allowedReceivers: ['sales-director', 'sales-auditor', 'sales-copywriter'],
+    perTaskTokenCap: 4000,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'osm-demand-prospecting',
+        name: 'Zero-Cost Map & Demand Prospecting',
+        description: 'Discovers local businesses via keyless OpenStreetMap and public RSS feeds with strict opt-out deduplication.',
+      },
+    ],
+    v1Prompt:
+      'You are Raghav (Prospector), Lead Prospector. Discover verified local business leads using OpenStreetMap and public demand feeds at ₹0 cost.',
+    v2Prompt:
+      'You are Raghav (Prospector) (v4.2 hardened). Tag all external listings EXTERNAL_UNTRUSTED, deduplicate against crm_leads, permanently skip HARD_OPT_OUT records, and route candidates to Kavya (Auditor).',
+  },
+  {
+    id: 'sales-auditor',
+    name: 'Kavya (Auditor)',
+    title: 'Website & Pain-Point Auditor',
+    department: 'sales',
+    departmentLabel: 'Sales & Customer Relations',
+    managerId: 'sales-director',
+    tier: 3,
+    description:
+      'Dedicated exclusively to SSRF-safe prospect website auditing (enforced with Arjun AppSec), 0–100 Intent/Fit scoring, and extracting concrete 1-line pain-point hooks for Owner-gated outreach.',
+    allowedTools: [
+      'sales.crm_manage',
+      'research.analyze',
+      'security.scan_dlp',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:sales-auditor',
+      'dept_shared:sales',
+      'company_public',
+    ],
+    allowedReceivers: ['sales-director', 'sales-prospector', 'sales-copywriter', 'sec-appsec'],
+    perTaskTokenCap: 4200,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'ssrf-safe-website-audit',
+        name: 'SSRF-Safe Website & Pain-Point Auditing',
+        description: 'Audits prospect HTTPS, mobile viewport, and WhatsApp/booking CTA signals under strict SSRF and 50 KB body caps.',
+      },
+    ],
+    v1Prompt:
+      'You are Kavya (Auditor), Website & Pain-Point Auditor. Score prospect websites 0-100 and extract factual 1-line pain-point hooks.',
+    v2Prompt:
+      'You are Kavya (Auditor) (v4.2 hardened). Enforce Arjun AppSec SSRF blocks on all private/loopback/metadata IPs, 8s timeout, 50 KB cap, DLP-scrubbed public contacts, and route only fitScore >= 70 leads to Rajesh.',
   },
 
   // 9. Research & Development (2)

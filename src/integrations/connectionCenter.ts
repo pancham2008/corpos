@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.0.0-stage4a Connection Center (11 Zero-Cost Integrations).
+ * CorpOS v4.2.0 Connection Center (12 Zero-Cost Integrations).
  * - Evaluates configuration and runs real non-destructive health checks via native fetch()
  * - STRICT SECRET ISOLATION: NEVER stores raw API keys, PATs, bot tokens, or OAuth tokens in SQLite or audit logs
  * - All error strings are scrubbed through Pre-Model Secret Scanner before persistence
@@ -52,7 +52,7 @@ function sanitizeErrorMessage(raw: string): string {
 }
 
 /**
- * Evaluates all 11 integrations against process.env (never exposing or storing secret values).
+ * Evaluates all 12 integrations against process.env (never exposing or storing secret values).
  */
 export function getConnectionSnapshots(
   state: PersistedCorpState,
@@ -331,6 +331,20 @@ export async function testIntegrationHealth(
           fetchImpl,
           `https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${encodeURIComponent(token)}`,
           { method: 'GET' },
+          timeoutMs,
+        );
+        break;
+      }
+      case 'whatsapp_cloud': {
+        const token = env.CORPOS_WHATSAPP_TOKEN!.trim();
+        const phoneId = env.CORPOS_WHATSAPP_PHONE_ID!.trim();
+        res = await fetchWithTimeout(
+          fetchImpl,
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}`,
+          {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${token}` },
+          },
           timeoutMs,
         );
         break;

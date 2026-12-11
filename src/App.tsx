@@ -59,7 +59,7 @@ const NAV_ITEMS: ReadonlyArray<{
     id: 'office',
     label: 'Virtual Office',
     shortLabel: 'Office',
-    title: 'Virtual AI Company Office (32 Agents)',
+    title: 'Virtual AI Company Office (34 Agents)',
     icon: Building2,
   },
   {
@@ -101,7 +101,7 @@ const NAV_ITEMS: ReadonlyArray<{
     id: 'connections',
     label: 'Connection Center',
     shortLabel: 'Connect',
-    title: 'Connection Center (11 Integrations)',
+    title: 'Connection Center (12 Integrations)',
     icon: Plug,
   },
   {
@@ -130,7 +130,7 @@ export default function App() {
             Initializing CorpOS v4.0.0
           </div>
           <p className="mt-2 text-xs text-slate-400">
-            Verifying 32 signed agent manifests across 12 departments, 45 MCP
+            Verifying 34 signed agent manifests across 12 departments, 45 MCP
             tool hashes, 19 L0–L5 policy rules, and SHA-256 audit chain...
           </p>
         </div>

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CorpOS v4.1.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 32 Agents, L0–L5 Policy Engine).
+ * CorpOS v4.2.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 34 Agents, L0–L5 Policy Engine).
  * Commands:
  *   corpos init
  *   corpos status
@@ -19,7 +19,7 @@
  *   corpos telegram [test | poll]
  *   corpos research "<query>" [--source auto|tavily|github|rss] [--url <feedUrl>]
  *   corpos github [issues <owner/repo> | runs <owner/repo>]
- *   corpos agency [lead "<company>" "<contact>" [--consent] | invoice <lead_id> <amount_inr> "<description>"]
+ *   corpos agency [discover "<city>" "<category>" | audit <url> | brain [list|set <cat> <title> <content>] | digest | lead | invoice]
  *   corpos media plan "<topic>"
  *   corpos gmail test <to_email>
  *   corpos youtube stats
@@ -74,6 +74,13 @@ import {
   runAgencyWorkflow,
   runMediaWorkflow,
 } from './src/business/studioOps.ts';
+import {
+  listCompanyBrain,
+  setCompanyBrainEntry,
+} from './src/core/companyBrain.ts';
+import { discoverProspectsFromMap } from './src/agency/prospectFinder.ts';
+import { auditProspectWebsite } from './src/agency/websiteAuditor.ts';
+import { generateMondayDigest } from './src/agency/mondayDigest.ts';
 import { sendAuthorizedEmail } from './src/integrations/gmailClient.ts';
 import { runLiveCitedResearch } from './src/integrations/researchEngine.ts';
 import {
@@ -92,7 +99,7 @@ function resolveDbPath(override) {
 }
 
 function printHelp() {
-  console.log(`CorpOS v4.1.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 32 Agents, L0–L5 Policy Engine)
+  console.log(`CorpOS v4.2.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 34 Agents, L0–L5 Policy Engine)
 Usage:
   node cli.mjs init
   node cli.mjs status
@@ -116,6 +123,10 @@ Usage:
   node cli.mjs research "<query>" [--source auto|tavily|github|rss] [--url <feedUrl>]
   node cli.mjs github issues <owner/repo>
   node cli.mjs github runs <owner/repo>
+  node cli.mjs agency discover "<city>" "<category>"
+  node cli.mjs agency audit <url>
+  node cli.mjs agency brain [list | set <SERVICE|PRICING|CASE_STUDY|RULE|TONE> "<title>" "<content>"]
+  node cli.mjs agency digest
   node cli.mjs agency lead "<company>" "<contact>" [--consent]
   node cli.mjs agency invoice <lead_id> <amount_inr> "<description>"
   node cli.mjs pipeline list
@@ -893,6 +904,101 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
 
     if (cmd === 'agency') {
       const sub = (positionalArgs[0] || '').toLowerCase();
+
+      if (sub === 'discover') {
+        const city = positionalArgs[1];
+        const category = positionalArgs[2];
+        if (!city || !category) {
+          throw new Error(
+            'Usage: node cli.mjs agency discover "<city>" "<category>"',
+          );
+        }
+        const report = await discoverProspectsFromMap(orchestrator, {
+          city,
+          category,
+          env,
+          fetchImpl,
+        });
+        console.log(`=== CorpOS v4.2.0 Map Prospect Discovery (Raghav) ===`);
+        console.log(
+          `Query:            ${report.category} in ${report.city} | Source: ${report.sourceUsed} (${report.trustLevel})`,
+        );
+        console.log(
+          `Found:            ${report.discovered.length} new | Skipped Dupes: ${report.skippedDuplicates} | Skipped Opt-Out: ${report.skippedOptOut}`,
+        );
+        for (const p of report.discovered) {
+          console.log(
+            `  - ${p.name} | ${p.address} | site=${p.website || 'NO_WEBSITE'} | phone=${p.phone || 'n/a'} | Maps: ${p.googleMapsUrl}`,
+          );
+        }
+        return;
+      }
+
+      if (sub === 'audit') {
+        const targetUrl = positionalArgs[1] === 'NO_WEBSITE' ? '' : positionalArgs[1] || '';
+        const result = await auditProspectWebsite(orchestrator, targetUrl, {
+          fetchImpl,
+        });
+        console.log(`=== CorpOS v4.2.0 Prospect Website Audit (Kavya + Arjun) ===`);
+        console.log(`URL:              ${result.url || 'NO_WEBSITE'}`);
+        console.log(`SSRF Blocked:     ${result.ssrfBlocked ? `YES (${result.ssrfReason})` : 'NO'}`);
+        console.log(
+          `Fit Score:        ${result.fitScore}/100 | Owner Queue (>=70): ${result.qualifiedForOwnerQueue ? 'QUALIFIED' : 'HOLD'}`,
+        );
+        console.log(
+          `Signals:          website=${result.hasWebsite} https=${result.hasHttps} mobile=${result.hasMobileViewport} whatsapp/booking=${result.hasWhatsAppOrBookingCta}`,
+        );
+        console.log(`Pain-Point Hook:  ${result.painPointHook}`);
+        return;
+      }
+
+      if (sub === 'brain') {
+        const brainSub = (positionalArgs[1] || 'list').toLowerCase();
+        if (brainSub === 'list') {
+          const entries = listCompanyBrain(orchestrator);
+          console.log(`=== CorpOS Company Brain (${entries.length} entries — Harsh CDO) ===`);
+          for (const e of entries) {
+            console.log(`  - [${e.category}] ${e.title}: ${e.content}`);
+          }
+          return;
+        }
+        if (brainSub === 'set') {
+          const category = String(positionalArgs[2] || '').toUpperCase();
+          const title = positionalArgs[3];
+          const content = positionalArgs.slice(4).join(' ').trim();
+          if (!category || !title || !content) {
+            throw new Error(
+              'Usage: node cli.mjs agency brain set <SERVICE|PRICING|CASE_STUDY|RULE|TONE> "<title>" "<content>"',
+            );
+          }
+          const saved = await setCompanyBrainEntry(orchestrator, {
+            category,
+            title,
+            content,
+          });
+          console.log(`=== CorpOS Company Brain Updated (Harsh CDO) ===`);
+          console.log(`ID:       ${saved.id}`);
+          console.log(`Category: ${saved.category}`);
+          console.log(`Title:    ${saved.title}`);
+          console.log(`Content:  ${saved.content}`);
+          return;
+        }
+        throw new Error(
+          'Usage: node cli.mjs agency brain [list | set <SERVICE|PRICING|CASE_STUDY|RULE|TONE> "<title>" "<content>"]',
+        );
+      }
+
+      if (sub === 'digest') {
+        const report = await generateMondayDigest(orchestrator, {
+          env,
+          fetchImpl,
+        });
+        console.log(`=== CorpOS v4.2.0 Monday CEO Revenue Digest ===`);
+        console.log(report.summaryText);
+        console.log(`Telegram Dispatched: ${report.telegramSent ? 'YES' : 'NO (local summary only)'}`);
+        return;
+      }
+
       if (sub === 'lead') {
         const hasConsent = positionalArgs.includes('--consent');
         const cleaned = positionalArgs.slice(1).filter((a) => a !== '--consent');
@@ -961,7 +1067,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       }
 
       throw new Error(
-        'Usage: node cli.mjs agency [lead "<company>" "<contact>" [--consent] | invoice <lead_id> <amount_inr> "<description>"]',
+        'Usage: node cli.mjs agency [discover "<city>" "<category>" | audit <url> | brain [list|set] | digest | lead "<company>" "<contact>" [--consent] | invoice <lead_id> <amount_inr> "<description>"]',
       );
     }
 

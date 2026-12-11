@@ -3,6 +3,7 @@
  * 100% browser-safe (zero Node imports) so Vite builds cleanly for GitHub Pages.
  */
 
+import { createDefaultCompanyBrain } from '../core/companyBrain.ts';
 import { createDefaultRegistry } from '../core/registry.ts';
 import {
   createBootstrapState,
@@ -17,6 +18,7 @@ import type {
   AgentMessage,
   ApprovalTicket,
   AuditEntry,
+  CompanyBrainEntry,
   CompanyState,
   ContentCalendarItem,
   CrmLead,
@@ -233,6 +235,11 @@ export class BrowserStorageAdapter implements StorageAdapter {
           ? candidate.sampleProjects
           : createDefaultSampleProjects();
 
+      const companyBrain =
+        Array.isArray(candidate.companyBrain) && candidate.companyBrain.length > 0
+          ? candidate.companyBrain
+          : createDefaultCompanyBrain();
+
       return {
         ...candidate,
         agents: mergedAgents,
@@ -258,6 +265,7 @@ export class BrowserStorageAdapter implements StorageAdapter {
         agencyDeals: Array.isArray(candidate.agencyDeals)
           ? candidate.agencyDeals
           : [],
+        companyBrain,
       };
     };
 
@@ -475,6 +483,15 @@ export class BrowserStorageAdapter implements StorageAdapter {
     const idx = s.agencyDeals.findIndex((d) => d.dealId === deal.dealId);
     if (idx >= 0) s.agencyDeals[idx] = deal;
     else s.agencyDeals.unshift(deal);
+    await this.persist();
+  }
+
+  async upsertCompanyBrainEntry(entry: CompanyBrainEntry): Promise<void> {
+    const s = this.getState();
+    if (!Array.isArray(s.companyBrain)) s.companyBrain = [];
+    const idx = s.companyBrain.findIndex((b) => b.id === entry.id);
+    if (idx >= 0) s.companyBrain[idx] = entry;
+    else s.companyBrain.unshift(entry);
     await this.persist();
   }
 

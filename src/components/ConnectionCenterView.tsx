@@ -23,7 +23,7 @@ interface ConnectionCenterViewProps {
 }
 
 const CATEGORY_LABELS: Record<'all' | IntegrationCategory, string> = {
-  all: 'All (11)',
+  all: 'All (12)',
   llm: 'LLM Gateways',
   messaging: 'Messaging',
   vcs: 'VCS',

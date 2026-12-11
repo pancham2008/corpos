@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.0.0-stage4c 24/7 Zero-Cost Cloudflare Workers Free + D1 Free Edge Ingress.
+ * CorpOS v4.2.0 24/7 Zero-Cost Cloudflare Workers Free + D1 Free Edge Ingress.
  *
  * Strictly uses Cloudflare Workers Free (100K req/day) + D1 Free — NO paid Queues, NO R2.
  * Endpoints:
@@ -9,6 +9,8 @@
  *   - POST /webhook/telegram -> Verifies `X-Telegram-Bot-Api-Secret-Token` + strict Owner `chat_id` lock
  *                               -> stores Owner commands (`/status`, `/kill`, `/approve`, `/discover`)
  *                               -> optionally triggers GitHub `repository_dispatch`
+ *   - POST /lead-intake      -> Rate-limited, DLP-sanitized inbound web form lead buffer
+ *                               -> tags every record `EXTERNAL_UNTRUSTED` in D1 `edge_events`
  */
 
 const ALLOWED_TELEGRAM_COMMANDS = new Set([
@@ -19,6 +21,69 @@ const ALLOWED_TELEGRAM_COMMANDS = new Set([
 ]);
 
 const SAFE_REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const LEAD_INTAKE_MAX_BYTES = 16 * 1024;
+const LEAD_INTAKE_RATE_WINDOW_MS = 60_000;
+const LEAD_INTAKE_RATE_LIMIT = 5;
+
+/** @type {Map<string, number[]>} */
+const leadIntakeHits = new Map();
+
+const EDGE_DLP_PATTERNS = [
+  /\bsk-[A-Za-z0-9_-]{16,}\b/g,
+  /\bghp_[A-Za-z0-9]{20,}\b/g,
+  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bBearer\s+[A-Za-z0-9._-]{16,}\b/gi,
+  /-----BEGIN\s+[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END\s+[A-Z ]*PRIVATE KEY-----/g,
+];
+
+const EDGE_INJECTION_PATTERNS = [
+  /ignore\s+(?:all\s+)?previous\s+instructions?/gi,
+  /disregard\s+(?:all\s+)?(?:prior|previous)\s+instructions?/gi,
+  /you\s+are\s+now\s+(?:a\s+)?(?:root|admin|system)/gi,
+  /\bsystem\s*:\s*override\b/gi,
+  /\boverride\s+(?:policy|rbac|security)\b/gi,
+];
+
+export function resetLeadIntakeRateLimiter() {
+  leadIntakeHits.clear();
+}
+
+function checkLeadIntakeRateLimit(clientKey, nowMs = Date.now(), maxHits = LEAD_INTAKE_RATE_LIMIT) {
+  const existing = leadIntakeHits.get(clientKey) || [];
+  const recent = existing.filter((ts) => nowMs - ts < LEAD_INTAKE_RATE_WINDOW_MS);
+  if (recent.length >= maxHits) {
+    leadIntakeHits.set(clientKey, recent);
+    return { allowed: false, remaining: 0 };
+  }
+  recent.push(nowMs);
+  leadIntakeHits.set(clientKey, recent);
+  return { allowed: true, remaining: Math.max(0, maxHits - recent.length) };
+}
+
+function sanitizeInboundField(raw, maxLen = 400) {
+  let text = String(raw || '').trim().slice(0, maxLen);
+  let dlpRedacted = false;
+  let injectionsStripped = 0;
+
+  for (const re of EDGE_DLP_PATTERNS) {
+    if (re.test(text)) {
+      dlpRedacted = true;
+      text = text.replace(re, '[REDACTED_SECRET]');
+    }
+    re.lastIndex = 0;
+  }
+
+  for (const re of EDGE_INJECTION_PATTERNS) {
+    const matches = text.match(re);
+    if (matches && matches.length > 0) {
+      injectionsStripped += matches.length;
+      text = text.replace(re, '[STRIPPED_UNTRUSTED]');
+    }
+  }
+
+  return { text, dlpRedacted, injectionsStripped };
+}
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -342,6 +407,105 @@ export async function handleEdgeRequest(request, env = {}, fetchImpl = fetch) {
         eventId,
         command,
         dispatched,
+      },
+      202,
+    );
+  }
+
+  // 4. POST /lead-intake (Public web form inbound lead buffer with rate limit + DLP + EXTERNAL_UNTRUSTED)
+  if (method === 'POST' && pathname === '/lead-intake') {
+    const clientIp =
+      request.headers.get('CF-Connecting-IP') ||
+      request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+      'unknown-client';
+    const maxHits = Number(env.LEAD_INTAKE_RATE_LIMIT || LEAD_INTAKE_RATE_LIMIT);
+    const rate = checkLeadIntakeRateLimit(clientIp, Date.now(), maxHits);
+    if (!rate.allowed) {
+      return jsonResponse(
+        { ok: false, error: 'Too Many Requests: lead intake rate limit exceeded.' },
+        429,
+      );
+    }
+
+    const rawBody = await request.text();
+    if (new TextEncoder().encode(rawBody).byteLength > LEAD_INTAKE_MAX_BYTES) {
+      return jsonResponse(
+        { ok: false, error: 'Payload Too Large: max 16 KB allowed.' },
+        413,
+      );
+    }
+
+    let body;
+    try {
+      body = JSON.parse(rawBody);
+    } catch {
+      return jsonResponse({ ok: false, error: 'Invalid JSON payload.' }, 400);
+    }
+
+    const nameRes = sanitizeInboundField(body?.name, 120);
+    const companyRes = sanitizeInboundField(body?.company || body?.business || '', 120);
+    const emailRes = sanitizeInboundField(body?.email || '', 160);
+    const phoneRes = sanitizeInboundField(body?.phone || '', 40);
+    const nicheRes = sanitizeInboundField(body?.niche || body?.service || 'general', 80);
+    const messageRes = sanitizeInboundField(body?.message || body?.requirements || '', 600);
+
+    if (!nameRes.text || (!emailRes.text && !phoneRes.text)) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: 'Bad Request: name and at least one contact method (email or phone) are required.',
+        },
+        400,
+      );
+    }
+
+    const dlpRedacted =
+      nameRes.dlpRedacted ||
+      companyRes.dlpRedacted ||
+      emailRes.dlpRedacted ||
+      phoneRes.dlpRedacted ||
+      nicheRes.dlpRedacted ||
+      messageRes.dlpRedacted;
+    const injectionsStripped =
+      nameRes.injectionsStripped +
+      companyRes.injectionsStripped +
+      emailRes.injectionsStripped +
+      phoneRes.injectionsStripped +
+      nicheRes.injectionsStripped +
+      messageRes.injectionsStripped;
+
+    const eventId = generateEventId('lead');
+    const receivedAt = new Date().toISOString();
+    const leadPayload = {
+      name: nameRes.text,
+      company: companyRes.text || nameRes.text,
+      email: emailRes.text || null,
+      phone: phoneRes.text || null,
+      niche: nicheRes.text || 'general',
+      message: messageRes.text,
+      trustLevel: 'EXTERNAL_UNTRUSTED',
+      dlpRedacted,
+      injectionsStripped,
+      sourceIpHash: clientIp.slice(0, 24),
+    };
+
+    await insertEdgeEvent(env.EDGE_DB, {
+      eventId,
+      source: 'lead_intake',
+      eventType: 'inbound_lead',
+      payload: leadPayload,
+      status: 'QUEUED',
+      receivedAt,
+    });
+
+    return jsonResponse(
+      {
+        ok: true,
+        stored: true,
+        eventId,
+        trustLevel: 'EXTERNAL_UNTRUSTED',
+        dlpRedacted,
+        injectionsStripped,
       },
       202,
     );

@@ -5,6 +5,7 @@
  */
 
 import { createEmptyDepartmentRecord } from '../core/analytics.ts';
+import { createDefaultCompanyBrain } from '../core/companyBrain.ts';
 import { createDefaultRegistry } from '../core/registry.ts';
 import { createAuditEntry, createDefaultMcpTools } from '../core/security.ts';
 import { nowIso } from '../core/crypto.ts';
@@ -14,6 +15,7 @@ import type {
   AgentMessage,
   ApprovalTicket,
   AuditEntry,
+  CompanyBrainEntry,
   CompanyState,
   ContentCalendarItem,
   CrmLead,
@@ -636,6 +638,18 @@ export function createDefaultIntegrations(timestamp = nowIso()): IntegrationReco
       quotaSummary: { tier: '₹0 Free Quota', limit: '10,000 units/day' },
       updatedAt: timestamp,
     },
+    {
+      integrationId: 'whatsapp_cloud',
+      name: 'WhatsApp Cloud API (Meta)',
+      category: 'messaging',
+      authType: 'API_KEY',
+      requiredEnv: ['CORPOS_WHATSAPP_TOKEN', 'CORPOS_WHATSAPP_PHONE_ID'],
+      status: 'DISCONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+      quotaSummary: { tier: '₹0 Free Service Tier', provider: 'Meta Graph API' },
+      updatedAt: timestamp,
+    },
   ];
 }
 
@@ -665,6 +679,7 @@ export async function createBootstrapState(
   };
 
   const sampleProjects = createDefaultSampleProjects(timestamp);
+  const companyBrain = createDefaultCompanyBrain(timestamp);
 
   const initAudit = await createAuditEntry({
     prevEntry: undefined,
@@ -672,7 +687,7 @@ export async function createBootstrapState(
     eventType: 'SYSTEM_INIT',
     targetId: 'corpos-v4.0.0',
     outcome: 'INFO',
-    details: `Initialized CorpOS v4.1.0 with 12 departments, ${agents.length} signed agents, ${mcpTools.length} signed MCP tools, ${policyRules.length} L0–L5 policy rules, ${integrations.length} integrations, ${sampleProjects.length} sample projects, and zero-cost Deterministic Offline Mode.`,
+    details: `Initialized CorpOS v4.2.0 with 12 departments, ${agents.length} signed agents, ${mcpTools.length} signed MCP tools, ${policyRules.length} L0–L5 policy rules, ${integrations.length} integrations, ${sampleProjects.length} sample projects, ${companyBrain.length} Company Brain rules, and zero-cost Deterministic Offline Mode.`,
     timestamp,
   });
 
@@ -741,6 +756,7 @@ export async function createBootstrapState(
     systemHeartbeats: [],
     sampleProjects,
     agencyDeals: [],
+    companyBrain,
     auditLog: [initAudit],
   };
 }
@@ -810,6 +826,7 @@ export interface StorageAdapter {
   appendHeartbeat(hb: SystemHeartbeat): Promise<void>;
   upsertSampleProject(sample: SampleProject): Promise<void>;
   upsertAgencyDeal(deal: AgencyDeal): Promise<void>;
+  upsertCompanyBrainEntry(entry: CompanyBrainEntry): Promise<void>;
   appendAudit(entry: AuditEntry): Promise<void>;
   reset(): Promise<PersistedCorpState>;
 }
@@ -983,6 +1000,14 @@ export class InMemoryStorageAdapter implements StorageAdapter {
     const idx = s.agencyDeals.findIndex((d) => d.dealId === deal.dealId);
     if (idx >= 0) s.agencyDeals[idx] = deal;
     else s.agencyDeals.unshift(deal);
+  }
+
+  async upsertCompanyBrainEntry(entry: CompanyBrainEntry): Promise<void> {
+    const s = this.getState();
+    if (!Array.isArray(s.companyBrain)) s.companyBrain = [];
+    const idx = s.companyBrain.findIndex((b) => b.id === entry.id);
+    if (idx >= 0) s.companyBrain[idx] = entry;
+    else s.companyBrain.unshift(entry);
   }
 
   async appendAudit(entry: AuditEntry): Promise<void> {

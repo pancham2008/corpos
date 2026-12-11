@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createDefaultCompanyBrain } from '../core/companyBrain.ts';
 import { createDefaultRegistry } from '../core/registry.ts';
 import { createDefaultMcpTools } from '../core/security.ts';
 import {
@@ -270,7 +271,7 @@ CREATE TABLE IF NOT EXISTS scheduled_jobs (
   job_id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   cadence TEXT NOT NULL,
-  job_type TEXT NOT NULL CHECK(job_type IN ('DAILY_STANDUP','SECURITY_AUDIT','QUOTA_REPORT','ENCRYPTED_BACKUP','DATA_QUALITY_CHECK')),
+  job_type TEXT NOT NULL CHECK(job_type IN ('DAILY_STANDUP','SECURITY_AUDIT','QUOTA_REPORT','ENCRYPTED_BACKUP','DATA_QUALITY_CHECK','MONDAY_DIGEST')),
   min_autonomy_level INTEGER NOT NULL,
   enabled INTEGER NOT NULL,
   last_run_at TEXT,
@@ -393,6 +394,14 @@ CREATE TABLE IF NOT EXISTS agency_deals (
   updated_at TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS company_brain (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL CHECK(category IN ('SERVICE','PRICING','CASE_STUDY','RULE','TONE')),
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
 CREATE INDEX IF NOT EXISTS idx_tasks_queue_status ON tasks(status, department, updated_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_objective ON tasks(objective_id);
 CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status, created_at);
@@ -411,6 +420,7 @@ CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status, created_at DE
 CREATE INDEX IF NOT EXISTS idx_sample_projects_niche ON sample_projects(niche, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agency_deals_status ON agency_deals(status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agency_deals_followup ON agency_deals(opted_out, next_followup_at);
+CREATE INDEX IF NOT EXISTS idx_company_brain_cat ON company_brain(category, updated_at DESC);
 `;
 
 export class SqliteStorageAdapter {
@@ -479,6 +489,37 @@ export class SqliteStorageAdapter {
       this.db.exec(
         'ALTER TABLE crm_leads ADD COLUMN opted_out INTEGER NOT NULL DEFAULT 0',
       );
+    }
+
+    const sjRow = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_jobs'")
+      .get();
+    const sjDdl = String(sjRow?.sql || '');
+    if (sjDdl && !sjDdl.includes('MONDAY_DIGEST')) {
+      this.db.exec(`
+        BEGIN IMMEDIATE;
+        CREATE TABLE scheduled_jobs_v42 (
+          job_id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          cadence TEXT NOT NULL,
+          job_type TEXT NOT NULL CHECK(job_type IN ('DAILY_STANDUP','SECURITY_AUDIT','QUOTA_REPORT','ENCRYPTED_BACKUP','DATA_QUALITY_CHECK','MONDAY_DIGEST')),
+          min_autonomy_level INTEGER NOT NULL,
+          enabled INTEGER NOT NULL,
+          last_run_at TEXT,
+          last_status TEXT,
+          next_run_at TEXT
+        ) STRICT;
+        INSERT INTO scheduled_jobs_v42 (
+          job_id, name, cadence, job_type, min_autonomy_level, enabled, last_run_at, last_status, next_run_at
+        )
+        SELECT
+          job_id, name, cadence, job_type, min_autonomy_level, enabled, last_run_at, last_status, next_run_at
+        FROM scheduled_jobs;
+        DROP TABLE scheduled_jobs;
+        ALTER TABLE scheduled_jobs_v42 RENAME TO scheduled_jobs;
+        CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_enabled ON scheduled_jobs(enabled, job_type);
+        COMMIT;
+      `);
     }
   }
 
@@ -624,6 +665,13 @@ export class SqliteStorageAdapter {
     if ((this._cache.sampleProjects || []).length === 0) {
       for (const sample of createDefaultSampleProjects()) {
         await this.upsertSampleProject(sample);
+        mutated = true;
+      }
+    }
+
+    if ((this._cache.companyBrain || []).length === 0) {
+      for (const entry of createDefaultCompanyBrain()) {
+        await this.upsertCompanyBrainEntry(entry);
         mutated = true;
       }
     }
@@ -1018,6 +1066,17 @@ export class SqliteStorageAdapter {
         updatedAt: r.updated_at,
       }));
 
+    const companyBrain = this.db
+      .prepare('SELECT * FROM company_brain ORDER BY category ASC, updated_at DESC')
+      .all()
+      .map((r) => ({
+        id: r.id,
+        category: r.category,
+        title: r.title,
+        content: r.content,
+        updatedAt: r.updated_at,
+      }));
+
     const auditLog = this.db
       .prepare('SELECT * FROM audit_log ORDER BY seq ASC')
       .all()
@@ -1057,6 +1116,7 @@ export class SqliteStorageAdapter {
       systemHeartbeats,
       sampleProjects,
       agencyDeals,
+      companyBrain,
       auditLog,
     };
   }
@@ -1092,6 +1152,7 @@ export class SqliteStorageAdapter {
     for (const hb of next.systemHeartbeats || []) await this.appendHeartbeat(hb);
     for (const sp of next.sampleProjects || []) await this.upsertSampleProject(sp);
     for (const deal of next.agencyDeals || []) await this.upsertAgencyDeal(deal);
+    for (const brain of next.companyBrain || []) await this.upsertCompanyBrainEntry(brain);
     for (const aud of next.auditLog) await this.appendAudit(aud);
     this._cache = this._loadAllFromDb();
   }
@@ -1949,6 +2010,27 @@ export class SqliteStorageAdapter {
     }
   }
 
+  async upsertCompanyBrainEntry(entry) {
+    this.db
+      .prepare(
+        `INSERT INTO company_brain (
+          id, category, title, content, updated_at
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          category = excluded.category,
+          title = excluded.title,
+          content = excluded.content,
+          updated_at = excluded.updated_at`,
+      )
+      .run(entry.id, entry.category, entry.title, entry.content, entry.updatedAt);
+    if (this._cache) {
+      if (!Array.isArray(this._cache.companyBrain)) this._cache.companyBrain = [];
+      const idx = this._cache.companyBrain.findIndex((b) => b.id === entry.id);
+      if (idx >= 0) this._cache.companyBrain[idx] = entry;
+      else this._cache.companyBrain.unshift(entry);
+    }
+  }
+
   /**
    * Reloads fresh audit_log rows directly from SQLite (used for tamper verification).
    */
@@ -2037,6 +2119,7 @@ export class SqliteStorageAdapter {
       DELETE FROM system_heartbeats;
       DELETE FROM agency_deals;
       DELETE FROM sample_projects;
+      DELETE FROM company_brain;
       DELETE FROM audit_log;
       DELETE FROM agent_prompt_versions;
       DELETE FROM agents;

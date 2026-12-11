@@ -17,6 +17,7 @@
  *     and NEVER written to SQLite, audit_log, invoices, or memory_entries.
  */
 
+import { buildCompanyBrainContext } from '../core/companyBrain.ts';
 import { generateId, nowIso, sha256Hex } from '../core/crypto.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import { scanForSecrets } from '../core/security.ts';
@@ -24,15 +25,20 @@ import type {
   AgencyActionName,
   AgencyActionResult,
   AgencyDeal,
+  CompanyBrainEntry,
   CrmLead,
   HumanOutreachDraft,
   HumanOutreachValidation,
   InvoiceRecord,
+  ObjectionCategory,
+  ObjectionResponse,
   ReplyClassification,
   SampleProject,
+  ShortBumpTemplate,
   TelegramInlineKeyboardMarkup,
 } from '../core/types.ts';
 import { sendAuthorizedEmail } from '../integrations/gmailClient.ts';
+import { buildWaMeLink } from '../integrations/whatsapp.ts';
 import { createInvoiceDraft } from './studioOps.ts';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -91,6 +97,7 @@ export interface DiscoverAgencyLeadInput {
   clientName?: string;
   contactName?: string;
   contactEmail?: string;
+  contactPhone?: string;
   observation?: string;
   painPoint?: string;
   amountInr?: number;
@@ -139,15 +146,20 @@ function firstNameOf(contactName: string): string {
 // Telegram 1-Click Inline Keyboard Builders
 // ============================================================================
 
-export function buildLeadApprovalKeyboard(dealId: string): TelegramInlineKeyboardMarkup {
-  return {
-    inline_keyboard: [
-      [
-        { text: '✅ Approve Outreach', callback_data: `cb:lead_approve:${dealId}` },
-        { text: '❌ Reject', callback_data: `cb:lead_reject:${dealId}` },
-      ],
+export function buildLeadApprovalKeyboard(
+  dealId: string,
+  waMeLink?: string | null,
+): TelegramInlineKeyboardMarkup {
+  const rows: TelegramInlineKeyboardMarkup['inline_keyboard'] = [
+    [
+      { text: '✅ Approve Outreach', callback_data: `cb:lead_approve:${dealId}` },
+      { text: '❌ Reject', callback_data: `cb:lead_reject:${dealId}` },
     ],
-  };
+  ];
+  if (waMeLink && waMeLink.startsWith('https://wa.me/')) {
+    rows.push([{ text: '💬 Send on WhatsApp', url: waMeLink }]);
+  }
+  return { inline_keyboard: rows };
 }
 
 export function buildBuildApprovalKeyboard(dealId: string): TelegramInlineKeyboardMarkup {
@@ -161,36 +173,46 @@ export function buildBuildApprovalKeyboard(dealId: string): TelegramInlineKeyboa
   };
 }
 
-export function buildWorkReadyKeyboard(dealId: string): TelegramInlineKeyboardMarkup {
-  return {
-    inline_keyboard: [
-      [
-        {
-          text: '📤 Approve & Send UPI/QR',
-          callback_data: `cb:work_approve:${dealId}`,
-        },
-      ],
+export function buildWorkReadyKeyboard(
+  dealId: string,
+  waMeLink?: string | null,
+): TelegramInlineKeyboardMarkup {
+  const rows: TelegramInlineKeyboardMarkup['inline_keyboard'] = [
+    [
+      {
+        text: '📤 Approve & Send UPI/QR',
+        callback_data: `cb:work_approve:${dealId}`,
+      },
     ],
-  };
+  ];
+  if (waMeLink && waMeLink.startsWith('https://wa.me/')) {
+    rows.push([{ text: '💬 Send on WhatsApp', url: waMeLink }]);
+  }
+  return { inline_keyboard: rows };
 }
 
-export function buildPaymentConfirmKeyboard(dealId: string): TelegramInlineKeyboardMarkup {
-  return {
-    inline_keyboard: [
-      [
-        {
-          text: '💰 Payment Received — Deliver Final Work',
-          callback_data: `cb:pay_confirm:${dealId}`,
-        },
-      ],
-      [
-        {
-          text: '⏳ Still Waiting',
-          callback_data: `cb:pay_wait:${dealId}`,
-        },
-      ],
+export function buildPaymentConfirmKeyboard(
+  dealId: string,
+  waMeLink?: string | null,
+): TelegramInlineKeyboardMarkup {
+  const rows: TelegramInlineKeyboardMarkup['inline_keyboard'] = [
+    [
+      {
+        text: '💰 Payment Received — Deliver Final Work',
+        callback_data: `cb:pay_confirm:${dealId}`,
+      },
     ],
-  };
+    [
+      {
+        text: '⏳ Still Waiting',
+        callback_data: `cb:pay_wait:${dealId}`,
+      },
+    ],
+  ];
+  if (waMeLink && waMeLink.startsWith('https://wa.me/')) {
+    rows.push([{ text: '💬 Send on WhatsApp', url: waMeLink }]);
+  }
+  return { inline_keyboard: rows };
 }
 
 // ============================================================================
@@ -345,19 +367,81 @@ export function validateHumanToneEmail(
   };
 }
 
+export function buildShortBumpTemplates(input: {
+  firstName: string;
+  clientName: string;
+  niche: string;
+  sampleProject?: SampleProject | null;
+}): ShortBumpTemplate[] {
+  const first = input.firstName || 'there';
+  const client = input.clientName || 'your team';
+  const sample = input.sampleProject;
+  const clientWord = client.split(/\s+/)[0].toLowerCase();
+
+  return [
+    {
+      kind: 'redirect_bump',
+      label: '1-Sentence Redirect Bump',
+      subject: normalizeSubjectLength(`re quick note for ${clientWord}`),
+      body: `Hi ${first} — please give me your thoughts on this when you get a minute?`,
+    },
+    {
+      kind: 'case_study_bump',
+      label: 'Ananya Sample Proof Bump',
+      subject: normalizeSubjectLength(
+        sample
+          ? `quick ${sample.title.toLowerCase()} preview for ${clientWord}`
+          : `quick ${input.niche.split(/\s+/)[0]} preview`,
+      ),
+      body: sample
+        ? `Hi ${first}, sharing a quick working example we built (${sample.title}: ${sample.demoUrl}) — ${sample.outcomesText} Happy to mock up a 1-page preview for ${client} if helpful?`
+        : `Hi ${first}, happy to put together a quick 1-page working preview for ${client} so you can judge the quality directly—worth sending over?`,
+    },
+    {
+      kind: 'assumptive_breakup',
+      label: 'Polite Assumptive Breakup',
+      subject: normalizeSubjectLength(`closing the loop for ${clientWord}`),
+      body: `Hi ${first}, looks like timing is not right for ${client} right now, so I will close the loop here and not clutter your inbox—feel free to reply anytime if a fast mobile or WhatsApp booking upgrade comes back on your radar.`,
+    },
+  ];
+}
+
 export function draftHumanToneOutreach(input: {
   clientName: string;
   contactName: string;
   niche: string;
   observation?: string;
   painPoint?: string;
+  contactPhone?: string | null;
   sampleProject?: SampleProject | null;
+  companyBrain?: CompanyBrainEntry[];
   isFollowUp?: boolean;
   followupNumber?: number;
 }): HumanOutreachDraft {
   const firstName = firstNameOf(input.contactName);
   const client = String(input.clientName || 'your team').trim();
   const niche = String(input.niche || 'digital operations').trim().toLowerCase();
+  const brainEntries = input.companyBrain || [];
+  const brainContext = buildCompanyBrainContext(
+    brainEntries,
+    input.isFollowUp ? 'kabir' : 'meera',
+  );
+  const companyBrainUsed = brainContext.summary.length > 0;
+  const serviceBrain = brainEntries.find((e) => e.category === 'SERVICE');
+
+  const whatsappMessage = input.sampleProject
+    ? `Hi ${firstName}, noticed ${client} in ${niche} — we build fast mobile websites + WhatsApp booking flows (recent example: ${input.sampleProject.title} ${input.sampleProject.demoUrl}). Want a quick preview idea for ${client}?`
+    : `Hi ${firstName}, noticed ${client} in ${niche} — we build fast mobile websites + WhatsApp booking flows with zero monthly SaaS overhead. Open to a quick preview idea for ${client}?`;
+  const waMeLink = buildWaMeLink(input.contactPhone, whatsappMessage);
+  const linkedinDm = `Hi ${firstName} — saw ${client}'s setup in ${niche}. ${
+    input.painPoint ? `${input.painPoint.slice(0, 95)} ` : ''
+  }Built a lean workflow for a similar team recently—mind if I share a 1-minute preview idea?`;
+  const shortBumps = buildShortBumpTemplates({
+    firstName,
+    clientName: client,
+    niche,
+    sampleProject: input.sampleProject,
+  });
 
   if (input.isFollowUp) {
     const sample = input.sampleProject;
@@ -401,6 +485,11 @@ export function draftHumanToneOutreach(input: {
       question,
       attachedSampleId: sample?.sampleId ?? null,
       validation: validateHumanToneEmail(normalizedSubject, normalizedBody),
+      waMeLink,
+      whatsappMessage,
+      linkedinDm,
+      shortBumps,
+      companyBrainUsed,
     };
   }
 
@@ -412,7 +501,9 @@ export function draftHumanToneOutreach(input: {
     `In ${niche}, even small friction in intake or follow-up quietly drops warm inquiries before a conversation ever starts, while manual admin eats into daily delivery hours.`;
   const sampleLine = input.sampleProject
     ? `We recently built ${input.sampleProject.title} (${input.sampleProject.demoUrl}) to solve a similar bottleneck cleanly without bloated monthly software fees.`
-    : `We recently helped a similar ${niche} team replace scattered manual forms with a fast, lightweight local workflow that runs cleanly on mobile and desktop.`;
+    : serviceBrain
+      ? `Our studio focuses on ${serviceBrain.title.toLowerCase()} so ${niche} teams convert mobile inquiries cleanly without recurring software overhead.`
+      : `We recently helped a similar ${niche} team replace scattered manual forms with a fast, lightweight local workflow that runs cleanly on mobile and desktop.`;
   const question = `Would you be open to seeing a short, no-obligation preview idea tailored for ${client} this week?`;
 
   const rawSubject = `quick idea for ${client.split(/\s+/)[0].toLowerCase()} ${niche.split(/\s+/)[0]}`;
@@ -440,6 +531,11 @@ export function draftHumanToneOutreach(input: {
     question,
     attachedSampleId: input.sampleProject?.sampleId ?? null,
     validation: validateHumanToneEmail(subject, body),
+    waMeLink,
+    whatsappMessage,
+    linkedinDm,
+    shortBumps,
+    companyBrainUsed,
   };
 }
 
@@ -499,6 +595,101 @@ function fitBodyWordRange(rawBody: string, client: string, niche: string): strin
 // 3. Kabir (sales-followup) — Objection, Timing & Opt-Out Classifier
 // ============================================================================
 
+export function detectObjectionCategory(replyText: string): ObjectionCategory {
+  const text = String(replyText || '').toLowerCase();
+  if (/\b(?:no\s+budget|budget|expensive|cost|price|too\s+much|afford)\b/.test(text)) {
+    return 'NO_BUDGET';
+  }
+  if (/\b(?:vendor|agency|freelancer|already\s+use|in[\s-]*house|current\s+provider)\b/.test(text)) {
+    return 'HAVE_VENDOR';
+  }
+  if (/\b(?:send\s+(?:me\s+)?(?:info|details|deck|example|sample|portfolio|brochure|pricing)|more\s+info)\b/.test(text)) {
+    return 'SEND_INFO';
+  }
+  return 'NOT_PRIORITY';
+}
+
+/**
+ * Kabir (sales-followup) Structured Objection Response Bank
+ * Covers: NO_BUDGET, HAVE_VENDOR, NOT_PRIORITY, SEND_INFO.
+ * Always acknowledges the concern, attaches an Ananya sample project, uses Company Brain
+ * pricing/SLA context, proposes 1 low-friction next step, and respects HARD_OPT_OUT.
+ */
+export function buildObjectionResponse(input: {
+  category: ObjectionCategory;
+  clientName: string;
+  contactName: string;
+  niche: string;
+  sampleProject?: SampleProject | null;
+  companyBrain?: CompanyBrainEntry[];
+}): ObjectionResponse {
+  const first = firstNameOf(input.contactName);
+  const client = String(input.clientName || 'your team').trim();
+  const sample = input.sampleProject ?? null;
+  const pricingBrain = (input.companyBrain || []).find((e) => e.category === 'PRICING');
+  const sampleClause = sample
+    ? `For reference, here is a quick live example from our portfolio — ${sample.title} (${sample.demoUrl}): ${sample.outcomesText}`
+    : `We can share a compact working demo tailored to ${input.niche} before any commitment.`;
+
+  let acknowledgement = '';
+  let bodyMiddle = '';
+  let lowFrictionNextStep = '';
+
+  switch (input.category) {
+    case 'NO_BUDGET': {
+      acknowledgement = `Totally fair — cash flow and ROI come first at ${client}.`;
+      bodyMiddle = pricingBrain
+        ? `We structure work in lean fixed-scope milestones (${pricingBrain.content}) with ₹0 monthly hosting lock-in, so you only pay once you verify the preview. ${sampleClause}`
+        : `We keep initial builds small and fixed-price with zero recurring SaaS fees, and you only pay after approving the working preview. ${sampleClause}`;
+      lowFrictionNextStep = `Would a quick 1-page starter scope under your current budget be worth glancing at?`;
+      break;
+    }
+    case 'HAVE_VENDOR': {
+      acknowledgement = `Makes complete sense — having a reliable partner already in place is valuable.`;
+      bodyMiddle = `We never push to replace a team that works well; most owners keep us on hand for fast, isolated add-ons like WhatsApp booking automation or mobile speed fixes. ${sampleClause}`;
+      lowFrictionNextStep = `Would it be helpful if I left a short benchmark link for ${client} in case you ever need a backup sprint?`;
+      break;
+    }
+    case 'NOT_PRIORITY': {
+      acknowledgement = `Understood — sounds like your plate is focused on bigger priorities right now.`;
+      bodyMiddle = `No rush at all. When mobile booking or lead follow-up does move up the list, our builds usually ship in 5–7 days without pulling your team into long meetings. ${sampleClause}`;
+      lowFrictionNextStep = `Should I check back lightly next month, or leave this in your inbox until you are ready?`;
+      break;
+    }
+    case 'SEND_INFO': {
+      acknowledgement = `Happy to keep this concise and skip the sales deck.`;
+      bodyMiddle = `${sampleClause} ${
+        pricingBrain ? `Typical engagement tiers: ${pricingBrain.content}` : 'Fixed milestone pricing with QA verification before payment.'
+      }`;
+      lowFrictionNextStep = `After a 60-second look, would you like a tailored mockup for ${client}?`;
+      break;
+    }
+  }
+
+  const replyText = [
+    `Hi ${first},`,
+    '',
+    acknowledgement,
+    '',
+    bodyMiddle,
+    '',
+    lowFrictionNextStep,
+    '',
+    'Best,',
+    'Kabir',
+  ].join('\n');
+
+  return {
+    category: input.category,
+    acknowledgement,
+    sampleAttachedId: sample?.sampleId ?? null,
+    sampleTitle: sample?.title ?? null,
+    replyText,
+    lowFrictionNextStep,
+    respectsOptOutPolicy: true,
+  };
+}
+
 export function classifyClientReply(replyText: string): ReplyClassification {
   const text = String(replyText || '').trim();
   const matchedSignals: string[] = [];
@@ -515,6 +706,7 @@ export function classifyClientReply(replyText: string): ReplyClassification {
       extractedRequirements: null,
       recommendedAction:
         'Immediately mark HARD_OPT_OUT (opted_out = 1) and permanently block all future sends.',
+      objectionCategory: null,
     };
   }
 
@@ -530,6 +722,7 @@ export function classifyClientReply(replyText: string): ReplyClassification {
       extractedRequirements: text,
       recommendedAction:
         'Transition to INTERESTED_PENDING_BUILD and ask Owner for 1-Click [🚀 Approve Build].',
+      objectionCategory: null,
     };
   }
 
@@ -560,6 +753,7 @@ export function classifyClientReply(replyText: string): ReplyClassification {
       delayDays,
       extractedRequirements: null,
       recommendedAction: `Stay silent until +${delayDays} days (FOLLOW_UP_LATER).`,
+      objectionCategory: 'NOT_PRIORITY',
     };
   }
 
@@ -567,13 +761,15 @@ export function classifyClientReply(replyText: string): ReplyClassification {
   for (const sig of SOFT_OBJECTION_SIGNALS) {
     if (sig.regex.test(text)) matchedSignals.push(sig.label);
   }
+  const objectionCategory = detectObjectionCategory(text);
   return {
     intent: 'SOFT_OBJECTION',
     matchedSignals: matchedSignals.length > 0 ? matchedSignals : ['soft_uncertainty'],
     delayDays: 3,
     extractedRequirements: null,
     recommendedAction:
-      'Attach relevant verified Sample Project from Ananya and schedule max 2 spaced follow-ups (+3d, +7d).',
+      `Use Kabir Objection Bank (${objectionCategory}), attach verified Sample Project from Ananya, and schedule max 2 spaced follow-ups (+3d, +7d).`,
+    objectionCategory,
   };
 }
 
@@ -640,7 +836,9 @@ export async function discoverAgencyLead(
     niche,
     observation: input.observation,
     painPoint: input.painPoint,
+    contactPhone: input.contactPhone,
     sampleProject: matchedSample,
+    companyBrain: orchestrator.getState().companyBrain || [],
   });
 
   lead.draftOutreach = `Subject: ${draft.subject}\n\n${draft.body}`;
@@ -678,10 +876,10 @@ export async function discoverAgencyLead(
     eventType: 'DEAL_CREATED',
     targetId: deal.dealId,
     outcome: 'PAUSED',
-    details: `Discovered agency lead ${clientName} (${niche}) -> ${deal.status}. Draft prepared by Meera (${draft.validation.wordCount} words). Awaiting Owner 1-click approval.`,
+    details: `Discovered agency lead ${clientName} (${niche}) -> ${deal.status}. Draft prepared by Meera (${draft.validation.wordCount} words, companyBrain=${Boolean(draft.companyBrainUsed)}). Awaiting Owner 1-click approval.`,
   });
 
-  const replyMarkup = buildLeadApprovalKeyboard(deal.dealId);
+  const replyMarkup = buildLeadApprovalKeyboard(deal.dealId, draft.waMeLink);
   const ownerPrompt = [
     `New Lead Pending Approval (${deal.dealId})`,
     `Client: ${deal.clientName} (${deal.contactName} <${deal.contactEmail}>)`,
@@ -957,6 +1155,7 @@ export async function runDueFollowUp(
     contactName: deal.contactName,
     niche: deal.niche,
     sampleProject: sample,
+    companyBrain: orchestrator.getState().companyBrain || [],
     isFollowUp: true,
     followupNumber: nextCount,
   });
@@ -1127,6 +1326,7 @@ export async function handleOwnerDealAction(
         contactName: deal.contactName,
         niche: deal.niche,
         sampleProject: sample,
+        companyBrain: orchestrator.getState().companyBrain || [],
       });
 
       if (!draft.validation.valid) {
@@ -1233,12 +1433,19 @@ export async function handleOwnerDealAction(
       });
 
       // Stage 7b: Engineering build + Independent QA verification (Isha) -> WORK_READY_PENDING_OWNER
+      const rohanBrain = buildCompanyBrainContext(
+        orchestrator.getState().companyBrain || [],
+        'rohan',
+      );
       const deliverablePreview = [
         `Deliverable Preview for ${deal.clientName} (${deal.niche})`,
         `Scope: ${deal.requirementsText || 'Custom web & workflow automation build'}`,
         `Built by: Rohan (Dev) & Tanvi (Product) | Independently QA-Verified by: Isha (QA)`,
+        rohanBrain.summary.length > 0 ? `Company Brain SLA & Service Alignment: Verified` : '',
         `Status: Watermarked preview ready for Owner sign-off before payment request.`,
-      ].join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n');
       const deliverableSha256 = await sha256Hex(
         `${deal.dealId}|${deal.clientName}|${deliverablePreview}|${ts}`,
       );

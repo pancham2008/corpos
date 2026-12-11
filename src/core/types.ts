@@ -359,7 +359,8 @@ export type ScheduledJobType =
   | 'SECURITY_AUDIT'
   | 'QUOTA_REPORT'
   | 'ENCRYPTED_BACKUP'
-  | 'DATA_QUALITY_CHECK';
+  | 'DATA_QUALITY_CHECK'
+  | 'MONDAY_DIGEST';
 
 export interface ScheduledJob {
   jobId: string;
@@ -454,7 +455,12 @@ export type AuditEventType =
   | 'DEAL_PAYMENT_REQUESTED'
   | 'DEAL_DELIVERED_PAID'
   | 'SAMPLE_PROJECT_ADDED'
-  | 'TELEGRAM_CALLBACK';
+  | 'TELEGRAM_CALLBACK'
+  | 'COMPANY_BRAIN_UPDATED'
+  | 'PROSPECT_DISCOVERED'
+  | 'WEBSITE_AUDITED'
+  | 'WHATSAPP_SENT'
+  | 'MONDAY_DIGEST_SENT';
 
 export interface AuditEntry {
   seq: number;
@@ -644,6 +650,7 @@ export interface PolicyEvaluationResult {
 export type IntegrationId =
   | 'github'
   | 'telegram'
+  | 'whatsapp_cloud'
   | 'cloudflare_edge'
   | 'gemini_free'
   | 'groq_free'
@@ -741,6 +748,7 @@ export interface PersistedCorpState {
   systemHeartbeats: SystemHeartbeat[];
   sampleProjects: SampleProject[];
   agencyDeals: AgencyDeal[];
+  companyBrain: CompanyBrainEntry[];
   auditLog: AuditEntry[];
 }
 
@@ -1103,6 +1111,13 @@ export interface HumanOutreachValidation {
   errors: string[];
 }
 
+export interface ShortBumpTemplate {
+  kind: 'redirect_bump' | 'case_study_bump' | 'assumptive_breakup';
+  label: string;
+  subject: string;
+  body: string;
+}
+
 export interface HumanOutreachDraft {
   authorAgentId: 'sales-copywriter' | 'sales-followup';
   subject: string;
@@ -1112,6 +1127,11 @@ export interface HumanOutreachDraft {
   question: string;
   attachedSampleId: string | null;
   validation: HumanOutreachValidation;
+  waMeLink?: string | null;
+  whatsappMessage?: string;
+  linkedinDm?: string;
+  shortBumps?: ShortBumpTemplate[];
+  companyBrainUsed?: boolean;
 }
 
 export type ReplyIntent =
@@ -1126,11 +1146,13 @@ export interface ReplyClassification {
   delayDays: number | null;
   extractedRequirements: string | null;
   recommendedAction: string;
+  objectionCategory?: ObjectionCategory | null;
 }
 
 export interface TelegramInlineButton {
   text: string;
-  callback_data: string;
+  callback_data?: string;
+  url?: string;
 }
 
 export interface TelegramInlineKeyboardMarkup {
@@ -1170,6 +1192,112 @@ export interface AgencyActionResult {
   outreachDraft?: HumanOutreachDraft | null;
   classification?: ReplyClassification | null;
 }
+
+// ============================================================================
+// Part 3A: Company Brain, Map Prospect Finder, SSRF Website Auditor,
+//          Objection Bank, WhatsApp Cloud API & Monday CEO Revenue Digest
+// ============================================================================
+
+export type CompanyBrainCategory =
+  | 'SERVICE'
+  | 'PRICING'
+  | 'CASE_STUDY'
+  | 'RULE'
+  | 'TONE';
+
+export interface CompanyBrainEntry {
+  id: string;
+  category: CompanyBrainCategory;
+  title: string;
+  content: string;
+  updatedAt: string;
+}
+
+export interface DiscoveredProspect {
+  name: string;
+  category: string;
+  address: string;
+  phone: string | null;
+  website: string | null;
+  email: string | null;
+  lat: number | null;
+  lon: number | null;
+  googleMapsUrl: string;
+  source: 'openstreetmap' | 'rss_demand' | 'google_places';
+  trustLevel: 'EXTERNAL_UNTRUSTED';
+  skippedReason?: 'DUPLICATE_CRM' | 'HARD_OPT_OUT' | null;
+}
+
+export interface ProspectDiscoveryReport {
+  city: string;
+  category: string;
+  sourceUsed: 'openstreetmap' | 'rss_demand' | 'google_places';
+  discovered: DiscoveredProspect[];
+  skippedDuplicates: number;
+  skippedOptOut: number;
+  trustLevel: 'EXTERNAL_UNTRUSTED';
+  fetchedAt: string;
+}
+
+export interface WebsiteAuditResult {
+  url: string | null;
+  reachable: boolean;
+  ssrfBlocked: boolean;
+  ssrfReason: string | null;
+  hasWebsite: boolean;
+  hasHttps: boolean;
+  hasMobileViewport: boolean;
+  hasWhatsAppOrBookingCta: boolean;
+  publicEmail: string | null;
+  publicPhone: string | null;
+  fitScore: number;
+  qualifiedForOwnerQueue: boolean;
+  painPointHook: string;
+  injectionsStripped: number;
+  bytesRead: number;
+  trustLevel: 'EXTERNAL_UNTRUSTED';
+  auditedAt: string;
+}
+
+export type ObjectionCategory =
+  | 'NO_BUDGET'
+  | 'HAVE_VENDOR'
+  | 'NOT_PRIORITY'
+  | 'SEND_INFO';
+
+export interface ObjectionResponse {
+  category: ObjectionCategory;
+  acknowledgement: string;
+  sampleAttachedId: string | null;
+  sampleTitle: string | null;
+  replyText: string;
+  lowFrictionNextStep: string;
+  respectsOptOutPolicy: boolean;
+}
+
+export interface WhatsAppSendResult {
+  ok: boolean;
+  status: 'SENT' | 'BLOCKED_CONFIG' | 'BLOCKED_DLP' | 'BLOCKED_OPT_OUT' | 'ERROR';
+  messageId?: string;
+  httpStatus?: number;
+  reason?: string;
+}
+
+export interface MondayDigestReport {
+  generatedAt: string;
+  authoredBy: 'data-analyst';
+  reviewedBy: 'exec-ceo';
+  collectedRevenueInr: number;
+  paidDealsCount: number;
+  pendingPaymentInr: number;
+  pendingPaymentDealsCount: number;
+  awaitingOwnerApprovalCount: number;
+  stalledFollowupsCount: number;
+  topOwnerAction: string;
+  summaryText: string;
+  telegramSent: boolean;
+}
+
 
 
 
