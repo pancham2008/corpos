@@ -115,7 +115,7 @@ export default function App() {
       <div className="flex min-h-screen items-center justify-center bg-[#090D16] p-6 text-slate-300">
         <div className="w-full max-w-sm rounded-xl border border-slate-800 bg-[#0F1624] p-6">
           <div className="text-base font-semibold text-slate-100">
-            Initializing CorpOS v4.0.0-stage4a
+            Initializing CorpOS v4.0.0-stage4b
           </div>
           <p className="mt-2 text-xs text-slate-400">
             Verifying 29 signed agent manifests across 12 departments, 45 MCP
@@ -361,7 +361,10 @@ export default function App() {
                 busy={corp.busy}
                 onSubmitObjective={corp.submitObjective}
                 onTestSelfVerify={corp.testSelfVerificationBlock}
+                onRunResearch={corp.runResearchQuery}
+                onFetchGitHubOps={corp.fetchGitHubOps}
                 onGoToApprovals={() => setActiveTab('approvals')}
+                onGoToSecurity={() => setActiveTab('security')}
               />
             )}
 

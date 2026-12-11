@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CorpOS v3.0.0 Performance & Termux ARM64 Memory Benchmark (`npm run bench`).
+ * CorpOS v4.0.0-stage4b Performance & Termux ARM64 Memory Benchmark (`npm run bench`).
  * Targets:
  *   - Peak RSS < 120 MB across all 12 departments & 29 agents
  *   - Sub-millisecond SQLite indexed query latency
@@ -94,7 +94,7 @@ async function main() {
     const peakRssMb = peakRssBytes / (1024 * 1024);
     const state = storage.getState();
 
-    console.log('=== CorpOS v3.0.0 Termux ARM64 / Node Benchmark ===');
+    console.log('=== CorpOS v4.0.0-stage4b Termux ARM64 / Node Benchmark ===');
     console.log(`Runtime:                  Node ${process.version} (${process.arch}/${process.platform})`);
     console.log(`Organization Registry:    ${CORE_DEPARTMENTS.length} departments, ${state.agents.length} agents, ${state.mcpTools.length} MCP tools`);
     console.log(`Bootstrap & Schema Init:  ${initMs.toFixed(2)} ms`);

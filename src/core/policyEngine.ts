@@ -70,13 +70,28 @@ export const SELF_MODIFICATION_CATEGORIES: ReadonlySet<PolicyActionCategory> = n
   'PRODUCTION_CONFIG_CHANGE',
 ]);
 
+export const PROTECTED_FILE_LOCK_PATHS: readonly string[] = [
+  'src/core/security.ts',
+  'src/core/policyEngine.ts',
+  'src/core/registry.ts',
+  'src/core/toolEngine.ts',
+  'src/storage/sqliteAdapter.mjs',
+  'src/storage/browserAdapter.ts',
+  '.github/workflows/*',
+  '.env*',
+  'tests/corpos.test.mjs',
+];
+
 const PROTECTED_SELF_MOD_PATTERNS: readonly RegExp[] = [
   /(?:^|\/|\\)security\.ts$/i,
   /(?:^|\/|\\)policyEngine\.ts$/i,
+  /(?:^|\/|\\)registry\.ts$/i,
   /(?:^|\/|\\)toolEngine\.ts$/i,
   /(?:^|\/|\\)sqliteAdapter\.mjs$/i,
   /(?:^|\/|\\)browserAdapter\.ts$/i,
+  /(?:^|\/|\\)\.github(?:\/|\\)workflows(?:\/|\\|$)/i,
   /(?:^|\/|\\)\.env(?:\..+)?$/i,
+  /(?:^|\/|\\)tests(?:\/|\\)corpos\.test\.mjs$/i,
   /(?:^|\/|\\)corpos\.sqlite(?:-wal|-shm)?$/i,
   /^policy_rules(?:[:/].*)?$/i,
   /^security:policy(?:[:/].*)?$/i,

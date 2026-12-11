@@ -10,9 +10,15 @@ import { DEMO_OBJECTIVES } from '../core/orchestrator.ts';
 import type {
   ObjectiveSpec,
   PersistedCorpState,
+  ResearchBrief,
+  ResearchSourceMode,
   Task,
   TaskStatus,
 } from '../core/types.ts';
+import {
+  EngineeringResearchView,
+  type GitHubOpsSnapshot,
+} from './EngineeringResearchView.tsx';
 
 interface ObjectivesTasksViewProps {
   state: PersistedCorpState;
@@ -24,7 +30,14 @@ interface ObjectivesTasksViewProps {
     idempotencyKey?: string;
   }) => Promise<{ deduplicated: boolean; objectiveId: string } | null>;
   onTestSelfVerify: (taskId: string) => Promise<string>;
+  onRunResearch: (input: {
+    query: string;
+    source: ResearchSourceMode;
+    rssUrl?: string;
+  }) => Promise<ResearchBrief | null>;
+  onFetchGitHubOps: (repoSlug: string) => Promise<GitHubOpsSnapshot | null>;
   onGoToApprovals: () => void;
+  onGoToSecurity: () => void;
 }
 
 const STATUS_STYLE: Record<TaskStatus, string> = {
@@ -43,8 +56,12 @@ export const ObjectivesTasksView: React.FC<ObjectivesTasksViewProps> = ({
   busy,
   onSubmitObjective,
   onTestSelfVerify,
+  onRunResearch,
+  onFetchGitHubOps,
   onGoToApprovals,
+  onGoToSecurity,
 }) => {
+  const [subTab, setSubTab] = useState<'pipeline' | 'engineering'>('pipeline');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<ObjectiveSpec['priority']>('HIGH');
@@ -121,10 +138,66 @@ export const ObjectivesTasksView: React.FC<ObjectivesTasksViewProps> = ({
     setSelfVerifyFeedback(reason);
   };
 
+  const researchBriefCount = state.memoryEntries.filter(
+    (entry) =>
+      entry.trustLevel === 'EXTERNAL_UNTRUSTED' &&
+      entry.tags.includes('research'),
+  ).length;
+
   return (
     <div className="space-y-8">
-      {/* Objective Submission + 1-Tap Demo Objectives */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {/* Sub-navigation: Objective Pipeline vs Engineering & Research Ops */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+        <div
+          role="tablist"
+          aria-label="Objectives and Engineering Views"
+          className="inline-flex rounded-lg border border-slate-800 bg-[#0F1624] p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'pipeline'}
+            onClick={() => setSubTab('pipeline')}
+            className={`min-h-[38px] rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              subTab === 'pipeline'
+                ? 'bg-slate-800 text-slate-100'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Objective Pipeline
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'engineering'}
+            onClick={() => setSubTab('engineering')}
+            className={`min-h-[38px] rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              subTab === 'engineering'
+                ? 'bg-slate-800 text-slate-100'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Engineering &amp; Research Ops
+          </button>
+        </div>
+
+        <div className="font-mono text-xs tabular-nums text-slate-400">
+          {state.tasks.length} tasks · {researchBriefCount} cited briefs
+        </div>
+      </div>
+
+      {subTab === 'engineering' ? (
+        <EngineeringResearchView
+          state={state}
+          busy={busy}
+          onRunResearch={onRunResearch}
+          onFetchGitHubOps={onFetchGitHubOps}
+          onGoToSecurity={onGoToSecurity}
+        />
+      ) : (
+        <>
+          {/* Objective Submission + 1-Tap Demo Objectives */}
+          <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <form
           onSubmit={handleSubmit}
           noValidate
@@ -479,6 +552,8 @@ export const ObjectivesTasksView: React.FC<ObjectivesTasksViewProps> = ({
           )}
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 };

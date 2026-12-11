@@ -1,7 +1,8 @@
 /**
- * CorpOS v4.0.0-stage4a Core Domain Models (100% Isomorphic TypeScript).
+ * CorpOS v4.0.0-stage4b Core Domain Models (100% Isomorphic TypeScript).
  * Supports 12 Departments, 29 Specialized Agents, Policy Engine (L0–L5),
  * Central Tool Execution Engine & DLQ, Connection Center (11 integrations),
+ * Live Cited Research Engine, Sandboxed Code Runner & Rollback, GitHub PR Pipeline,
  * Local CRM, Marketing Content Calendar, Autonomous Scheduler, and A2A v1.0 Bridge.
  */
 
@@ -403,7 +404,11 @@ export type AuditEventType =
   | 'DLQ_DISCARDED'
   | 'CONNECTION_TESTED'
   | 'TELEGRAM_COMMAND'
-  | 'TELEGRAM_ALERT';
+  | 'TELEGRAM_ALERT'
+  | 'RESEARCH_FETCH'
+  | 'CODE_PATCH_COMMITTED'
+  | 'RECOVERY_ROLLBACK'
+  | 'GITHUB_PR_CREATED';
 
 export interface AuditEntry {
   seq: number;
@@ -688,3 +693,109 @@ export interface PersistedCorpState {
   toolExecutions: ToolExecutionRecord[];
   auditLog: AuditEntry[];
 }
+
+// ============================================================================
+// Stage 4B: Live Cited Research, Sandboxed Code Runner & GitHub PR Pipeline
+// ============================================================================
+
+export type ResearchSourceMode = 'auto' | 'tavily' | 'github' | 'rss';
+
+export interface ResearchCitation {
+  title: string;
+  url: string;
+  source: 'tavily' | 'github' | 'rss';
+  fetchedAt: string;
+  excerpt: string;
+  injectionsStripped: number;
+}
+
+export interface ResearchBrief {
+  ok: boolean;
+  query: string;
+  actorId: string;
+  sourceUsed: 'tavily' | 'github' | 'rss' | 'none';
+  trustLevel: 'EXTERNAL_UNTRUSTED';
+  fetchedAt: string;
+  citations: ResearchCitation[];
+  provenanceEnvelope: string;
+  memoryEntryId: string | null;
+  injectionsStrippedTotal: number;
+  attemptedSources: string[];
+  error?: string;
+}
+
+export interface CodePatchOperation {
+  path: string;
+  action: 'create' | 'edit';
+  content: string;
+}
+
+export interface EngineeringVerificationReceipt {
+  receiptSha256: string;
+  taskId: string;
+  actorId: string;
+  branch: string;
+  commitHash: string;
+  testCommand: string;
+  testExitCode: number;
+  scannedFilesCount: number;
+  secretsFound: number;
+  verifiedBy: string;
+  verifiedAt: string;
+}
+
+export interface CodeRunnerOutcome {
+  ok: boolean;
+  taskId: string;
+  actorId: string;
+  branch: string | null;
+  originalBranch: string | null;
+  commitHash: string | null;
+  verdict:
+    | 'COMMITTED'
+    | 'SECURITY_DENY'
+    | 'POLICY_ESCALATED'
+    | 'ROLLED_BACK_SECRET'
+    | 'ROLLED_BACK_TEST_FAILURE'
+    | 'ERROR';
+  blockedByProtectedFileLock: boolean;
+  blockedBySecretScan: boolean;
+  rolledBack: boolean;
+  testExitCode: number | null;
+  failureTrace?: string;
+  error?: string;
+  receipt?: EngineeringVerificationReceipt;
+  dlqItem?: DeadLetterItem;
+}
+
+export interface GitHubIssueSummary {
+  number: number;
+  title: string;
+  state: string;
+  url: string;
+  author: string;
+  labels: string[];
+  updatedAt: string;
+}
+
+export interface GitHubWorkflowRunSummary {
+  id: number;
+  name: string;
+  headBranch: string;
+  conclusion: string | null;
+  status: string;
+  url: string;
+  createdAt: string;
+}
+
+export interface GitHubPullRequestSummary {
+  number: number;
+  title: string;
+  url: string;
+  head: string;
+  base: string;
+  state: string;
+  receiptSha256: string;
+  createdAt: string;
+}
+

@@ -35,8 +35,11 @@ import type {
   PolicyActionCategory,
   ProviderByokConfig,
   ProviderId,
+  ResearchBrief,
+  ResearchSourceMode,
   SecretScanResult,
 } from '../core/types.ts';
+import type { GitHubOpsSnapshot } from '../components/EngineeringResearchView.tsx';
 import {
   getConnectionSnapshots,
   testAllIntegrations,
@@ -44,6 +47,12 @@ import {
   type ConnectionSnapshot,
   type ConnectionTestResult,
 } from '../integrations/connectionCenter.ts';
+import {
+  listFailedWorkflowRuns,
+  listRepoIssues,
+  parseRepoSlug,
+} from '../integrations/githubClient.ts';
+import { runLiveCitedResearch } from '../integrations/researchEngine.ts';
 import {
   BrowserStorageAdapter,
   loadBrowserByokConfig,
@@ -120,6 +129,12 @@ export interface CorpOSController {
   retryDlqItem: (dlqId: string) => Promise<void>;
   discardDlqItem: (dlqId: string, reason?: string) => Promise<void>;
   simulateDlqFailure: () => Promise<void>;
+  runResearchQuery: (input: {
+    query: string;
+    source: ResearchSourceMode;
+    rssUrl?: string;
+  }) => Promise<ResearchBrief | null>;
+  fetchGitHubOps: (repoSlug: string) => Promise<GitHubOpsSnapshot | null>;
   connectTermuxKernel: (baseUrl: string, bearerToken: string) => Promise<boolean>;
   disconnectTermuxKernel: () => Promise<void>;
   resetWorkspace: () => Promise<void>;
@@ -889,6 +904,86 @@ export function useCorpOS(): CorpOSController {
     });
   }, [withAction]);
 
+  const runResearchQuery = useCallback(
+    async (input: {
+      query: string;
+      source: ResearchSourceMode;
+      rssUrl?: string;
+    }): Promise<ResearchBrief | null> => {
+      return withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          const data = await kernelFetchJson<{ brief: ResearchBrief }>(
+            '/api/research',
+            {
+              method: 'POST',
+              body: {
+                query: input.query,
+                source: input.source,
+                rssUrl: input.rssUrl,
+              },
+            },
+          );
+          return data.brief;
+        }
+        return runLiveCitedResearch(orchestratorRef.current!, input.query, {
+          source: input.source,
+          rssUrl: input.rssUrl,
+          env: sandboxEnvMap,
+        });
+      });
+    },
+    [withAction, kernelFetchJson, sandboxEnvMap],
+  );
+
+  const fetchGitHubOps = useCallback(
+    async (repoSlug: string): Promise<GitHubOpsSnapshot | null> => {
+      try {
+        const { owner, repo } = parseRepoSlug(repoSlug);
+        const fetchedAt = new Date().toISOString();
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          const encoded = encodeURIComponent(`${owner}/${repo}`);
+          const [issuesResp, runsResp] = await Promise.all([
+            kernelFetchJson<{
+              ok: boolean;
+              issues: GitHubOpsSnapshot['issues'];
+              error?: string;
+            }>(`/api/github/issues?repo=${encoded}`),
+            kernelFetchJson<{
+              ok: boolean;
+              runs: GitHubOpsSnapshot['runs'];
+              error?: string;
+            }>(`/api/github/runs?repo=${encoded}`),
+          ]);
+          return {
+            repo: `${owner}/${repo}`,
+            issues: issuesResp.issues ?? [],
+            runs: runsResp.runs ?? [],
+            issuesError: issuesResp.ok ? undefined : issuesResp.error,
+            runsError: runsResp.ok ? undefined : runsResp.error,
+            fetchedAt,
+          };
+        }
+
+        const [issuesRes, runsRes] = await Promise.all([
+          listRepoIssues(owner, repo, { env: sandboxEnvMap }),
+          listFailedWorkflowRuns(owner, repo, { env: sandboxEnvMap }),
+        ]);
+        return {
+          repo: `${owner}/${repo}`,
+          issues: issuesRes.issues,
+          runs: runsRes.runs,
+          issuesError: issuesRes.ok ? undefined : issuesRes.error,
+          runsError: runsRes.ok ? undefined : runsRes.error,
+          fetchedAt,
+        };
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        return null;
+      }
+    },
+    [kernelFetchJson, sandboxEnvMap],
+  );
+
   const resetWorkspace = useCallback(async () => {
     if (kernelConfigRef.current.mode === 'termux_kernel') {
       setError('Workspace reset is disabled while connected to a live Termux Kernel.');
@@ -958,6 +1053,8 @@ export function useCorpOS(): CorpOSController {
     retryDlqItem,
     discardDlqItem,
     simulateDlqFailure,
+    runResearchQuery,
+    fetchGitHubOps,
     connectTermuxKernel,
     disconnectTermuxKernel,
     resetWorkspace,

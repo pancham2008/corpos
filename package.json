@@ -1,7 +1,7 @@
 {
   "name": "corpos-mvp",
   "private": true,
-  "version": "4.0.0-stage4a",
+  "version": "4.0.0-stage4b",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,10 +1,10 @@
 /**
- * CorpOS v4.0.0-stage4a Termux Local Control Server (`node:http`).
+ * CorpOS v4.0.0-stage4b Termux Local Control Server (`node:http`).
  * - Strictly bound to 127.0.0.1 (never 0.0.0.0).
  * - Protects all `/api/*` endpoints with a constant-time verified Owner Bearer Token.
  * - Strict CORS allowlist (`http://localhost:*`, `http://127.0.0.1:*`, `https://praduman-supanekar.github.io`), never `*`.
  * - Exposes REST controls (Org, Objectives, Approvals, Meetings, CRM, Marketing, Autonomous Ops,
- *   Connection Center, L0–L5 Policies, and DLQ) + SSE stream.
+ *   Connection Center, L0–L5 Policies, DLQ, Live Cited Research, and GitHub Ops) + SSE stream.
  */
 
 import http from 'node:http';
@@ -21,6 +21,13 @@ import {
   testAllIntegrations,
   testIntegrationHealth,
 } from '../integrations/connectionCenter.ts';
+import {
+  createPullRequest,
+  listFailedWorkflowRuns,
+  listRepoIssues,
+  parseRepoSlug,
+} from '../integrations/githubClient.ts';
+import { runLiveCitedResearch } from '../integrations/researchEngine.ts';
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const MAX_BODY_BYTES = 256 * 1024;
@@ -632,6 +639,72 @@ export function createLocalControlServer(options) {
         );
         broadcast('state_updated', { kind: 'dlq_discarded', dlqId });
         sendJson(req, res, 200, { item });
+        return;
+      }
+
+      // POST /api/research
+      if (req.method === 'POST' && pathname === '/api/research') {
+        const body = await readJsonBody(req);
+        const query = typeof body.query === 'string' ? body.query.trim() : '';
+        if (!query) {
+          sendJson(req, res, 400, { error: 'query is required' });
+          return;
+        }
+        const source =
+          body.source === 'tavily' ||
+          body.source === 'github' ||
+          body.source === 'rss'
+            ? body.source
+            : 'auto';
+        const brief = await runLiveCitedResearch(orchestrator, query, {
+          source,
+          rssUrl: typeof body.rssUrl === 'string' ? body.rssUrl.trim() : undefined,
+          actorId:
+            typeof body.actorId === 'string' && body.actorId.trim()
+              ? body.actorId.trim()
+              : 'rnd-researcher',
+        });
+        broadcast('state_updated', { kind: 'research_fetched', ok: brief.ok });
+        sendJson(req, res, 200, { brief });
+        return;
+      }
+
+      // GET /api/github/issues?repo=owner/repo
+      if (req.method === 'GET' && pathname === '/api/github/issues') {
+        const slug = url.searchParams.get('repo') || '';
+        const { owner, repo } = parseRepoSlug(slug);
+        const result = await listRepoIssues(owner, repo);
+        sendJson(req, res, 200, result);
+        return;
+      }
+
+      // GET /api/github/runs?repo=owner/repo
+      if (req.method === 'GET' && pathname === '/api/github/runs') {
+        const slug = url.searchParams.get('repo') || '';
+        const { owner, repo } = parseRepoSlug(slug);
+        const result = await listFailedWorkflowRuns(owner, repo);
+        sendJson(req, res, 200, result);
+        return;
+      }
+
+      // POST /api/github/pr
+      if (req.method === 'POST' && pathname === '/api/github/pr') {
+        const body = await readJsonBody(req);
+        const { owner, repo } = parseRepoSlug(String(body.repo || ''));
+        const outcome = await createPullRequest(orchestrator, {
+          owner,
+          repo,
+          title: String(body.title || ''),
+          head: String(body.head || ''),
+          base: String(body.base || 'main'),
+          body: String(body.body || ''),
+          actorId: typeof body.actorId === 'string' ? body.actorId : 'eng-dev',
+          verificationReceipt: body.verificationReceipt ?? null,
+        });
+        if (outcome.ok) {
+          broadcast('state_updated', { kind: 'github_pr_created', repo: `${owner}/${repo}` });
+        }
+        sendJson(req, res, outcome.ok ? 200 : 400, outcome);
         return;
       }
 

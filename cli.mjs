@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CorpOS v4.0.0-stage4a Termux ARM64 & Node.js 24 CLI (12 Departments, 29 Agents, L0–L5 Policy Engine).
+ * CorpOS v4.0.0-stage4b Termux ARM64 & Node.js 24 CLI (12 Departments, 29 Agents, L0–L5 Policy Engine).
  * Commands:
  *   corpos init
  *   corpos status
@@ -15,6 +15,8 @@
  *   corpos policies
  *   corpos dlq [list | retry <dlq_id> | discard <dlq_id>]
  *   corpos telegram [test | poll]
+ *   corpos research "<query>" [--source auto|tavily|github|rss] [--url <feedUrl>]
+ *   corpos github [issues <owner/repo> | runs <owner/repo>]
  *   corpos crm [list | add "<company>" "<notes>"]
  *   corpos marketing [list | draft "<campaign>" "<title>"]
  *   corpos audit verify
@@ -25,6 +27,7 @@
  */
 
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { SqliteStorageAdapter } from './src/storage/sqliteAdapter.mjs';
 import {
@@ -46,6 +49,12 @@ import {
   testIntegrationHealth,
 } from './src/integrations/connectionCenter.ts';
 import {
+  listFailedWorkflowRuns,
+  listRepoIssues,
+  parseRepoSlug,
+} from './src/integrations/githubClient.ts';
+import { runLiveCitedResearch } from './src/integrations/researchEngine.ts';
+import {
   pollTelegramUpdates,
   testTelegramBot,
 } from './src/integrations/telegramBot.ts';
@@ -55,10 +64,12 @@ import {
   scanWorkspaceSecrets,
 } from './src/tools/workspaceScanner.mjs';
 
-const DB_PATH = process.env.CORPOS_DB_PATH || path.resolve('.corpos/corpos.sqlite');
+function resolveDbPath(override) {
+  return override || process.env.CORPOS_DB_PATH || path.resolve('.corpos/corpos.sqlite');
+}
 
 function printHelp() {
-  console.log(`CorpOS v4.0.0-stage4a CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 29 Agents, L0–L5 Policy Engine)
+  console.log(`CorpOS v4.0.0-stage4b CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 29 Agents, L0–L5 Policy Engine)
 Usage:
   node cli.mjs init
   node cli.mjs status
@@ -77,6 +88,9 @@ Usage:
   node cli.mjs dlq discard <dlq_id>
   node cli.mjs telegram test
   node cli.mjs telegram poll
+  node cli.mjs research "<query>" [--source auto|tavily|github|rss] [--url <feedUrl>]
+  node cli.mjs github issues <owner/repo>
+  node cli.mjs github runs <owner/repo>
   node cli.mjs crm list
   node cli.mjs crm add "<company>" "<notes>"
   node cli.mjs marketing list
@@ -203,9 +217,34 @@ async function runCliTick(storage, orchestrator, meetings, forceDue = true) {
   });
 }
 
-async function main() {
-  const rawArgs = process.argv.slice(2);
+function extractFlagValue(args, flagName) {
+  let value = null;
+  const remaining = [];
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (token === flagName) {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(`Missing value after ${flagName}`);
+      }
+      value = next.trim();
+      i += 1;
+      continue;
+    }
+    if (token.startsWith(`${flagName}=`)) {
+      value = token.slice(flagName.length + 1).trim();
+      continue;
+    }
+    remaining.push(token);
+  }
+  return { value, remaining };
+}
+
+export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) {
   const cmd = rawArgs[0];
+  const fetchImpl = runtimeDeps.fetchImpl ?? globalThis.fetch;
+  const env = runtimeDeps.env ?? process.env;
+  const dbPath = resolveDbPath(runtimeDeps.dbPath);
 
   if (!cmd || cmd === '--help' || cmd === '-h') {
     printHelp();
@@ -223,7 +262,7 @@ async function main() {
     rawArgs.slice(1),
   );
 
-  const storage = new SqliteStorageAdapter(DB_PATH);
+  const storage = new SqliteStorageAdapter(dbPath);
   let keepOpenForLongRunning = false;
 
   try {
@@ -242,10 +281,10 @@ async function main() {
     const toolEngine = new ToolExecutionEngine(orchestrator);
 
     if (cmd === 'init') {
-      await syncConnectionsToStorage(storage);
+      await syncConnectionsToStorage(storage, env);
       const state = storage.getState();
       const pragmas = storage.getPragmas();
-      console.log(`CorpOS v4.0.0-stage4a initialized at ${DB_PATH}`);
+      console.log(`CorpOS v4.0.0-stage4b initialized at ${dbPath}`);
       console.log(
         `SQLite: journal_mode=${pragmas.journal_mode}, foreign_keys=${pragmas.foreign_keys}, busy_timeout=${pragmas.busy_timeout}ms`,
       );
@@ -262,11 +301,11 @@ async function main() {
       const state = storage.getState();
       const pendingApprovals = state.approvals.filter((a) => a.status === 'PENDING').length;
       const openDlq = state.deadLetterQueue.filter((d) => d.status === 'OPEN').length;
-      const connectedCount = getConnectionSnapshots(state).filter((c) => c.isConfigured).length;
+      const connectedCount = getConnectionSnapshots(state, env).filter((c) => c.isConfigured).length;
       const bi = computeOperationalBiReport(state);
       const dq = runDataQualityAudit(state);
       const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
-      console.log(`=== CorpOS v4.0.0-stage4a Status ===`);
+      console.log(`=== CorpOS v4.0.0-stage4b Status ===`);
       console.log(`Company:           ${state.company.companyName}`);
       console.log(`Autonomy Level:    L${state.company.autonomyLevel} (L0–L5 Policy-Bounded)`);
       console.log(`Kill Switch:       ${state.company.emergencyStopped ? 'ENGAGED (HALTED)' : 'DISENGAGED (NOMINAL)'}`);
@@ -559,6 +598,106 @@ async function main() {
       process.exit(1);
     }
 
+    if (cmd === 'research') {
+      const { value: sourceRaw, remaining: afterSource } = extractFlagValue(
+        positionalArgs,
+        '--source',
+      );
+      const { value: rssUrl, remaining: queryTokens } = extractFlagValue(
+        afterSource,
+        '--url',
+      );
+      const query = queryTokens.filter((t) => t !== '--offline').join(' ').trim();
+      const offlineFlag = queryTokens.includes('--offline') || env.CORPOS_OFFLINE_ONLY === '1';
+      if (!query) {
+        console.error(
+          'Error: Usage: node cli.mjs research "<query>" [--source auto|tavily|github|rss] [--url <feedUrl>]',
+        );
+        process.exit(1);
+      }
+      const allowedSources = ['auto', 'tavily', 'github', 'rss'];
+      const source = sourceRaw || 'auto';
+      if (!allowedSources.includes(source)) {
+        console.error(`Error: Unknown --source "${source}". Allowed: ${allowedSources.join(' | ')}`);
+        process.exit(1);
+      }
+      if (offlineFlag && !runtimeDeps.fetchImpl) {
+        console.log(`=== CorpOS Live Cited Research (Hermetic Offline Mode) ===`);
+        console.log(`Query:        ${query}`);
+        console.log(`Source:       ${source}`);
+        console.log(`Citations:    0 (network disabled in hermetic offline mode; 0 fabricated URLs)`);
+        return;
+      }
+      const brief = await runLiveCitedResearch(orchestrator, query, {
+        source,
+        rssUrl: rssUrl || undefined,
+        env,
+        fetchImpl,
+      });
+      console.log(`=== CorpOS Live Cited Research (${brief.sourceUsed.toUpperCase()}) ===`);
+      console.log(`Query:        ${brief.query}`);
+      console.log(`Trust Level:  ${brief.trustLevel}`);
+      console.log(`Fetched At:   ${brief.fetchedAt}`);
+      if (!brief.ok) {
+        console.log(`Status:       FAILED (0 fabricated URLs) — ${brief.error}`);
+        return;
+      }
+      console.log(`Memory ID:    ${brief.memoryEntryId}`);
+      console.log(`Injections:   ${brief.injectionsStrippedTotal} stripped`);
+      console.log(`Citations (${brief.citations.length}):`);
+      for (const c of brief.citations) {
+        console.log(`  - ${c.title}`);
+        console.log(`    URL: ${c.url}`);
+      }
+      return;
+    }
+
+    if (cmd === 'github') {
+      const sub = positionalArgs[0];
+      const slug = positionalArgs[1];
+      const offlineFlag = positionalArgs.includes('--offline') || env.CORPOS_OFFLINE_ONLY === '1';
+      if ((sub !== 'issues' && sub !== 'runs') || !slug) {
+        console.error('Error: Usage: node cli.mjs github [issues|runs] <owner/repo>');
+        process.exit(1);
+      }
+      const { owner, repo } = parseRepoSlug(slug);
+      if (offlineFlag && !runtimeDeps.fetchImpl) {
+        console.log(`=== CorpOS GitHub ${sub.toUpperCase()} (${owner}/${repo}) — Hermetic Offline Mode ===`);
+        console.log(`Token Configured: ${env.CORPOS_GITHUB_TOKEN ? 'YES' : 'NO'} | Network calls skipped in offline mode.`);
+        return;
+      }
+      if (sub === 'issues') {
+        const res = await listRepoIssues(owner, repo, { env, fetchImpl });
+        console.log(`=== CorpOS GitHub Open Issues (${owner}/${repo}) ===`);
+        if (!res.ok) {
+          console.log(`Status: ERROR — ${res.error}`);
+          return;
+        }
+        if (res.issues.length === 0) {
+          console.log('No open issues found.');
+          return;
+        }
+        for (const issue of res.issues) {
+          console.log(`  #${issue.number} [${issue.state}] ${issue.title} (${issue.url})`);
+        }
+        return;
+      }
+      const res = await listFailedWorkflowRuns(owner, repo, { env, fetchImpl });
+      console.log(`=== CorpOS GitHub Failed Workflow Runs (${owner}/${repo}) ===`);
+      if (!res.ok) {
+        console.log(`Status: ERROR — ${res.error}`);
+        return;
+      }
+      if (res.runs.length === 0) {
+        console.log('No failed workflow runs found.');
+        return;
+      }
+      for (const run of res.runs) {
+        console.log(`  #${run.id} [${run.conclusion}] ${run.name} (${run.headBranch}) — ${run.url}`);
+      }
+      return;
+    }
+
     if (cmd === 'approvals') {
       const pending = storage
         .getState()
@@ -674,7 +813,7 @@ async function main() {
       });
       const info = await controlServer.start();
       keepOpenForLongRunning = true;
-      console.log(`=== CorpOS v4.0.0-stage4a Local Control Server ===`);
+      console.log(`=== CorpOS v4.0.0-stage4b Local Control Server ===`);
       console.log(`Listening:    http://${info.host}:${info.port}`);
       console.log(`Owner Token:  ${info.ownerToken}`);
       console.log(`Provider:     ${gateway.getPrimaryProvider()}`);
@@ -704,7 +843,14 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('CorpOS CLI error:', err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+const isDirectExecution =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isDirectExecution) {
+  runCli().catch((err) => {
+    console.error('CorpOS CLI error:', err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}
+
