@@ -6,6 +6,7 @@
 import React, { useState } from 'react';
 import {
   Briefcase,
+  Building2,
   CalendarClock,
   CheckSquare,
   LayoutDashboard,
@@ -26,10 +27,12 @@ import { OrgAgentsView } from './components/OrgAgentsView.tsx';
 import { OverviewView } from './components/OverviewView.tsx';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { SecurityAuditView } from './components/SecurityAuditView.tsx';
+import { VirtualOfficeView } from './components/VirtualOfficeView.tsx';
 import { useCorpOS } from './hooks/useCorpOS.ts';
 
 type TabId =
   | 'overview'
+  | 'office'
   | 'agents'
   | 'objectives'
   | 'growth'
@@ -51,6 +54,13 @@ const NAV_ITEMS: ReadonlyArray<{
     shortLabel: 'Home',
     title: 'Command Overview',
     icon: LayoutDashboard,
+  },
+  {
+    id: 'office',
+    label: 'Virtual Office',
+    shortLabel: 'Office',
+    title: 'Virtual AI Company Office (32 Agents)',
+    icon: Building2,
   },
   {
     id: 'agents',
@@ -103,7 +113,9 @@ const NAV_ITEMS: ReadonlyArray<{
   },
 ];
 
-const MOBILE_NAV_ITEMS = NAV_ITEMS.filter((item) => item.id !== 'connections');
+const MOBILE_NAV_ITEMS = NAV_ITEMS.filter(
+  (item) => item.id !== 'connections' && item.id !== 'meetings',
+);
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('overview');
@@ -344,6 +356,20 @@ export default function App() {
                 onOpenGatewayDrawer={() => setGatewayDrawerOpen(true)}
                 onNavigate={setActiveTab}
                 onReset={corp.resetWorkspace}
+              />
+            )}
+
+            {activeTab === 'office' && (
+              <VirtualOfficeView
+                state={corp.state}
+                busy={corp.busy}
+                onSetAgentStatus={corp.setAgentStatus}
+                onRollbackPrompt={corp.rollbackAgentPrompt}
+                onDecideApproval={corp.decideApproval}
+                onSubmitObjective={corp.submitObjective}
+                onDiscoverAgencyDeal={corp.discoverAgencyDeal}
+                onRunAgencyDealAction={corp.runAgencyDealAction}
+                onProcessAgencyClientReply={corp.processAgencyClientReply}
               />
             )}
 

@@ -75,3 +75,101 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #334155;
 }
+
+/* ============================================================================
+ * Virtual Office — Real-Time Status Keyframe Animations (Compositor-Only)
+ * Strictly tied to real agent/task/deal status; disabled by prefers-reduced-motion
+ * ============================================================================ */
+
+@keyframes office-typing-bob {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes office-idle-breathe {
+  0%,
+  100% {
+    transform: translateY(0px);
+    opacity: 0.96;
+  }
+  50% {
+    transform: translateY(-0.8px);
+    opacity: 1;
+  }
+}
+
+@keyframes office-amber-beacon {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes office-cyan-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes office-flow-dash {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+@keyframes office-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.office-anim-working {
+  animation: office-typing-bob 1.15s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.office-anim-idle {
+  animation: office-idle-breathe 4.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.office-anim-approval {
+  animation: office-amber-beacon 1.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.office-anim-cyan {
+  animation: office-cyan-pulse 1.5s ease-in-out infinite;
+}
+
+.office-anim-flow {
+  stroke-dasharray: 8 6;
+  animation: office-flow-dash 1.2s linear infinite;
+}
+
+.office-drawer-enter {
+  animation: office-drawer-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+

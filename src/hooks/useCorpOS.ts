@@ -23,6 +23,8 @@ import {
 import { ToolExecutionEngine } from '../core/toolEngine.ts';
 import { runWatchdogSweep } from '../core/watchdog.ts';
 import type {
+  AgencyActionName,
+  AgencyActionResult,
   AgencyWorkflowReport,
   AgentStatus,
   AuditChainVerification,
@@ -65,6 +67,12 @@ import {
   runAgencyWorkflow,
   runMediaWorkflow,
 } from '../business/studioOps.ts';
+import {
+  discoverAgencyLead,
+  handleOwnerDealAction,
+  processClientReply,
+  type DiscoverAgencyLeadInput,
+} from '../business/agencyPipeline.ts';
 import {
   BrowserStorageAdapter,
   loadBrowserByokConfig,
@@ -147,6 +155,15 @@ export interface CorpOSController {
     topic: string;
     campaign?: string;
   }) => Promise<MediaWorkflowReport | null>;
+  discoverAgencyDeal: (input: DiscoverAgencyLeadInput) => Promise<AgencyActionResult | null>;
+  runAgencyDealAction: (
+    dealId: string,
+    action: AgencyActionName,
+  ) => Promise<AgencyActionResult | null>;
+  processAgencyClientReply: (
+    dealId: string,
+    replyText: string,
+  ) => Promise<AgencyActionResult | null>;
   verifyAuditNow: () => Promise<AuditChainVerification | null>;
   simulateAuditTamperToggle: () => Promise<void>;
   testSelfVerificationBlock: (taskId: string) => Promise<string>;
@@ -1156,6 +1173,58 @@ export function useCorpOS(): CorpOSController {
     [kernelFetchJson, sandboxEnvMap],
   );
 
+  const discoverAgencyDeal = useCallback(
+    async (input: DiscoverAgencyLeadInput): Promise<AgencyActionResult | null> => {
+      return withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          throw new Error(
+            'Run `node cli.mjs pipeline discover` on your Termux Kernel, or switch to Sandbox mode for browser deal demos.',
+          );
+        }
+        return discoverAgencyLead(orchestratorRef.current!, input);
+      });
+    },
+    [withAction],
+  );
+
+  const runAgencyDealAction = useCallback(
+    async (
+      dealId: string,
+      action: AgencyActionName,
+    ): Promise<AgencyActionResult | null> => {
+      return withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          throw new Error(
+            `Tap the Telegram 1-Click button or run \`node cli.mjs pipeline ${action} ${dealId}\` on your Termux Kernel.`,
+          );
+        }
+        return handleOwnerDealAction(orchestratorRef.current!, dealId, action, {
+          env: sandboxEnvMap,
+        });
+      });
+    },
+    [withAction, sandboxEnvMap],
+  );
+
+  const processAgencyClientReply = useCallback(
+    async (
+      dealId: string,
+      replyText: string,
+    ): Promise<AgencyActionResult | null> => {
+      return withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          throw new Error(
+            `Run \`node cli.mjs pipeline reply ${dealId} "..."\` on your Termux Kernel.`,
+          );
+        }
+        return processClientReply(orchestratorRef.current!, dealId, replyText, {
+          env: sandboxEnvMap,
+        });
+      });
+    },
+    [withAction, sandboxEnvMap],
+  );
+
   const resetWorkspace = useCallback(async () => {
     if (kernelConfigRef.current.mode === 'termux_kernel') {
       setError('Workspace reset is disabled while connected to a live Termux Kernel.');
@@ -1219,6 +1288,9 @@ export function useCorpOS(): CorpOSController {
     runAgencyWorkflowAction,
     createInvoiceDraftAction,
     runMediaWorkflowAction,
+    discoverAgencyDeal,
+    runAgencyDealAction,
+    processAgencyClientReply,
     verifyAuditNow,
     simulateAuditTamperToggle,
     testSelfVerificationBlock,

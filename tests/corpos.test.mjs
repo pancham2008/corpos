@@ -82,6 +82,13 @@ import {
   validateHumanToneEmail,
 } from '../src/business/agencyPipeline.ts';
 import {
+  buildVirtualOfficePresences,
+  computeAgentDeskMetrics,
+  deriveActiveSequenceFlow,
+  filterOfficeAgents,
+  OFFICE_ZONES,
+} from '../src/core/virtualOffice.ts';
+import {
   getConnectionSnapshots,
   syncConnectionsToStorage,
   testIntegrationHealth,
@@ -5600,11 +5607,107 @@ test('68. Idempotent SQLite STRICT migration for sample_projects and agency_deal
   }
 });
 
+test('69. Virtual Office maps all 32 unique-named agents across 6 zones and derives real-time visual states strictly from SQLite data', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const gateway = new ModelGateway(storage, {
+      preferredOrder: ['deterministic_offline'],
+    });
+    const orch = new CorpOSOrchestrator(storage, gateway);
 
+    // Verify 6 architectural zones map all 32 agents with zero duplicates or omissions
+    assert.equal(OFFICE_ZONES.length, 6);
+    const mappedIds = OFFICE_ZONES.flatMap((z) => [...z.agentIds]);
+    assert.equal(mappedIds.length, 32);
+    assert.equal(new Set(mappedIds).size, 32);
 
+    // Pause one agent, quarantine another, and create a real pending agency deal gate
+    await orch.setAgentStatus('mkt-seo', 'PAUSED');
+    await orch.setAgentStatus('sec-appsec', 'QUARANTINED');
+    const discovered = await discoverAgencyLead(orch, {
+      niche: 'Dental Clinics',
+      clientName: 'SmileCraft Clinic',
+      contactName: 'Dr. Anita Rao',
+      contactEmail: 'anita@smilecraft.example.com',
+      amountInr: 22000,
+    });
+    assert.equal(discovered.ok, true);
 
+    const presences = buildVirtualOfficePresences(storage.getState());
+    assert.equal(presences.length, 32);
 
+    const kunal = presences.find((p) => p.agent.id === 'mkt-seo');
+    const arjun = presences.find((p) => p.agent.id === 'sec-appsec');
+    const meera = presences.find((p) => p.agent.id === 'sales-copywriter');
+    const aarav = presences.find((p) => p.agent.id === 'exec-ceo');
 
+    assert.equal(kunal?.visualState, 'PAUSED');
+    assert.equal(kunal?.bubbleText, null);
+    assert.equal(arjun?.visualState, 'QUARANTINED');
+    assert.equal(meera?.visualState, 'AWAITING_APPROVAL');
+    assert.equal(meera?.bubbleText, 'Needs 1-Click!');
+    assert.equal(meera?.pendingDealAction, 'lead_approve');
+    assert.equal(aarav?.visualState, 'IDLE');
 
+    // Filter helpers return exact real subsets
+    assert.equal(filterOfficeAgents(presences, 'all').length, 32);
+    assert.equal(filterOfficeAgents(presences, 'sales_floor').length, 8);
+    assert.equal(filterOfficeAgents(presences, 'engineering_lab').length, 4);
+    assert.ok(
+      filterOfficeAgents(presences, 'needs_approval').some(
+        (p) => p.agent.id === 'sales-copywriter',
+      ),
+    );
+  } finally {
+    storage.close();
+  }
+});
 
+test('70. Virtual Office live sequence flow visualizer and 1-Click desk metrics track Agency Deal gates end-to-end', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const gateway = new ModelGateway(storage, {
+      preferredOrder: ['deterministic_offline'],
+    });
+    const orch = new CorpOSOrchestrator(storage, gateway);
 
+    // 1. Discover deal -> LEAD_PENDING_OWNER
+    const d1 = await discoverAgencyLead(orch, {
+      niche: 'Fitness Studios',
+      clientName: 'PulseFit Studio',
+      contactName: 'Rohan Desai',
+      contactEmail: 'rohan@pulsefit.example.com',
+      amountInr: 19000,
+    });
+    let presences = buildVirtualOfficePresences(storage.getState());
+    let flow = deriveActiveSequenceFlow(storage.getState(), presences);
+    assert.equal(flow.kind, 'agency_deal');
+    assert.equal(flow.nodes.length, 6);
+    assert.equal(flow.edges.length, 5);
+    assert.equal(flow.nextOwnerAction?.action, 'lead_approve');
+    assert.equal(flow.nodes[0].label, 'Meera');
+    assert.equal(flow.nodes[5].label, 'Owner Gate');
+
+    // 2. Owner approves outreach -> client replies Interested -> Owner approves build -> WORK_READY_PENDING_OWNER
+    await handleOwnerDealAction(orch, d1.deal.dealId, 'lead_approve');
+    await processClientReply(orch, d1.deal.dealId, 'Yes, sounds good — let us proceed!');
+    await handleOwnerDealAction(orch, d1.deal.dealId, 'build_approve');
+
+    presences = buildVirtualOfficePresences(storage.getState());
+    flow = deriveActiveSequenceFlow(storage.getState(), presences);
+    assert.equal(flow.nextOwnerAction?.action, 'work_approve');
+    const isha = presences.find((p) => p.agent.id === 'eng-qa');
+    assert.equal(isha?.visualState, 'AWAITING_APPROVAL');
+    assert.equal(isha?.pendingDealAction, 'work_approve');
+
+    // 3. Verify computeAgentDeskMetrics surfaces real SQLite manager, tools, and audits
+    const meeraMetrics = computeAgentDeskMetrics('sales-copywriter', storage.getState());
+    assert.equal(meeraMetrics.managerName, 'Rajesh (Sales Dir)');
+    assert.ok(meeraMetrics.toolCount > 0);
+    assert.ok(meeraMetrics.recentAudits.length >= 1);
+  } finally {
+    storage.close();
+  }
+});

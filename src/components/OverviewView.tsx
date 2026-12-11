@@ -41,6 +41,7 @@ interface OverviewViewProps {
   onNavigate: (
     tab:
       | 'overview'
+      | 'office'
       | 'agents'
       | 'objectives'
       | 'growth'
