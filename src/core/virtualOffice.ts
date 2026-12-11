@@ -147,7 +147,7 @@ export const OFFICE_ZONES: readonly OfficeZoneConfig[] = [
     accentHex: '#22D3EE',
     jacketHex: '#164E63',
     visorHex: '#67E8F9',
-    agentIds: ['eng-cto', 'eng-dev', 'eng-qa', 'eng-devops'],
+    agentIds: ['eng-cto', 'eng-dev', 'eng-frontend', 'eng-qa', 'qa-design-critic', 'eng-devops'],
     rect: { x: 808, y: 24, w: 368, h: 258 },
   },
   {
@@ -216,7 +216,7 @@ export const OFFICE_FILTER_OPTIONS: ReadonlyArray<{
   id: OfficeFilterId;
   label: string;
 }> = [
-  { id: 'all', label: 'All 35' },
+  { id: 'all', label: 'All 37' },
   { id: 'active', label: 'Active' },
   { id: 'needs_approval', label: 'Needs Approval' },
   { id: 'sales_floor', label: 'Sales Floor' },
@@ -668,7 +668,7 @@ export function deriveActiveSequenceFlow(
   return {
     kind: 'idle',
     title: 'Standby Floor — Ready for Objective or Agency Deal',
-    subtitle: 'All 35 agents online at ₹0/mo deterministic runtime',
+    subtitle: 'All 37 agents online at ₹0/mo deterministic runtime',
     dealId: null,
     objectiveId: null,
     nodes: [],

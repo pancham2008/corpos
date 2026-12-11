@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.3.2 Automated Security & Architecture Test Suite (86 Tests)
+ * CorpOS v4.4.0 Automated Security & Architecture Test Suite (90 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -81,6 +81,13 @@ import {
   extractClientBrief,
   normalizeWhatsAppNumber,
 } from '../src/agency/clientOnboarding.ts';
+import {
+  buildWebsiteWithWebStudio,
+  runAditiUxBlueprint,
+  runDevanshRohanBuild,
+  runExecutableHtmlQa,
+  runMeeraCopyEngine,
+} from '../src/agency/web-studio.mjs';
 import {
   addSampleProject,
   buildObjectionResponse,
@@ -208,7 +215,7 @@ test('1. node:sqlite STRICT schema, WAL mode, foreign keys, and FTS5 sync trigge
     assert.equal(pragmas.journal_mode.toLowerCase(), 'wal');
     assert.equal(pragmas.foreign_keys, 1);
     assert.equal(pragmas.busy_timeout, 5000);
-    assert.equal(state.agents.length, 35);
+    assert.equal(state.agents.length, 37);
     assert.equal(state.mcpTools.length, 45);
     assert.equal(state.scheduledJobs.length, 5);
 
@@ -759,7 +766,7 @@ test('15. Full 12-Department, 32-Agent Organization with signed manifests & A2A 
   try {
     const state = await storage.init();
     assert.equal(CORE_DEPARTMENTS.length, 12);
-    assert.equal(state.agents.length, 35);
+    assert.equal(state.agents.length, 37);
 
     const expectedV3Ids = [
       'exec-cso',
@@ -1053,7 +1060,7 @@ test('19. Termux Local Control Server (127.0.0.1): Bearer auth, CORS allowlist, 
       'https://praduman-supanekar.github.io',
     );
     const overview = await ghOrigin.json();
-    assert.equal(overview.state.agents.length, 35);
+    assert.equal(overview.state.agents.length, 37);
     assert.equal(overview.departments.length, 12);
 
     // 4. Open SSE stream and verify live state_updated event on mutation
@@ -1171,7 +1178,7 @@ test('21. CLI v3.0.0 approvals, approve, reject, and scan licenses commands work
   try {
     const initRes = runCli(['init']);
     assert.equal(initRes.status, 0, initRes.stderr);
-    assert.match(initRes.stdout, /12 departments, 35 agents, 45 signed MCP tools/);
+    assert.match(initRes.stdout, /12 departments, 37 agents, 45 signed MCP tools/);
 
     const objRes = runCli(['objective', 'Audit PocketPDF Security & Prepare Release']);
     assert.equal(objRes.status, 0, objRes.stderr);
@@ -1252,14 +1259,14 @@ test('22. Idempotent v1.0.0 -> v3.0.0 SQLite DB migration upgrades 10-agent DB t
     // Reopen and run init() twice to verify migration + idempotency
     storage = new SqliteStorageAdapter(dbPath);
     const migratedState = await storage.init();
-    assert.equal(migratedState.agents.length, 35);
+    assert.equal(migratedState.agents.length, 37);
     assert.equal(migratedState.mcpTools.length, 45);
     assert.equal(migratedState.scheduledJobs.length, 5);
     assert.equal(migratedState.tasks.length, preTasksCount);
     assert.equal(migratedState.auditLog.length, preAuditCount);
 
     const secondInitState = await storage.init();
-    assert.equal(secondInitState.agents.length, 35);
+    assert.equal(secondInitState.agents.length, 37);
     assert.equal(secondInitState.mcpTools.length, 45);
     assert.equal(secondInitState.tasks.length, preTasksCount);
 
@@ -1665,7 +1672,7 @@ test('26. Idempotent v2.0.0 -> v3.0.0 SQLite migration upgrades 16-agent DB to 2
     // Reopen and migrate
     storage = new SqliteStorageAdapter(dbPath);
     const upgraded = await storage.init();
-    assert.equal(upgraded.agents.length, 35);
+    assert.equal(upgraded.agents.length, 37);
     assert.equal(upgraded.mcpTools.length, 45);
     assert.equal(upgraded.scheduledJobs.length, 5);
     assert.equal(upgraded.tasks.length, preTasksCount);
@@ -1997,7 +2004,7 @@ test('32. Idempotent v3.0.0 -> v4.0.0 SQLite migration preserves all rows, widen
     const preAgents = storage.getState().agents.length;
     const preTasks = storage.getState().tasks.length;
     const preAudit = storage.getState().auditLog.length;
-    assert.equal(preAgents, 35);
+    assert.equal(preAgents, 37);
 
     // Simulate a legacy v3.0.0 SQLite schema:
     // - Drop Stage 4A tables
@@ -2356,7 +2363,7 @@ test('36. Telegram Owner Bot rejects foreign chat_id and executes Owner /status,
     );
     assert.equal(statusRes.accepted, true);
     assert.match(statusRes.replyText, /CorpOS Status \(CorpOS Autonomous HQ\)/);
-    assert.match(statusRes.replyText, /Agents: 35\/35 ACTIVE/);
+    assert.match(statusRes.replyText, /Agents: 37\/37 ACTIVE/);
     assert.equal(sentPayloads.length, 1);
 
     // 3. Owner /approvals lists pending ticket
@@ -4170,7 +4177,7 @@ test('52. Idempotent v4.0.0-stage4c SQLite migration preserves existing data, en
     storage = new SqliteStorageAdapter(dbPath);
     await storage.init();
     assert.equal(storage.getState().tasks.length, beforeTasksCount);
-    assert.equal(storage.getState().agents.length, 35);
+    assert.equal(storage.getState().agents.length, 37);
 
     const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
     assert.equal(chain.valid, true);
@@ -4677,7 +4684,7 @@ test('58. Full Disaster Recovery E2E: AES-256-GCM encrypted VACUUM INTO backup -
     // 4. Reopen restored DB and verify 100% state + intact SHA-256 audit chain
     storage = new SqliteStorageAdapter(dbPath);
     const restored = await storage.init();
-    assert.equal(restored.agents.length, 35);
+    assert.equal(restored.agents.length, 37);
     assert.equal(restored.tasks.length, expectedTasks);
     assert.equal(restored.invoices.length, expectedInvoices);
     assert.equal(restored.invoices[0].invoiceId, agencyRes.invoice.invoiceId);
@@ -4892,7 +4899,7 @@ test('60. Idempotent v4.0.0-stage4c -> v4.0.0 SQLite migration adds crm_leads co
     // Reopen and run v4.1.0 migration
     storage = new SqliteStorageAdapter(dbPath);
     const migrated = await storage.init();
-    assert.equal(migrated.agents.length, 35);
+    assert.equal(migrated.agents.length, 37);
     assert.equal(migrated.tasks.length, beforeTasks);
     assert.equal(migrated.crmLeads.length, beforeLeads);
     assert.equal(migrated.auditLog.length, beforeAudit);
@@ -4974,9 +4981,9 @@ test('61. 32 unique-named agents migration upgrades legacy 29-agent DB cleanly w
     const beforeTasks = storage.getState().tasks.length;
     const beforeAudit = storage.getState().auditLog.length;
 
-    // Simulate a legacy v4.0.0 29-agent DB with old generic names & without the 6 new specialists
+    // Simulate a legacy v4.0.0 29-agent DB with old generic names & without the 8 new specialists
     storage.db.exec(`
-      DELETE FROM agents WHERE id IN ('sales-copywriter', 'sales-followup', 'sales-portfolio', 'sales-prospector', 'sales-auditor', 'ops-telegram-router');
+      DELETE FROM agents WHERE id IN ('sales-copywriter', 'sales-followup', 'sales-portfolio', 'sales-prospector', 'sales-auditor', 'ops-telegram-router', 'eng-frontend', 'qa-design-critic');
       UPDATE agents SET name = 'Nexus CEO' WHERE id = 'exec-ceo';
       UPDATE agents SET name = 'Sales & CRM Director' WHERE id = 'sales-director';
     `);
@@ -4984,16 +4991,16 @@ test('61. 32 unique-named agents migration upgrades legacy 29-agent DB cleanly w
     assert.equal(legacyCount, 29);
     storage.close();
 
-    // Reopen -> idempotent migration upgrades to 35 unique human-named agents
+    // Reopen -> idempotent migration upgrades to 37 unique human-named agents
     storage = new SqliteStorageAdapter(dbPath);
     const upgraded = await storage.init();
-    assert.equal(upgraded.agents.length, 35);
+    assert.equal(upgraded.agents.length, 37);
     assert.equal(upgraded.tasks.length, beforeTasks);
     assert.equal(upgraded.auditLog.length, beforeAudit);
 
-    // Every single one of the 35 agents must have a unique, non-empty name
+    // Every single one of the 37 agents must have a unique, non-empty name
     const uniqueNames = new Set(upgraded.agents.map((a) => a.name));
-    assert.equal(uniqueNames.size, 35);
+    assert.equal(uniqueNames.size, 37);
 
     const byId = new Map(upgraded.agents.map((a) => [a.id, a]));
     assert.equal(byId.get('exec-ceo')?.name, 'Aarav (CEO)');
@@ -5645,7 +5652,7 @@ test('68. Idempotent SQLite STRICT migration for sample_projects and agency_deal
     storage.close();
     storage = new SqliteStorageAdapter(dbPath);
     const second = await storage.init();
-    assert.equal(second.agents.length, 35);
+    assert.equal(second.agents.length, 37);
     assert.ok(second.sampleProjects.length >= 3);
     const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
     assert.equal(chain.valid, true);
@@ -5655,7 +5662,7 @@ test('68. Idempotent SQLite STRICT migration for sample_projects and agency_deal
   }
 });
 
-test('69. Virtual Office maps all 35 unique-named agents across 6 zones and derives real-time visual states strictly from SQLite data', async () => {
+test('69. Virtual Office maps all 37 unique-named agents across 6 zones and derives real-time visual states strictly from SQLite data', async () => {
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
@@ -5664,11 +5671,11 @@ test('69. Virtual Office maps all 35 unique-named agents across 6 zones and deri
     });
     const orch = new CorpOSOrchestrator(storage, gateway);
 
-    // Verify 6 architectural zones map all 35 agents with zero duplicates or omissions
+    // Verify 6 architectural zones map all 37 agents with zero duplicates or omissions
     assert.equal(OFFICE_ZONES.length, 6);
     const mappedIds = OFFICE_ZONES.flatMap((z) => [...z.agentIds]);
-    assert.equal(mappedIds.length, 35);
-    assert.equal(new Set(mappedIds).size, 35);
+    assert.equal(mappedIds.length, 37);
+    assert.equal(new Set(mappedIds).size, 37);
 
     // Pause one agent, quarantine another, and create a real pending agency deal gate
     await orch.setAgentStatus('mkt-seo', 'PAUSED');
@@ -5683,7 +5690,7 @@ test('69. Virtual Office maps all 35 unique-named agents across 6 zones and deri
     assert.equal(discovered.ok, true);
 
     const presences = buildVirtualOfficePresences(storage.getState());
-    assert.equal(presences.length, 35);
+    assert.equal(presences.length, 37);
 
     const kunal = presences.find((p) => p.agent.id === 'mkt-seo');
     const arjun = presences.find((p) => p.agent.id === 'sec-appsec');
@@ -5699,9 +5706,9 @@ test('69. Virtual Office maps all 35 unique-named agents across 6 zones and deri
     assert.equal(aarav?.visualState, 'IDLE');
 
     // Filter helpers return exact real subsets
-    assert.equal(filterOfficeAgents(presences, 'all').length, 35);
+    assert.equal(filterOfficeAgents(presences, 'all').length, 37);
     assert.equal(filterOfficeAgents(presences, 'sales_floor').length, 10);
-    assert.equal(filterOfficeAgents(presences, 'engineering_lab').length, 4);
+    assert.equal(filterOfficeAgents(presences, 'engineering_lab').length, 6);
     assert.ok(
       filterOfficeAgents(presences, 'needs_approval').some(
         (p) => p.agent.id === 'sales-copywriter',
@@ -5797,21 +5804,21 @@ test('71. Idempotent 32 -> 34 agent SQLite migration adds Raghav (sales-prospect
     const preInvoices = storage.getState().invoices.length;
     const preAudits = storage.getState().auditLog.length;
 
-    // Simulate legacy 32-agent DB by deleting sales-prospector, sales-auditor & ops-telegram-router + company_brain rows
+    // Simulate legacy 32-agent DB by deleting sales-prospector, sales-auditor, ops-telegram-router, eng-frontend, qa-design-critic + company_brain rows
     storage.db.exec(`
-      DELETE FROM agent_prompt_versions WHERE agent_id IN ('sales-prospector', 'sales-auditor', 'ops-telegram-router');
-      DELETE FROM agents WHERE id IN ('sales-prospector', 'sales-auditor', 'ops-telegram-router');
+      DELETE FROM agent_prompt_versions WHERE agent_id IN ('sales-prospector', 'sales-auditor', 'ops-telegram-router', 'eng-frontend', 'qa-design-critic');
+      DELETE FROM agents WHERE id IN ('sales-prospector', 'sales-auditor', 'ops-telegram-router', 'eng-frontend', 'qa-design-critic');
       DELETE FROM company_brain;
     `);
     const countBefore = storage.db.prepare('SELECT COUNT(*) AS c FROM agents').get().c;
     assert.equal(countBefore, 32);
     storage.close();
 
-    // Re-open -> idempotent 32 -> 35 migration runs automatically
+    // Re-open -> idempotent 32 -> 37 migration runs automatically
     storage = new SqliteStorageAdapter(dbPath);
     const upgraded = await storage.init();
-    assert.equal(upgraded.agents.length, 35);
-    assert.equal(new Set(upgraded.agents.map((a) => a.name)).size, 35);
+    assert.equal(upgraded.agents.length, 37);
+    assert.equal(new Set(upgraded.agents.map((a) => a.name)).size, 37);
     assert.equal(upgraded.tasks.length, preTasks);
     assert.equal(upgraded.agencyDeals.length, preDeals);
     assert.equal(upgraded.invoices.length, preInvoices);
@@ -6437,21 +6444,23 @@ test('76. Monday CEO Revenue Digest (Naina -> Aarav), CLI agency commands & Clou
   }
 });
 
-test('77. 3D Virtual Office spatial layout maps all 35 agents across 6 zones without desk collisions and gathers Scrum team around Round Conference Table', async () => {
+test('77. 3D Virtual Office spatial layout maps all 37 agents across 6 zones without desk collisions and gathers Scrum team around Round Conference Table', async () => {
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
     const orch = createOfflineOrchestrator(storage);
     const state = storage.getState();
 
-    // 1. All 6 zones and all 35 agents (including Raghav, Kavya & Vikrant) have deterministic 3D desk poses
+    // 1. All 6 zones and all 37 agents (including Raghav, Kavya, Vikrant, Devansh & Zoya) have deterministic 3D desk poses
     assert.equal(OFFICE_ZONES_3D.length, 6);
     const layout = buildDesk3DLayout();
     const poseList = Object.values(layout);
-    assert.equal(poseList.length, 35, 'All 35 agents must have 3D desk coordinates');
+    assert.equal(poseList.length, 37, 'All 37 agents must have 3D desk coordinates');
     assert.ok(layout['sales-prospector'], 'Raghav (sales-prospector) must have a 3D desk');
     assert.ok(layout['sales-auditor'], 'Kavya (sales-auditor) must have a 3D desk');
     assert.ok(layout['ops-telegram-router'], 'Vikrant (ops-telegram-router) must have a 3D desk');
+    assert.ok(layout['eng-frontend'], 'Devansh (eng-frontend) must have a 3D desk');
+    assert.ok(layout['qa-design-critic'], 'Zoya (qa-design-critic) must have a 3D desk');
     assert.equal(layout['sales-prospector'].zoneId, 'sales_growth');
     assert.equal(layout['sales-auditor'].zoneId, 'sales_growth');
 
@@ -7281,7 +7290,7 @@ test('81. Agent #35 Vikrant (ops-telegram-router), upgraded Priya (sales-support
 
   try {
     const initial = storage.getState();
-    assert.equal(initial.agents.length, 35);
+    assert.equal(initial.agents.length, 37);
     const vikrant = initial.agents.find((a) => a.id === 'ops-telegram-router');
     assert.ok(vikrant, 'Agent #35 ops-telegram-router (Vikrant) must exist');
     assert.equal(vikrant.name, 'Vikrant (Telegram)');
@@ -7295,10 +7304,10 @@ test('81. Agent #35 Vikrant (ops-telegram-router), upgraded Priya (sales-support
     assert.equal(priya.title, 'Client Onboarding & Revision Lead');
     assert.equal(await verifyCapabilityManifest(priya.manifest), true);
 
-    // Simulate a legacy 34-agent pre-v4.3 DB (without ops-telegram-router & old agency_deals schema)
+    // Simulate a legacy 34-agent pre-v4.3 DB (without Vikrant, Devansh, Zoya & old agency_deals schema)
     storage.db.exec(`
-      DELETE FROM agent_prompt_versions WHERE agent_id = 'ops-telegram-router';
-      DELETE FROM agents WHERE id = 'ops-telegram-router';
+      DELETE FROM agent_prompt_versions WHERE agent_id IN ('ops-telegram-router', 'eng-frontend', 'qa-design-critic');
+      DELETE FROM agents WHERE id IN ('ops-telegram-router', 'eng-frontend', 'qa-design-critic');
       DROP TABLE agency_deals;
       CREATE TABLE agency_deals (
         deal_id TEXT PRIMARY KEY,
@@ -7343,10 +7352,10 @@ test('81. Agent #35 Vikrant (ops-telegram-router), upgraded Priya (sales-support
     assert.equal(storage.db.prepare('SELECT COUNT(*) AS c FROM agents').get().c, 34);
     storage.close();
 
-    // Reopen -> idempotent migration upgrades 34 -> 35 AND migrates agency_deals columns + CHECK constraint
+    // Reopen -> idempotent migration upgrades 34 -> 37 AND migrates agency_deals columns + CHECK constraint
     storage = new SqliteStorageAdapter(dbPath);
     const migrated = await storage.init();
-    assert.equal(migrated.agents.length, 35);
+    assert.equal(migrated.agents.length, 37);
     assert.ok(migrated.agents.find((a) => a.id === 'ops-telegram-router'));
 
     const legacyDeal = migrated.agencyDeals.find((d) => d.dealId === 'deal-legacy-v4');
@@ -7653,7 +7662,7 @@ test('83. Zero-bash Telegram Owner slash commands: /status (35 agents + deals + 
       { env, fetchImpl: mockFetch },
     );
     assert.equal(statusRes.accepted, true);
-    assert.match(statusRes.replyText, /Agents: 35\/35 ACTIVE/);
+    assert.match(statusRes.replyText, /Agents: 37\/37 ACTIVE/);
     assert.match(statusRes.replyText, /Active Deals:/);
     assert.match(statusRes.replyText, /Memory RSS:/);
 
@@ -7982,6 +7991,306 @@ test('86. HARD_OPT_OUT unconditionally overrides revision and onboarding intents
     storage.close();
   }
 });
+
+test('87. 37-agent registry adds Devansh (eng-frontend) & Zoya (qa-design-critic), aligns Aditi & Meera SOPs, and migrates 35 -> 37 idempotently', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t87-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  let storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    const state = storage.getState();
+    assert.equal(state.agents.length, 37);
+    assert.equal(CORE_DEPARTMENTS.length, 12);
+    assert.equal(state.mcpTools.length, 45);
+    assert.equal(new Set(state.agents.map((a) => a.name)).size, 37);
+
+    const devansh = state.agents.find((a) => a.id === 'eng-frontend');
+    const zoya = state.agents.find((a) => a.id === 'qa-design-critic');
+    const aditi = state.agents.find((a) => a.id === 'prod-ux');
+    const meera = state.agents.find((a) => a.id === 'sales-copywriter');
+
+    assert.ok(devansh, 'Agent #36 Devansh (eng-frontend) must exist');
+    assert.equal(devansh.name, 'Devansh (Frontend)');
+    assert.equal(devansh.title, 'Interactive Forms & Booking Engineer');
+    assert.equal(devansh.department, 'engineering');
+    assert.equal(await verifyCapabilityManifest(devansh.manifest), true);
+    assert.match(devansh.agentCard.description, /WhatsApp Appointment Form/i);
+
+    assert.ok(zoya, 'Agent #37 Zoya (qa-design-critic) must exist');
+    assert.equal(zoya.name, 'Zoya (QA Critic)');
+    assert.equal(zoya.title, 'Visual & Mobile QA Critic');
+    assert.equal(zoya.manifest.canVerifyOthers, true);
+    assert.equal(await verifyCapabilityManifest(zoya.manifest), true);
+    assert.match(zoya.agentCard.description, /Executable Verification/i);
+
+    assert.ok(aditi && meera);
+    assert.match(aditi.agentCard.description, /Web Studio/i);
+    assert.match(meera.agentCard.description, /Web Studio/i);
+
+    // Simulate legacy 35-agent DB and verify idempotent 35 -> 37 migration
+    storage.db.exec(`
+      DELETE FROM agent_prompt_versions WHERE agent_id IN ('eng-frontend', 'qa-design-critic');
+      DELETE FROM agents WHERE id IN ('eng-frontend', 'qa-design-critic');
+    `);
+    assert.equal(storage.db.prepare('SELECT COUNT(*) AS c FROM agents').get().c, 35);
+    storage.close();
+
+    storage = new SqliteStorageAdapter(dbPath);
+    const upgraded = await storage.init();
+    assert.equal(upgraded.agents.length, 37);
+    assert.ok(upgraded.agents.find((a) => a.id === 'eng-frontend'));
+    assert.ok(upgraded.agents.find((a) => a.id === 'qa-design-critic'));
+  } finally {
+    storage.close();
+  }
+});
+
+test('88. 4-Agent MetaGPT SOP Web Studio builds >=12KB 8-section dental website with verified WhatsApp booking, compilable JS, 100/100 Zoya QA, and Full Trace deal_events', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t88-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  const deliverablesDir = path.join(dir, 'deliverables');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    const gateway = new ModelGateway(storage, { preferredOrder: ['deterministic_offline'] });
+    const orch = new CorpOSOrchestrator(storage, gateway);
+
+    const disc = await discoverAgencyLead(orch, {
+      niche: 'Dental Clinic Website',
+      clientName: 'Radiant Smile Dental',
+      contactName: 'Dr. Ananya Joshi',
+      contactEmail: 'ananya@radiantsmile.example',
+      amountInr: 18000,
+    });
+    const dealId = disc.deal.dealId;
+    await handleOwnerDealAction(orch, dealId, 'lead_approve');
+
+    // Client replies with raw interest opener + full onboarding details
+    await processClientReply(
+      orch,
+      dealId,
+      'Yes, I am interested! WhatsApp: +91 98765 43210. Services: Root Canal, Dental Implants, Teeth Whitening, Scaling & Polishing. Timings: Mon-Sat 10 AM - 8 PM. Address: FC Road, Pune.',
+    );
+
+    const buildRes = await handleOwnerDealAction(orch, dealId, 'build_approve', {
+      deliverablesDir,
+    });
+    assert.equal(buildRes.ok, true);
+    assert.equal(buildRes.deal.status, 'WORK_READY_PENDING_OWNER');
+    assert.equal(buildRes.qaScore, 100);
+    assert.equal(buildRes.qaPassed, true);
+    assert.deepEqual(buildRes.qaDefects, []);
+    assert.match(buildRes.ownerPrompt || '', /QA Score: 100\/100/);
+    assert.ok(buildRes.deliverableFiles?.previewPath);
+
+    const html = fs.readFileSync(buildRes.deliverableFiles.previewPath, 'utf8');
+    const byteSize = Buffer.byteLength(html, 'utf8');
+    assert.ok(byteSize >= 12000, `Expected agency-grade HTML >= 12KB, got ${byteSize}B`);
+
+    // Assert all 8 sections exist
+    assert.match(html, /<header\b/i);
+    assert.match(html, /id="nav-toggle"/);
+    assert.match(html, /class="hero"/);
+    assert.match(html, /class="trust-strip"/);
+    assert.ok((html.match(/class="service-card"/g) || []).length >= 4);
+    assert.match(html, /id="about"/);
+    assert.match(html, /id="booking-form"/);
+    assert.match(html, /id="reviews"/);
+    assert.ok((html.match(/class="testimonial-card"/g) || []).length >= 3);
+    assert.match(html, /id="faq"/);
+    assert.ok((html.match(/class="faq-trigger"/g) || []).length >= 5);
+    assert.match(html, /<footer\b/i);
+    assert.match(html, /application\/ld\+json/);
+    assert.match(html, /class="floating-wa"/);
+
+    // Assert verified WhatsApp link, zero broken wa.me/?, zero raw email leakage
+    assert.ok(html.includes('https://wa.me/919876543210'));
+    assert.equal(/wa\.me\/(?:\?|text=)/i.test(html), false);
+    assert.equal(/Yes, I am interested/i.test(html), false);
+    assert.match(html, /FC Road, Pune/);
+    assert.match(html, /Mon-Sat 10 AM - 8 PM/i);
+
+    // Explicitly compile every non-JSON-LD <script> via new Function()
+    const scriptMatches = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+    let jsCount = 0;
+    for (const m of scriptMatches) {
+      if (/application\/ld\+json/i.test(m[1])) {
+        const parsed = JSON.parse(m[2]);
+        assert.equal(parsed['@context'], 'https://schema.org');
+        continue;
+      }
+      jsCount += 1;
+      assert.doesNotThrow(() => new Function(m[2]), 'Generated JS must compile cleanly');
+    }
+    assert.ok(jsCount >= 1);
+
+    // Zoya executable QA returns 100/100
+    const qa = runExecutableHtmlQa(html, {
+      mode: 'preview',
+      whatsappNumber: '919876543210',
+    });
+    assert.equal(qa.passed, true);
+    assert.equal(qa.score, 100);
+
+    // Full Trace deal_events logs every Web Studio stage handoff
+    const events = await storage.getDealEvents(dealId);
+    const eventTypes = events.map((e) => e.eventType);
+    assert.ok(eventTypes.includes('UX_SPEC_CREATED'), 'Aditi UX_SPEC_CREATED must be traced');
+    assert.ok(eventTypes.includes('COPY_CREATED'), 'Meera COPY_CREATED must be traced');
+    assert.ok(eventTypes.includes('FRONTEND_BUILT'), 'Devansh FRONTEND_BUILT must be traced');
+    assert.ok(eventTypes.includes('QA_CRITIC_PASSED'), 'Zoya QA_CRITIC_PASSED must be traced');
+  } finally {
+    storage.close();
+  }
+});
+
+test('89. Revision v2 respects revision_notes_json (navy blue + add Braces) and Preview vs Final gate strips all preview banners/watermarks', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t89-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  const deliverablesDir = path.join(dir, 'deliverables');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    const gateway = new ModelGateway(storage, { preferredOrder: ['deterministic_offline'] });
+    const orch = new CorpOSOrchestrator(storage, gateway);
+
+    const disc = await discoverAgencyLead(orch, {
+      niche: 'Dental Clinic',
+      clientName: 'Pearl Dental Care',
+      contactName: 'Dr. Vikram Patel',
+      contactEmail: 'vikram@pearldental.example',
+      amountInr: 20000,
+    });
+    const dealId = disc.deal.dealId;
+    await handleOwnerDealAction(orch, dealId, 'lead_approve');
+    await processClientReply(
+      orch,
+      dealId,
+      'Yes, interested! WhatsApp: 9876543210. Services: Root Canal, Dental Implants, Teeth Whitening. Timings: 10 AM - 7 PM. Address: Bandra West, Mumbai.',
+    );
+
+    // v1 build + work_approve -> preview sent
+    const v1Build = await handleOwnerDealAction(orch, dealId, 'build_approve', { deliverablesDir });
+    assert.equal(v1Build.ok, true);
+    assert.equal(v1Build.qaScore, 100);
+    await handleOwnerDealAction(orch, dealId, 'work_approve', { deliverablesDir });
+
+    // Client asks for concrete v2 revision: change color to navy blue & add Braces
+    const revReply = await processClientReply(
+      orch,
+      dealId,
+      'Please change color to navy blue and add Braces.',
+    );
+    assert.equal(revReply.classification?.intent, 'REVISION_SPECIFIC');
+    assert.equal(revReply.deal.status, 'REVISION_PENDING_REBUILD');
+
+    const v2Build = await handleOwnerDealAction(orch, dealId, 'revision_approve', {
+      deliverablesDir,
+    });
+    assert.equal(v2Build.ok, true);
+    assert.equal(v2Build.qaScore, 100);
+    assert.ok(v2Build.deliverableFiles?.previewPath);
+    assert.ok(v2Build.deliverableFiles?.finalPath);
+
+    const v2PreviewHtml = fs.readFileSync(v2Build.deliverableFiles.previewPath, 'utf8');
+    const v2FinalHtml = fs.readFileSync(v2Build.deliverableFiles.finalPath, 'utf8');
+
+    // v2 applies navy blue (#1E3A8A) and adds Braces service card + booking dropdown option
+    assert.match(v2PreviewHtml, /#1E3A8A/i, 'v2 preview must apply navy blue palette');
+    assert.match(v2PreviewHtml, /Braces/i, 'v2 preview must include Braces service card');
+    assert.match(v2PreviewHtml, /<option value="[^"]*Braces[^"]*">/i, 'v2 booking dropdown must include Braces');
+    assert.match(v2PreviewHtml, /preview-banner/i, 'v2 preview must contain preview banner');
+    assert.match(v2PreviewHtml, /Preview v2/i);
+
+    // Send v2 preview -> confirm payment -> deliver clean Final HTML
+    await handleOwnerDealAction(orch, dealId, 'work_approve', { deliverablesDir });
+    const payRes = await handleOwnerDealAction(orch, dealId, 'pay_confirm', { deliverablesDir });
+    assert.equal(payRes.ok, true);
+    assert.equal(payRes.deal.status, 'DELIVERED_AND_PAID');
+
+    // Final HTML has ZERO preview banner, ZERO watermark, and scores 100/100 in final mode
+    assert.equal(/preview-banner/i.test(v2FinalHtml), false);
+    assert.equal(/preview-watermark/i.test(v2FinalHtml), false);
+    assert.equal(/Reply to email for any edits/i.test(v2FinalHtml), false);
+    assert.equal(/CorpOS/i.test(v2FinalHtml), false);
+    assert.match(v2FinalHtml, /#1E3A8A/i);
+    assert.match(v2FinalHtml, /Braces/i);
+
+    const finalQa = runExecutableHtmlQa(v2FinalHtml, {
+      mode: 'final',
+      whatsappNumber: '919876543210',
+    });
+    assert.equal(finalQa.passed, true);
+    assert.equal(finalQa.score, 100);
+  } finally {
+    storage.close();
+  }
+});
+
+test('90. Zoya (qa-design-critic) catches broken WhatsApp links, JS syntax errors, raw email leakage, and final watermarks; missing WhatsApp renders safe inline fallback', () => {
+  // 1. Negative test: broken wa.me/?text=, JS syntax error, raw email reply, and watermark in final mode
+  const brokenHtml = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Broken</title></head>
+<body>
+  <div class="preview-banner">Preview v1 — Reply to email for any edits</div>
+  <p>Yes, I am interested! [INSERT ADDRESS] TBD</p>
+  <a href="https://wa.me/?text=hi">Broken WA</a>
+  <script>function broken( { return ;</script>
+</body>
+</html>`;
+
+  const badQa = runExecutableHtmlQa(brokenHtml, {
+    mode: 'final',
+    whatsappNumber: '919876543210',
+  });
+  assert.equal(badQa.passed, false);
+  assert.ok(badQa.score < 50);
+  assert.ok(badQa.defects.includes('JS_SYNTAX_ERROR'));
+  assert.ok(badQa.defects.includes('BROKEN_WHATSAPP_LINK'));
+  assert.ok(badQa.defects.includes('MISSING_VERIFIED_WHATSAPP_LINK'));
+  assert.ok(badQa.defects.includes('MISSING_MOBILE_RESPONSIVENESS'));
+  assert.ok(badQa.defects.includes('RAW_EMAIL_OR_PLACEHOLDER_LEAKAGE'));
+  assert.ok(badQa.defects.includes('INSUFFICIENT_DEPTH_OR_SECTIONS'));
+  assert.ok(badQa.defects.includes('PREVIEW_FINAL_WATERMARK_MISMATCH'));
+
+  // 2. Missing WhatsApp number -> safe inline confirmation & mailto fallback with ZERO wa.me/? links
+  const noPhoneDeal = {
+    dealId: 'deal-nophone-90',
+    clientName: 'Aura Salon & Spa',
+    contactName: 'Neha',
+    contactEmail: 'hello@aurasalon.example',
+    niche: 'Salon & Spa',
+    requirementsText: 'Yes, I am interested in a salon website!',
+    clientBrief: null,
+    revisionCount: 0,
+    revisionNotes: [],
+  };
+  const ux = runAditiUxBlueprint({ deal: noPhoneDeal });
+  assert.equal(ux.industryKey, 'salon_spa');
+  assert.equal(ux.palette.primary, '#881337');
+
+  const copy = runMeeraCopyEngine({ deal: noPhoneDeal, uxSpec: ux });
+  assert.ok(copy.services.length >= 4);
+  assert.equal(/Yes, I am interested/i.test(copy.subheadline), false);
+
+  const built = buildWebsiteWithWebStudio({
+    deal: noPhoneDeal,
+    mode: 'final',
+    whatsappPhone: null,
+  });
+  assert.equal(built.qa.passed, true);
+  assert.equal(built.qa.score, 100);
+  assert.equal(/wa\.me\/(?:\?|text=)/i.test(built.html), false, 'Must NEVER emit broken wa.me/? link');
+  assert.equal(/class="floating-wa"/.test(built.html), false, 'No floating WA button when phone missing');
+  assert.match(built.html, /Booking Confirmation Recorded/);
+  assert.match(built.html, /mailto:/);
+  assert.equal(typeof runDevanshRohanBuild, 'function');
+});
+
 
 
 

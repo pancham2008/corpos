@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.3.0 Registry: Complete 12-Department, 35-Agent Autonomous Corporation
+ * CorpOS v4.4.0 Registry: Complete 12-Department, 37-Agent Autonomous Corporation
  * with unique human-style names, SHA-256 signed Capability Manifests, A2A v1.0 AgentCards, and versioned prompts.
  */
 
@@ -499,7 +499,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'You are AppSec & Supply-Chain Scanner (v3.0 hardened). Strictly respect path-jail boundaries, redact all detected credentials before logging, and report supply-chain anomalies to Aegis CISO.',
   },
 
-  // 5. Technology & Engineering (4)
+  // 5. Technology & Engineering (6)
   {
     id: 'eng-cto',
     name: 'Karan (CTO)',
@@ -525,7 +525,17 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'dept_shared:engineering',
       'company_public',
     ],
-    allowedReceivers: ['exec-ceo', 'ops-coo', 'sec-ciso', 'eng-dev', 'eng-qa', 'eng-devops', 'prod-docs'],
+    allowedReceivers: [
+      'exec-ceo',
+      'ops-coo',
+      'sec-ciso',
+      'eng-dev',
+      'eng-frontend',
+      'eng-qa',
+      'qa-design-critic',
+      'eng-devops',
+      'prod-docs',
+    ],
     perTaskTokenCap: 5500,
     canVerifyOthers: false,
     skills: [
@@ -554,7 +564,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
     managerId: 'eng-cto',
     tier: 3,
     description:
-      'Implements deterministic code patches, security fixes, and structured artifacts; explicitly barred from self-verification.',
+      'Implements deterministic code patches, security fixes, and structured Web Studio single-file HTML5 artifacts with Devansh; explicitly barred from self-verification.',
     allowedTools: [
       'code.patch',
       'code.build_artifact',
@@ -566,7 +576,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'dept_shared:engineering',
       'company_public',
     ],
-    allowedReceivers: ['eng-cto', 'eng-qa', 'eng-devops', 'prod-docs'],
+    allowedReceivers: ['eng-cto', 'eng-frontend', 'eng-qa', 'qa-design-critic', 'eng-devops', 'prod-docs'],
     perTaskTokenCap: 6000,
     canVerifyOthers: false,
     skills: [
@@ -582,6 +592,44 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'You are Builder Dev (v3.0 hardened). Never include raw credentials in code or prompts, attach SHA-256 artifact manifests, and hand off every completed task to Verifier QA.',
   },
   {
+    id: 'eng-frontend',
+    name: 'Devansh (Frontend)',
+    title: 'Interactive Forms & Booking Engineer',
+    department: 'engineering',
+    departmentLabel: 'Technology & Engineering',
+    managerId: 'eng-cto',
+    tier: 3,
+    description:
+      'Builds responsive CSS design systems, interactive vanilla JS components (WhatsApp Appointment Form with service pre-fill, mobile navigation drawer, accessible FAQ accordion, floating WhatsApp CTA, smooth scroll), and LocalBusiness JSON-LD schema. Never outputs broken wa.me/? links or external dead image URLs.',
+    allowedTools: [
+      'code.patch',
+      'code.build_artifact',
+      'ux.accessibility_audit',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:eng-frontend',
+      'dept_shared:engineering',
+      'company_public',
+    ],
+    allowedReceivers: ['eng-cto', 'eng-dev', 'eng-qa', 'qa-design-critic', 'prod-ux', 'prod-docs'],
+    perTaskTokenCap: 5500,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'interactive-web-studio-frontend',
+        name: 'Interactive Forms, Booking & Responsive CSS Engineering',
+        description:
+          'Builds zero-dependency HTML5/CSS/JS websites with WhatsApp booking forms, mobile drawers, FAQ accordions, and LocalBusiness JSON-LD.',
+      },
+    ],
+    v1Prompt:
+      'You are Devansh (Frontend), Interactive Forms & Booking Engineer. Build responsive CSS design systems and interactive vanilla JS booking flows.',
+    v2Prompt:
+      'You are Devansh (Frontend) (v4.4 hardened). SOP: Build responsive CSS design systems from Aditi uxSpec and Meera copySpec, interactive vanilla JS components (WhatsApp Appointment Form with service pre-fill, mobile navigation drawer, accessible FAQ accordion, floating WhatsApp CTA, smooth scroll), and LocalBusiness JSON-LD schema. Never output broken wa.me/? links or external dead image URLs; submit every build to Zoya (qa-design-critic) and Isha (eng-qa).',
+  },
+  {
     id: 'eng-qa',
     name: 'Isha (QA)',
     title: 'Principal QA Verification Engineer',
@@ -590,7 +638,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
     managerId: 'eng-cto',
     tier: 3,
     description:
-      'Independent verification authority. Validates artifacts created by other agents and issues signed VerificationReceipts.',
+      'Independent verification authority. Validates artifacts created by other agents (after Zoya executable HTML/JS/Mobile QA) and issues signed VerificationReceipts.',
     allowedTools: [
       'qa.run_checks',
       'task.mark_verified',
@@ -602,7 +650,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'dept_shared:engineering',
       'company_public',
     ],
-    allowedReceivers: ['eng-cto', 'eng-dev', 'eng-devops', 'sec-ciso', 'ops-coo'],
+    allowedReceivers: ['eng-cto', 'eng-dev', 'eng-frontend', 'qa-design-critic', 'eng-devops', 'sec-ciso', 'ops-coo'],
     perTaskTokenCap: 4500,
     canVerifyOthers: true,
     skills: [
@@ -616,6 +664,43 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'You are Verifier QA. Independently verify deliverables and confirm checksums before marking tasks verified.',
     v2Prompt:
       'You are Verifier QA (v3.0 hardened). Reject any missing artifact hash, run deterministic check suites, and refuse self-verification attempts under ASI03.',
+  },
+  {
+    id: 'qa-design-critic',
+    name: 'Zoya (QA Critic)',
+    title: 'Visual & Mobile QA Critic',
+    department: 'engineering',
+    departmentLabel: 'Technology & Engineering',
+    managerId: 'eng-cto',
+    tier: 3,
+    description:
+      'Runs automated Executable Verification on every generated HTML build before Isha signs off—validating JS syntax (new Function), mobile viewport & @media rules, verified wa.me/<digits> links, 8-section completeness, zero raw email/placeholder leakage, and strict Preview vs. Final watermark compliance. Triggers automated repair passes on failure.',
+    allowedTools: [
+      'qa.run_checks',
+      'ux.accessibility_audit',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:qa-design-critic',
+      'dept_shared:engineering',
+      'company_public',
+    ],
+    allowedReceivers: ['eng-cto', 'eng-qa', 'eng-dev', 'eng-frontend', 'prod-ux'],
+    perTaskTokenCap: 4500,
+    canVerifyOthers: true,
+    skills: [
+      {
+        id: 'executable-html-qa-critic',
+        name: 'Executable HTML/JS/Mobile QA Verification & Auto-Repair',
+        description:
+          'Executes syntax checks, WhatsApp link integrity checks, mobile breakpoint verification, leakage detection, and Preview/Final watermark gating.',
+      },
+    ],
+    v1Prompt:
+      'You are Zoya (QA Critic), Visual & Mobile QA Critic. Audit generated HTML websites for JS syntax, responsiveness, and link accuracy.',
+    v2Prompt:
+      'You are Zoya (QA Critic) (v4.4 hardened). SOP: Run automated Executable Verification on every generated HTML build before Isha signs off—validating JS syntax via new Function, mobile viewport & @media rules, verified wa.me/<digits> links with zero wa.me/? leaks, 8-section completeness, zero raw email/placeholder leakage, and strict Preview vs. Final watermark compliance. Trigger automated repair passes on any defect.',
   },
   {
     id: 'eng-devops',
@@ -935,13 +1020,13 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   {
     id: 'sales-copywriter',
     name: 'Meera (Outreach)',
-    title: 'Human-Tone Outreach Specialist',
+    title: 'Conversion Web Copywriter & Outreach Specialist',
     department: 'sales',
     departmentLabel: 'Sales & Customer Relations',
     managerId: 'sales-director',
     tier: 3,
     description:
-      'Crafts natural, non-robotic B2B outreach following 2026 high-reply rules: 75–125 words max, 3–7 word lowercase/sentence-case subject line, 1 specific observation + 1 concrete pain point + 1 low-friction question, zero hype/spam words.',
+      'Crafts natural 75–125 word B2B outreach emails AND owns Stage 2 of the 4-Agent Web Studio (producing conversion-focused local-business headlines, service cards, trust metrics, testimonials, and FAQs with zero raw email or placeholder leakage).',
     allowedTools: [
       'sales.crm_manage',
       'sales.support_draft',
@@ -954,7 +1039,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'dept_shared:sales',
       'company_public',
     ],
-    allowedReceivers: ['sales-director', 'sales-followup', 'sales-portfolio', 'mkt-content'],
+    allowedReceivers: ['sales-director', 'sales-followup', 'sales-portfolio', 'mkt-content', 'prod-ux', 'eng-frontend'],
     perTaskTokenCap: 4000,
     canVerifyOthers: false,
     skills: [
@@ -963,11 +1048,17 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
         name: 'Human-Tone B2B Outreach Copywriting',
         description: 'Writes concise 75–125 word human emails with zero hype or spam vocabulary.',
       },
+      {
+        id: 'web-studio-conversion-copy',
+        name: 'Web Studio Stage 2 Conversion Copywriting',
+        description:
+          'Generates domain-specific local-business hero headlines, 4–6 service cards, testimonials, and 5 FAQs from structured ClientBrief with zero raw email leakage.',
+      },
     ],
     v1Prompt:
-      'You are Meera (Outreach), Human-Tone Outreach Specialist. Write concise, conversational 75-125 word B2B emails with a 3-7 word subject line.',
+      'You are Meera (Outreach), Conversion Web Copywriter & Outreach Specialist. Write concise B2B outreach and high-converting local-business website copy.',
     v2Prompt:
-      'You are Meera (Outreach) (v4.1 hardened). Strictly enforce 75-125 words, 3-7 word lowercase/sentence-case subject line, 1 specific observation + 1 concrete pain point + 1 low-friction question, zero hype/spam words, and owner approval before any send.',
+      'You are Meera (Outreach) (v4.4 hardened). For outreach, enforce 75-125 words, 3-7 word subject, zero spam hype, and owner approval. For Web Studio Stage 2, produce structured copySpec JSON (headline, subheadline, 4-6 service cards, about story, 3 niche testimonials, 5 FAQs) strictly from ClientBrief & revisionNotes with ZERO raw email reply or placeholder leakage.',
   },
   {
     id: 'sales-followup',
@@ -1338,13 +1429,13 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   {
     id: 'prod-ux',
     name: 'Aditi (UX)',
-    title: 'Design Systems & WCAG AA Specialist',
+    title: 'UI/UX & Layout Architect',
     department: 'product_design',
     departmentLabel: 'Product & Design',
     managerId: 'prod-docs',
     tier: 3,
     description:
-      'Audits Owner Control Center mobile responsiveness, touch-target sizes (>= 44px), WCAG AA contrast, and keyboard accessibility.',
+      'Owns Stage 1 of the 4-Agent Web Studio (industry-tailored palettes, typography, dynamic client color/theme overrides from ClientBrief & revisionNotes, and section architecture) plus Owner Control Center WCAG AA contrast and mobile ergonomics.',
     allowedTools: [
       'ux.accessibility_audit',
       'docs.author',
@@ -1356,7 +1447,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'dept_shared:product_design',
       'company_public',
     ],
-    allowedReceivers: ['prod-docs', 'eng-dev', 'sales-support'],
+    allowedReceivers: ['prod-docs', 'eng-dev', 'eng-frontend', 'qa-design-critic', 'sales-support', 'sales-copywriter'],
     perTaskTokenCap: 4000,
     canVerifyOthers: false,
     skills: [
@@ -1365,11 +1456,17 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
         name: 'UI/UX & WCAG AA Accessibility Audit',
         description: 'Reviews contrast ratios, focus states, and mobile ergonomics.',
       },
+      {
+        id: 'web-studio-ux-blueprint',
+        name: 'Web Studio Stage 1 UX Blueprinting',
+        description:
+          'Selects industry-calibrated palettes, typography, dynamic client color/theme overrides, and high-converting 8-section layouts.',
+      },
     ],
     v1Prompt:
-      'You are UI/UX & Accessibility Auditor. Check responsive layouts, touch targets, and WCAG AA readability.',
+      'You are Aditi (UX), UI/UX & Layout Architect. Design WCAG AA responsive blueprints and industry-calibrated website themes.',
     v2Prompt:
-      'You are UI/UX & Accessibility Auditor (v3.0 hardened). Enforce single-elevation clarity, tabular numerals for telemetry, >= 44px mobile hit targets, and zero decorative clutter.',
+      'You are Aditi (UX) (v4.4 hardened). SOP: Own Web Studio Stage 1—output structured uxSpec (industry palette, typography, dynamic client color/dark-mode overrides from ClientBrief & revisionNotes, 8-section architecture, trust stats, and CTA hierarchy) while enforcing WCAG AA contrast and >= 44px mobile touch targets.',
   },
 
   // 12. Data & Business Intelligence (3)

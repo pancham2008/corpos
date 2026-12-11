@@ -2343,10 +2343,25 @@ export async function handleOwnerDealAction(
       };
       await orchestrator.storage.upsertAgencyDeal(inProgress);
 
+      const existingDealEvents = orchestrator.storage.getDealEvents
+        ? await orchestrator.storage.getDealEvents(deal.dealId)
+        : [];
       const generated = await generateAndPersistDeliverableWebsites(inProgress, {
         outputDir: options?.deliverablesDir,
         whatsappPhone: inProgress.clientBrief?.whatsapp_number ?? null,
+        dealEvents: existingDealEvents,
       });
+
+      for (const stageEv of generated.stageEvents) {
+        await recordDealEvent(
+          orchestrator,
+          inProgress.dealId,
+          stageEv.agentId,
+          stageEv.eventType,
+          { version: versionTag, ...stageEv.payload },
+          ts,
+        );
+      }
 
       const latestChanges = (inProgress.revisionNotes || [])
         .filter((n) => n.kind === 'SPECIFIC_REQUEST')
@@ -2357,7 +2372,8 @@ export async function handleOwnerDealAction(
         latestChanges.length > 0
           ? `Applied Revision Changes: ${latestChanges.slice(-5).join('; ')}`
           : `Scope: ${deal.requirementsText || 'Revised custom website with WhatsApp booking'}`,
-        `Rebuilt by: Rohan (Dev) & Tanvi (Product) | Verified by: Isha (QA)`,
+        `Web Studio: Aditi (UX) -> Meera (Copy) -> Devansh & Rohan (Frontend) | QA: Zoya (${generated.qa.score}/100) & Isha`,
+        `QA Score: ${generated.qa.score}/100 (Passed=${generated.qa.passed}, Size=${generated.qa.byteSize}B)`,
         `Attachment Ready: ${generated.artifacts.previewFilename}`,
       ].join('\n');
 
@@ -2384,6 +2400,9 @@ export async function handleOwnerDealAction(
           revisionCount: nextRevCount,
           previewFilename: generated.artifacts.previewFilename,
           finalFilename: generated.artifacts.finalFilename,
+          qaScore: generated.qa.score,
+          qaPassed: generated.qa.passed,
+          repairPasses: generated.repairPasses,
           sha256: deliverableSha256.slice(0, 16),
           changes: latestChanges.slice(-5),
         },
@@ -2394,7 +2413,7 @@ export async function handleOwnerDealAction(
         eventType: 'DEAL_REVISION_BUILT',
         targetId: ready.dealId,
         outcome: 'PAUSED',
-        details: `Rohan rebuilt ${versionTag} HTML deliverables (${generated.artifacts.previewFilename}) and Isha QA-verified (${deliverableSha256.slice(0, 12)}) for ${ready.clientName}. Awaiting Owner 1-Click [Approve & Send Updated Preview (${versionTag})].`,
+        details: `Web Studio (Aditi -> Meera -> Devansh/Rohan -> Zoya QA ${generated.qa.score}/100) rebuilt ${versionTag} HTML deliverables (${generated.artifacts.previewFilename}) and Isha verified (${deliverableSha256.slice(0, 12)}) for ${ready.clientName}. Awaiting Owner 1-Click [Approve & Send Updated Preview (${versionTag})].`,
       });
 
       const replyMarkup = buildWorkReadyKeyboard(ready.dealId, null, nextRevCount);
@@ -2406,7 +2425,7 @@ export async function handleOwnerDealAction(
 
       const telegramNotified = await maybeNotifyOwnerTelegram(
         orchestrator,
-        `Updated Preview ${versionTag} Ready (${ready.clientName})`,
+        `Updated Preview ${versionTag} Ready — QA ${generated.qa.score}/100 (${ready.clientName})`,
         ownerPrompt,
         replyMarkup,
         env,
@@ -2417,11 +2436,15 @@ export async function handleOwnerDealAction(
         ok: true,
         deal: ready,
         action,
-        message: `Revision ${versionTag} built & verified (${ready.dealId}: REVISION_PENDING_REBUILD -> WORK_READY_PENDING_OWNER, file=${generated.artifacts.previewFilename}).`,
+        message: `Revision ${versionTag} built & verified (${ready.dealId}: REVISION_PENDING_REBUILD -> WORK_READY_PENDING_OWNER, QA Score: ${generated.qa.score}/100, file=${generated.artifacts.previewFilename}).`,
         ownerPrompt,
         replyMarkup,
         deliverableFiles: generated.artifacts,
         telegramNotified,
+        qaScore: generated.qa.score,
+        qaPassed: generated.qa.passed,
+        qaDefects: generated.qa.defects,
+        qaRepairPasses: generated.repairPasses,
       };
     }
 
@@ -2461,15 +2484,30 @@ export async function handleOwnerDealAction(
         details: `Owner approved build for ${inProgress.clientName}. Rohan (Dev) & Tanvi (Product) entered WORK_IN_PROGRESS.`,
       });
 
-      // Stage 7b: Engineering build (Rohan generates real HTML website files) + QA verification (Isha) -> WORK_READY_PENDING_OWNER
+      // Stage 7b: 4-Agent MetaGPT SOP Web Studio (Aditi -> Meera -> Devansh & Rohan -> Zoya QA) + Isha sign-off
       const rohanBrain = buildCompanyBrainContext(
         orchestrator.getState().companyBrain || [],
         'rohan',
       );
+      const existingDealEvents = orchestrator.storage.getDealEvents
+        ? await orchestrator.storage.getDealEvents(deal.dealId)
+        : [];
       const generated = await generateAndPersistDeliverableWebsites(inProgress, {
         outputDir: options?.deliverablesDir,
         whatsappPhone: inProgress.clientBrief?.whatsapp_number ?? null,
+        dealEvents: existingDealEvents,
       });
+
+      for (const stageEv of generated.stageEvents) {
+        await recordDealEvent(
+          orchestrator,
+          inProgress.dealId,
+          stageEv.agentId,
+          stageEv.eventType,
+          stageEv.payload,
+          ts,
+        );
+      }
 
       const deliverablePreview = [
         `Website Preview for ${deal.clientName} (${deal.niche})`,
@@ -2479,7 +2517,8 @@ export async function handleOwnerDealAction(
         inProgress.clientBrief?.whatsapp_number
           ? `WhatsApp Booking: +${inProgress.clientBrief.whatsapp_number}`
           : '',
-        `Built by: Rohan (Dev) & Tanvi (Product) | Verified by: Isha (QA)`,
+        `Web Studio: Aditi (UX) -> Meera (Copy) -> Devansh & Rohan (Frontend) | QA: Zoya (${generated.qa.score}/100) & Isha`,
+        `QA Score: ${generated.qa.score}/100 (Passed=${generated.qa.passed}, Size=${generated.qa.byteSize}B)`,
         rohanBrain.summary.length > 0 ? `Company Brain SLA & Service Alignment: Verified` : '',
         generated.artifacts.previewPath
           ? `Files Ready: ${generated.artifacts.previewFilename} & ${generated.artifacts.finalFilename}`
@@ -2507,6 +2546,9 @@ export async function handleOwnerDealAction(
         {
           previewFilename: generated.artifacts.previewFilename,
           finalFilename: generated.artifacts.finalFilename,
+          qaScore: generated.qa.score,
+          qaPassed: generated.qa.passed,
+          repairPasses: generated.repairPasses,
           sha256: deliverableSha256.slice(0, 16),
         },
         ts,
@@ -2516,7 +2558,7 @@ export async function handleOwnerDealAction(
         eventType: 'DEAL_WORK_READY',
         targetId: ready.dealId,
         outcome: 'PAUSED',
-        details: `Rohan generated HTML deliverables (${generated.artifacts.previewFilename}, ${generated.artifacts.finalFilename}, disk=${generated.artifacts.writtenToDisk}) and Isha verified build (${deliverableSha256.slice(0, 12)}) for ${ready.clientName}. Awaiting Owner 1-Click [Approve Preview & Send UPI].`,
+        details: `Web Studio (Aditi -> Meera -> Devansh/Rohan -> Zoya QA ${generated.qa.score}/100) generated HTML deliverables (${generated.artifacts.previewFilename}, ${generated.artifacts.finalFilename}, disk=${generated.artifacts.writtenToDisk}) and Isha verified build (${deliverableSha256.slice(0, 12)}) for ${ready.clientName}. Awaiting Owner 1-Click [Approve Preview & Send UPI].`,
       });
 
       const replyMarkup = buildWorkReadyKeyboard(ready.dealId, null, ready.revisionCount ?? 0);
@@ -2529,7 +2571,7 @@ export async function handleOwnerDealAction(
 
       const telegramNotified = await maybeNotifyOwnerTelegram(
         orchestrator,
-        `Work Ready for Preview Sign-Off (${ready.clientName})`,
+        `Work Ready — QA ${generated.qa.score}/100 (${ready.clientName})`,
         ownerPrompt,
         replyMarkup,
         env,
@@ -2540,11 +2582,15 @@ export async function handleOwnerDealAction(
         ok: true,
         deal: ready,
         action,
-        message: `Build completed & verified (${ready.dealId}: WORK_IN_PROGRESS -> WORK_READY_PENDING_OWNER).`,
+        message: `Build completed & verified (${ready.dealId}: WORK_IN_PROGRESS -> WORK_READY_PENDING_OWNER, QA Score: ${generated.qa.score}/100).`,
         ownerPrompt,
         replyMarkup,
         deliverableFiles: generated.artifacts,
         telegramNotified,
+        qaScore: generated.qa.score,
+        qaPassed: generated.qa.passed,
+        qaDefects: generated.qa.defects,
+        qaRepairPasses: generated.repairPasses,
       };
     }
 
@@ -2762,6 +2808,7 @@ export async function handleOwnerDealAction(
       const payeeName = String(env.CORPOS_PAYEE_NAME || '').trim() || 'Praduman';
       const finalAsset = await loadOrGenerateDeliverableHtml(deal, 'final', {
         outputDir: options?.deliverablesDir,
+        whatsappPhone: deal.clientBrief?.whatsapp_number ?? null,
       });
       const finalEmail = buildFinalDeliveryClientEmail({
         firstName: firstNameOf(deal.contactName),

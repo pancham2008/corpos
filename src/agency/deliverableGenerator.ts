@@ -1,33 +1,47 @@
 /**
- * CorpOS v4.3.2 Client Deliverable Website Generator & Client-Grade HTML Email Builder
+ * CorpOS v4.4.0 Client Deliverable Website Generator & Client-Grade HTML Email Builder
  * (`src/agency/deliverableGenerator.ts`).
  *
+ * - Routes all website builds through the 4-Agent MetaGPT SOP Assembly-Line Web Studio
+ *   (`src/agency/web-studio.mjs`): Aditi (UX) -> Meera (Copy) -> Devansh & Rohan (Build) -> Zoya (QA Critic).
  * - Zero external dependencies; browser-safe (Node `fs`/`path` loaded lazily only under Node.js).
- * - HTML-escapes every dynamic/client field to prevent XSS / HTML injection.
- * - Uses structured `ClientBrief` (real E.164 WhatsApp number, services, timings, address,
- *   brand colors, special requests) + `revisionNotes` so raw email replies ("Yes, I am interested!")
- *   NEVER leak into the built website.
- * - Supports versioned preview/final filenames (`v2`, `v3`) on revisions while preserving
- *   `<Client>-Preview.html` / `<Client>-Final.html` for initial `v1` builds (`revisionCount === 0`).
- * - Formats clean, human, mobile-readable HTML emails for `work_approve` (including
- *   "WHAT WE UPDATED FOR YOU (vN)" on revisions) and `pay_confirm`.
+ * - Preserves exact filename conventions (`<Client>-Preview.html`, `<Client>-Final.html`,
+ *   `<Client>-Preview-v2.html`, etc.) and clean HTML emails for `work_approve` & `pay_confirm`.
  */
 
 import type {
   AgencyDeal,
   ClientBrief,
+  DealEvent,
   DeliverableArtifactSet,
   InvoiceRecord,
   RevisionNote,
 } from '../core/types.ts';
+import {
+  buildWebsiteWithWebStudio,
+  escapeHtml as webStudioEscapeHtml,
+  runExecutableHtmlQa,
+} from './web-studio.mjs';
+
+export interface WebStudioQaReport {
+  passed: boolean;
+  score: number;
+  defects: string[];
+  checks: Record<string, boolean>;
+  byteSize: number;
+  serviceCardCount: number;
+}
+
+export interface WebStudioStageEvent {
+  agentId: string;
+  eventType: string;
+  payload: Record<string, unknown>;
+}
+
+export { buildWebsiteWithWebStudio, runExecutableHtmlQa };
 
 export function escapeHtml(input: string): string {
-  return String(input || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+  return webStudioEscapeHtml(input);
 }
 
 export function formatInrAmount(amountInr: number): string {
@@ -81,203 +95,6 @@ export function getDeliverableAttachmentFilenames(
   };
 }
 
-function buildSafeWhatsAppHref(
-  clientName: string,
-  niche: string,
-  phone?: string | null,
-): string {
-  const digits = String(phone || '').replace(/[^\d]/g, '');
-  const message = encodeURIComponent(
-    `Hi ${clientName} team, I would like to book an appointment / inquiry regarding ${niche}.`,
-  );
-  if (digits.length >= 10 && digits.length <= 15) {
-    const normalized =
-      digits.length === 10 && /^[6-9]\d{9}$/.test(digits) ? `91${digits}` : digits;
-    return `https://wa.me/${normalized}?text=${message}`;
-  }
-  return `https://wa.me/?text=${message}`;
-}
-
-function resolveBrandPalette(brandColors?: string | null): {
-  accent: string;
-  accentDark: string;
-  heroBg: string;
-  ink: string;
-} {
-  const raw = String(brandColors || '').trim();
-  const hexMatch = raw.match(/#([0-9a-fA-F]{6})\b/);
-  if (hexMatch) {
-    const hex = `#${hexMatch[1]}`;
-    return {
-      accent: hex,
-      accentDark: hex,
-      heroBg: 'linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%)',
-      ink: '#0f172a',
-    };
-  }
-  const lower = raw.toLowerCase();
-  if (/navy/.test(lower)) {
-    return {
-      accent: '#1e3a8a',
-      accentDark: '#172554',
-      heroBg: 'linear-gradient(180deg, #eff6ff 0%, #f8fafc 100%)',
-      ink: '#0f172a',
-    };
-  }
-  if (/royal\s*blue|\bblue\b/.test(lower)) {
-    return {
-      accent: '#1d4ed8',
-      accentDark: '#1e40af',
-      heroBg: 'linear-gradient(180deg, #eff6ff 0%, #f8fafc 100%)',
-      ink: '#0f172a',
-    };
-  }
-  if (/emerald|forest|green/.test(lower)) {
-    return {
-      accent: '#047857',
-      accentDark: '#065f46',
-      heroBg: 'linear-gradient(180deg, #ecfdf5 0%, #f8fafc 100%)',
-      ink: '#0f172a',
-    };
-  }
-  if (/gold|warm|amber/.test(lower)) {
-    return {
-      accent: '#b45309',
-      accentDark: '#92400e',
-      heroBg: 'linear-gradient(180deg, #fffbeb 0%, #f8fafc 100%)',
-      ink: '#0f172a',
-    };
-  }
-  if (/purple|indigo/.test(lower)) {
-    return {
-      accent: '#6d28d9',
-      accentDark: '#5b21b6',
-      heroBg: 'linear-gradient(180deg, #f5f3ff 0%, #f8fafc 100%)',
-      ink: '#0f172a',
-    };
-  }
-  if (/burgundy|crimson|maroon|\bred\b/.test(lower)) {
-    return {
-      accent: '#991b1b',
-      accentDark: '#7f1d1d',
-      heroBg: 'linear-gradient(180deg, #fef2f2 0%, #f8fafc 100%)',
-      ink: '#0f172a',
-    };
-  }
-  return {
-    accent: '#0f766e',
-    accentDark: '#115e59',
-    heroBg: 'linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%)',
-    ink: '#0f172a',
-  };
-}
-
-function looksLikeRawEmailReply(text: string): boolean {
-  const s = String(text || '').trim();
-  if (!s) return true;
-  return (
-    /^(?:yes|yeah|yep|sure|hi|hello|dear|ok|okay|thanks|thank\s+you)\b/i.test(s) ||
-    /\b(?:i'?m\s+interested|we'?re\s+interested|please\s+build|go\s+ahead|let'?s\s+do\s+it|sounds\s+good|send\s+(?:the\s+)?proposal)\b/i.test(
-      s,
-    )
-  );
-}
-
-function buildCleanHeroLead(
-  clientName: string,
-  niche: string,
-  requirementsText: string,
-  clientBrief?: ClientBrief | null,
-): string {
-  if (clientBrief && clientBrief.services.length > 0) {
-    const svcList = clientBrief.services.slice(0, 4).join(', ');
-    const timingClause = clientBrief.business_timings
-      ? ` Open ${clientBrief.business_timings}.`
-      : '';
-    return `Trusted ${niche} care and services at ${clientName}, featuring ${svcList} with instant WhatsApp appointment booking.${timingClause}`;
-  }
-  const raw = String(requirementsText || '').trim();
-  if (raw && !looksLikeRawEmailReply(raw)) {
-    return raw.slice(0, 260);
-  }
-  return `Fast, mobile-friendly experience for ${clientName} (${niche}) with clear service highlights and effortless 1-tap WhatsApp appointment booking.`;
-}
-
-function deriveNicheHighlights(
-  niche: string,
-  clientBrief?: ClientBrief | null,
-): Array<{ title: string; desc: string }> {
-  if (clientBrief && clientBrief.services.length > 0) {
-    return clientBrief.services.slice(0, 6).map((service) => ({
-      title: service,
-      desc: `Dedicated ${service.toLowerCase()} delivered by the ${clientBrief.business_name || 'clinic'} team with transparent guidance and easy WhatsApp scheduling.`,
-    }));
-  }
-  const lower = String(niche || '').toLowerCase();
-  if (/dental|clinic|doctor|health|ortho|physio|medical/.test(lower)) {
-    return [
-      {
-        title: 'Instant WhatsApp Appointment Booking',
-        desc: 'Patients pick a preferred slot and connect with your front desk in one tap on mobile.',
-      },
-      {
-        title: 'Clear Treatments & Specialist Overview',
-        desc: 'Organized care services, doctor credentials, and clinic timings designed for quick trust.',
-      },
-      {
-        title: 'Fast Mobile Experience & Maps Directions',
-        desc: 'Loads instantly on 4G mobile networks with clear location guidance and zero clutter.',
-      },
-    ];
-  }
-  if (/gym|fitness|yoga|studio|trainer/.test(lower)) {
-    return [
-      {
-        title: '1-Tap Trial & Membership Inquiries',
-        desc: 'Capture motivated local visitors directly on WhatsApp without slow forms.',
-      },
-      {
-        title: 'Programs, Batch Timings & Pricing Clarity',
-        desc: 'Showcase personal training, group classes, and transformation highlights cleanly.',
-      },
-      {
-        title: 'Mobile-First Speed & Local Discovery',
-        desc: 'Engineered to look crisp on every phone screen and convert Google Maps visitors.',
-      },
-    ];
-  }
-  if (/cafe|restaurant|bakery|food|hotel|salon|spa/.test(lower)) {
-    return [
-      {
-        title: 'Quick Table & Order Booking via WhatsApp',
-        desc: 'Let guests reserve a spot or place inquiries straight from their phone in seconds.',
-      },
-      {
-        title: 'Signature Menu & Experience Highlights',
-        desc: 'Present your best offerings, seasonal specials, and opening hours cleanly.',
-      },
-      {
-        title: 'Built for Local Mobile Visitors',
-        desc: 'Lightweight, fast-loading layout designed for customers searching nearby.',
-      },
-    ];
-  }
-  return [
-    {
-      title: 'Direct WhatsApp Inquiry & Booking CTA',
-      desc: 'Visitors reach your team in one tap from mobile without friction or lost leads.',
-    },
-    {
-      title: 'Clear Services & Value Proposition',
-      desc: 'Structured layout highlighting your expertise, process, and client outcomes.',
-    },
-    {
-      title: 'Fast, Self-Contained & Mobile-Ready',
-      desc: 'Clean responsive HTML that loads rapidly and runs with zero monthly SaaS overhead.',
-    },
-  ];
-}
-
 export type DeliverableDealInput = Pick<
   AgencyDeal,
   'dealId' | 'clientName' | 'contactName' | 'contactEmail' | 'niche' | 'requirementsText'
@@ -288,341 +105,25 @@ export type DeliverableDealInput = Pick<
 };
 
 /**
- * Generates a real, self-contained, responsive HTML5 website tailored to the client's
- * structured `ClientBrief`, brand palette, services, timings, address, and WhatsApp booking CTA.
+ * Generates an agency-grade, self-contained, responsive HTML5 website via the 4-Agent
+ * MetaGPT SOP Web Studio (Aditi -> Meera -> Devansh & Rohan -> Zoya Executable QA).
  */
 export function generateClientWebsiteHtml(input: {
   deal: DeliverableDealInput;
   variant: 'preview' | 'final';
   whatsappPhone?: string | null;
   studioName?: string;
+  dealEvents?: DealEvent[];
 }): string {
-  const brief = input.deal.clientBrief ?? null;
-  const revCount = Math.max(0, Math.round(Number(input.deal.revisionCount || 0)));
-  const versionLabel = revCount > 0 ? `v${revCount + 1}` : 'v1';
-
-  const rawClientName = brief?.business_name || input.deal.clientName || 'Your Business';
-  const clientName = escapeHtml(rawClientName);
-  const niche = escapeHtml(input.deal.niche || 'Local Business Services');
-  const leadCopy = escapeHtml(
-    buildCleanHeroLead(
-      rawClientName,
-      input.deal.niche || 'Local Business Services',
-      input.deal.requirementsText,
-      brief,
-    ),
-  );
-  const effectivePhone = brief?.whatsapp_number || brief?.phone_number || input.whatsappPhone || null;
-  const waHref = escapeHtml(
-    buildSafeWhatsAppHref(rawClientName, input.deal.niche, effectivePhone),
-  );
-  const contactEmail = escapeHtml(input.deal.contactEmail || '');
-  const highlights = deriveNicheHighlights(input.deal.niche, brief);
-  const palette = resolveBrandPalette(brief?.brand_colors);
-  const year = new Date().getFullYear();
-
-  const previewBanner =
-    input.variant === 'preview'
-      ? `<div class="preview-banner" role="banner">PREVIEW (${versionLabel}) &mdash; Draft prepared for ${clientName}. Final clean production version will be sent upon confirmation.</div>`
-      : '';
-
-  const featureCardsHtml = highlights
-    .map(
-      (item, idx) => `
-      <article class="card">
-        <div class="card-num">0${idx + 1}</div>
-        <h3>${escapeHtml(item.title)}</h3>
-        <p>${escapeHtml(item.desc)}</p>
-      </article>`,
-    )
-    .join('\n');
-
-  const hasVisitDetails = Boolean(
-    brief?.business_timings || brief?.address || brief?.google_maps_url || effectivePhone,
-  );
-  const visitSectionHtml = hasVisitDetails
-    ? `
-    <section class="section section-alt" id="visit">
-      <div class="container">
-        <h2 class="section-title">Visit &amp; Contact ${clientName}</h2>
-        <div class="grid">
-          ${
-            brief?.business_timings
-              ? `<article class="card"><div class="card-num">HOURS</div><h3>Working Timings</h3><p>${escapeHtml(brief.business_timings)}</p></article>`
-              : ''
-          }
-          ${
-            brief?.address
-              ? `<article class="card"><div class="card-num">LOCATION</div><h3>Address</h3><p>${escapeHtml(brief.address)}</p>${
-                  brief.google_maps_url
-                    ? `<p style="margin-top:10px;"><a class="inline-link" href="${escapeHtml(brief.google_maps_url)}" target="_blank" rel="noopener noreferrer">Open in Google Maps &rarr;</a></p>`
-                    : ''
-                }</article>`
-              : ''
-          }
-          ${
-            effectivePhone
-              ? `<article class="card"><div class="card-num">WHATSAPP</div><h3>Direct Booking Desk</h3><p>+${escapeHtml(effectivePhone.replace(/[^\d]/g, ''))}</p><p style="margin-top:10px;"><a class="inline-link" href="${waHref}" target="_blank" rel="noopener noreferrer">Message on WhatsApp &rarr;</a></p></article>`
-              : ''
-          }
-        </div>
-      </div>
-    </section>`
-    : '';
-
-  const wantsPricing = Boolean(
-    brief?.special_requests?.some((r) => /pricing/i.test(r)),
-  );
-  const pricingSectionHtml = wantsPricing
-    ? `
-    <section class="section" id="pricing">
-      <div class="container">
-        <h2 class="section-title">Transparent Consultation &amp; Care Plans</h2>
-        <p class="section-sub">Clear, upfront guidance before every visit—message us on WhatsApp for exact package availability.</p>
-        <div class="grid">
-          <article class="card">
-            <div class="card-num">STARTER</div>
-            <h3>Consultation &amp; Assessment</h3>
-            <p>Full initial checkup, clear treatment roadmap, and zero hidden surprises.</p>
-          </article>
-          <article class="card">
-            <div class="card-num">POPULAR</div>
-            <h3>Complete Care Package</h3>
-            <p>Priority appointment slots, follow-up support, and tailored care plan via WhatsApp.</p>
-          </article>
-        </div>
-      </div>
-    </section>`
-    : '';
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${clientName} | ${niche}${input.variant === 'preview' ? ` (Preview ${versionLabel})` : ''}</title>
-  <style>
-    :root {
-      --bg: #f8fafc;
-      --surface: #ffffff;
-      --ink: ${palette.ink};
-      --muted: #475569;
-      --accent: ${palette.accent};
-      --accent-dark: ${palette.accentDark};
-      --wa: #16a34a;
-      --wa-dark: #15803d;
-      --border: #e2e8f0;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      background: var(--bg);
-      color: var(--ink);
-      line-height: 1.6;
-      -webkit-font-smoothing: antialiased;
-    }
-    .preview-banner {
-      background: #fef3c7;
-      color: #92400e;
-      border-bottom: 1px solid #fcd34d;
-      text-align: center;
-      font-size: 13px;
-      font-weight: 600;
-      padding: 10px 16px;
-      letter-spacing: 0.02em;
-    }
-    .container { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
-    header {
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
-      position: sticky;
-      top: 0;
-      z-index: 10;
-    }
-    .nav {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      padding: 16px 0;
-    }
-    .brand {
-      font-size: 20px;
-      font-weight: 700;
-      color: var(--ink);
-      text-decoration: none;
-      letter-spacing: -0.02em;
-    }
-    .brand span { color: var(--accent); }
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 12px 22px;
-      border-radius: 10px;
-      font-weight: 600;
-      font-size: 15px;
-      text-decoration: none;
-      transition: background 0.15s ease, transform 0.15s ease;
-    }
-    .btn-wa { background: var(--wa); color: #ffffff; }
-    .btn-wa:hover { background: var(--wa-dark); }
-    .btn-outline {
-      background: var(--surface);
-      color: var(--ink);
-      border: 1px solid var(--border);
-    }
-    .btn-outline:hover { background: #f1f5f9; }
-    .inline-link { color: var(--accent); font-weight: 600; text-decoration: none; }
-    .inline-link:hover { text-decoration: underline; }
-    .hero {
-      padding: 64px 0 56px;
-      background: ${palette.heroBg};
-      border-bottom: 1px solid var(--border);
-    }
-    .eyebrow {
-      display: inline-block;
-      font-size: 12px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--accent);
-      margin-bottom: 14px;
-    }
-    h1 {
-      font-size: clamp(30px, 5vw, 48px);
-      line-height: 1.15;
-      letter-spacing: -0.03em;
-      max-width: 740px;
-      margin-bottom: 18px;
-    }
-    .lead {
-      font-size: 17px;
-      color: var(--muted);
-      max-width: 640px;
-      margin-bottom: 28px;
-    }
-    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; }
-    .section { padding: 56px 0; }
-    .section-alt { background: #ffffff; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-    .section-title {
-      font-size: 26px;
-      letter-spacing: -0.02em;
-      margin-bottom: 10px;
-    }
-    .section-sub {
-      color: var(--muted);
-      margin-bottom: 28px;
-      max-width: 640px;
-    }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 20px;
-    }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 24px;
-    }
-    .card-num {
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--accent);
-      margin-bottom: 8px;
-      letter-spacing: 0.04em;
-    }
-    .card h3 { font-size: 18px; margin-bottom: 8px; }
-    .card p { color: var(--muted); font-size: 15px; }
-    .booking-box {
-      background: var(--accent-dark);
-      color: #ffffff;
-      border-radius: 18px;
-      padding: 36px 28px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 20px;
-    }
-    .booking-box h2 { font-size: 24px; margin-bottom: 8px; }
-    .booking-box p { color: #e2e8f0; max-width: 560px; font-size: 15px; }
-    footer {
-      border-top: 1px solid var(--border);
-      padding: 28px 0 40px;
-      color: var(--muted);
-      font-size: 14px;
-    }
-    .footer-inner {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    @media (max-width: 640px) {
-      .hero { padding: 44px 0 40px; }
-      .nav { flex-wrap: wrap; }
-      .booking-box { padding: 28px 20px; }
-    }
-  </style>
-</head>
-<body>
-  ${previewBanner}
-  <header>
-    <div class="container nav">
-      <a class="brand" href="#top">${clientName}<span>.</span></a>
-      <a class="btn btn-wa" href="${waHref}" target="_blank" rel="noopener noreferrer">Book on WhatsApp</a>
-    </div>
-  </header>
-
-  <main id="top">
-    <section class="hero">
-      <div class="container">
-        <div class="eyebrow">${niche}</div>
-        <h1>Modern, effortless booking &amp; care at ${clientName}</h1>
-        <p class="lead">${leadCopy}</p>
-        <div class="cta-row">
-          <a class="btn btn-wa" href="${waHref}" target="_blank" rel="noopener noreferrer">Book Appointment on WhatsApp</a>
-          <a class="btn btn-outline" href="#services">Explore Services</a>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="services">
-      <div class="container">
-        <h2 class="section-title">${brief && brief.services.length > 0 ? 'Our Key Services' : 'Designed for Your Customers'}</h2>
-        <p class="section-sub">Fast, trustworthy, and mobile-first so visitors can understand your services and connect with ${clientName} immediately.</p>
-        <div class="grid">
-${featureCardsHtml}
-        </div>
-      </div>
-    </section>
-${pricingSectionHtml}
-${visitSectionHtml}
-    <section class="section" id="book">
-      <div class="container">
-        <div class="booking-box">
-          <div>
-            <h2>Ready to connect with ${clientName}?</h2>
-            <p>Message us directly on WhatsApp for quick availability, pricing questions, or instant appointment scheduling.</p>
-          </div>
-          <a class="btn btn-wa" href="${waHref}" target="_blank" rel="noopener noreferrer">Chat on WhatsApp Now</a>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <footer>
-    <div class="container footer-inner">
-      <div>&copy; ${year} ${clientName}. All rights reserved.</div>
-      <div>${contactEmail ? `Contact: ${contactEmail}` : niche}</div>
-    </div>
-  </footer>
-</body>
-</html>
-`;
+  const built = buildWebsiteWithWebStudio({
+    deal: input.deal,
+    clientBrief: input.deal.clientBrief ?? null,
+    revisionNotes: input.deal.revisionNotes ?? [],
+    dealEvents: input.dealEvents ?? [],
+    mode: input.variant,
+    whatsappPhone: input.whatsappPhone ?? input.deal.clientBrief?.whatsapp_number ?? null,
+  });
+  return built.html;
 }
 
 function isNodeRuntime(): boolean {
@@ -633,32 +134,49 @@ function isNodeRuntime(): boolean {
 }
 
 /**
- * Writes HTML deliverables to disk in Node.js environments with strict path-jail validation.
- * For `revisionCount > 0`, writes versioned files (`<deal>-preview-v2.html`, `<deal>-final-v2.html`)
- * AND keeps canonical `<deal>-preview.html` / `<deal>-final.html` synced.
+ * Runs the 4-Agent Web Studio for both `preview` and `final` builds, verifies both via
+ * Zoya's Executable HTML/JS/Mobile QA Critic, and writes HTML deliverables to disk in
+ * Node.js environments with strict path-jail validation.
  */
 export async function generateAndPersistDeliverableWebsites(
   deal: DeliverableDealInput,
   options?: {
     outputDir?: string;
     whatsappPhone?: string | null;
+    dealEvents?: DealEvent[];
   },
 ): Promise<{
   previewHtml: string;
   finalHtml: string;
   artifacts: DeliverableArtifactSet;
+  qa: WebStudioQaReport;
+  finalQa: WebStudioQaReport;
+  repairPasses: number;
+  stageEvents: WebStudioStageEvent[];
 }> {
   const revCount = Math.max(0, Math.round(Number(deal.revisionCount || 0)));
-  const previewHtml = generateClientWebsiteHtml({
+  const effectivePhone = options?.whatsappPhone ?? deal.clientBrief?.whatsapp_number ?? null;
+
+  const previewBuild = buildWebsiteWithWebStudio({
     deal,
-    variant: 'preview',
-    whatsappPhone: options?.whatsappPhone ?? deal.clientBrief?.whatsapp_number ?? null,
+    clientBrief: deal.clientBrief ?? null,
+    revisionNotes: deal.revisionNotes ?? [],
+    dealEvents: options?.dealEvents ?? [],
+    mode: 'preview',
+    whatsappPhone: effectivePhone,
   });
-  const finalHtml = generateClientWebsiteHtml({
+  const finalBuild = buildWebsiteWithWebStudio({
     deal,
-    variant: 'final',
-    whatsappPhone: options?.whatsappPhone ?? deal.clientBrief?.whatsapp_number ?? null,
+    clientBrief: deal.clientBrief ?? null,
+    revisionNotes: deal.revisionNotes ?? [],
+    dealEvents: options?.dealEvents ?? [],
+    mode: 'final',
+    whatsappPhone: effectivePhone,
   });
+
+  const previewHtml = previewBuild.html;
+  const finalHtml = finalBuild.html;
+  const totalRepairPasses = previewBuild.repairPasses + finalBuild.repairPasses;
   const { previewFilename, finalFilename } = getDeliverableAttachmentFilenames(
     deal.clientName,
     revCount,
@@ -675,6 +193,10 @@ export async function generateAndPersistDeliverableWebsites(
         finalFilename,
         writtenToDisk: false,
       },
+      qa: previewBuild.qa,
+      finalQa: finalBuild.qa,
+      repairPasses: totalRepairPasses,
+      stageEvents: previewBuild.stageEvents,
     };
   }
 
@@ -723,6 +245,10 @@ export async function generateAndPersistDeliverableWebsites(
         finalFilename,
         writtenToDisk: true,
       },
+      qa: previewBuild.qa,
+      finalQa: finalBuild.qa,
+      repairPasses: totalRepairPasses,
+      stageEvents: previewBuild.stageEvents,
     };
   } catch {
     return {
@@ -735,13 +261,17 @@ export async function generateAndPersistDeliverableWebsites(
         finalFilename,
         writtenToDisk: false,
       },
+      qa: previewBuild.qa,
+      finalQa: finalBuild.qa,
+      repairPasses: totalRepairPasses,
+      stageEvents: previewBuild.stageEvents,
     };
   }
 }
 
 /**
  * Reads a persisted HTML deliverable (`preview` or `final`) from `artifacts/deliverables/`
- * when available in Node.js, or falls back deterministically to generating it in memory.
+ * when available in Node.js, or falls back deterministically to generating it via Web Studio.
  */
 export async function loadOrGenerateDeliverableHtml(
   deal: DeliverableDealInput,
@@ -749,6 +279,7 @@ export async function loadOrGenerateDeliverableHtml(
   options?: {
     outputDir?: string;
     whatsappPhone?: string | null;
+    dealEvents?: DealEvent[];
   },
 ): Promise<{ filename: string; content: string; diskPath: string | null }> {
   const revCount = Math.max(0, Math.round(Number(deal.revisionCount || 0)));
@@ -783,7 +314,7 @@ export async function loadOrGenerateDeliverableHtml(
         }
       }
     } catch {
-      // Fallback to deterministic generation below
+      // Fallback to deterministic Web Studio generation below
     }
   }
 
@@ -793,6 +324,7 @@ export async function loadOrGenerateDeliverableHtml(
       deal,
       variant,
       whatsappPhone: options?.whatsappPhone ?? deal.clientBrief?.whatsapp_number ?? null,
+      dealEvents: options?.dealEvents,
     }),
     diskPath: null,
   };

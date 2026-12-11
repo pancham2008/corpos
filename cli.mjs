@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CorpOS v4.3.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 35 Agents, L0–L5 Policy Engine).
+ * CorpOS v4.4.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 37 Agents, L0–L5 Policy Engine).
  * Commands:
  *   corpos init
  *   corpos status
@@ -102,7 +102,7 @@ function resolveDbPath(override) {
 }
 
 function printHelp() {
-  console.log(`CorpOS v4.3.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 35 Agents, L0–L5 Policy Engine)
+  console.log(`CorpOS v4.4.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 37 Agents, L0–L5 Policy Engine)
 Usage:
   node cli.mjs init
   node cli.mjs status
@@ -1325,6 +1325,9 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         }
         if (res.gmailError) {
           console.log(`Gmail Error:   ${res.gmailError}`);
+        }
+        if (res.qaScore !== undefined && res.qaScore !== null) {
+          console.log(`QA Score:      ${res.qaScore}/100 (Zoya QA Critic, passed=${res.qaPassed !== false})`);
         }
         if (res.telegramNotified !== undefined) {
           console.log(`Telegram Sent: ${res.telegramNotified ? 'YES' : 'NO'}`);

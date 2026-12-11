@@ -1321,6 +1321,10 @@ export interface AgencyActionResult {
   gmailMessageId?: string | null;
   gmailError?: string | null;
   telegramNotified?: boolean;
+  qaScore?: number | null;
+  qaPassed?: boolean;
+  qaDefects?: string[];
+  qaRepairPasses?: number;
 }
 
 // ============================================================================
