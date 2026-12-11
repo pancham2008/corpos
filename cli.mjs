@@ -20,8 +20,9 @@
  *   corpos research "<query>" [--source auto|tavily|github|rss] [--url <feedUrl>]
  *   corpos github [issues <owner/repo> | runs <owner/repo>]
  *   corpos agency [discover "<city>" "<category>" | audit <url> | brain [list|set <cat> <title> <content>] | digest | lead | invoice]
+ *   corpos pipeline [list | discover "<niche>" | reply <deal_id> "<text>" | sync-replies | action <deal_id> <action>]
  *   corpos media plan "<topic>"
- *   corpos gmail test <to_email>
+ *   corpos gmail test <to_email> [--live]
  *   corpos youtube stats
  *   corpos crm [list | add "<company>" "<notes>"]
  *   corpos marketing [list | draft "<campaign>" "<title>"]
@@ -81,6 +82,7 @@ import {
 import { discoverProspectsFromMap } from './src/agency/prospectFinder.ts';
 import { auditProspectWebsite } from './src/agency/websiteAuditor.ts';
 import { generateMondayDigest } from './src/agency/mondayDigest.ts';
+import { syncGmailReplies } from './src/agency/gmailSync.ts';
 import { sendAuthorizedEmail } from './src/integrations/gmailClient.ts';
 import { runLiveCitedResearch } from './src/integrations/researchEngine.ts';
 import {
@@ -132,11 +134,12 @@ Usage:
   node cli.mjs pipeline list
   node cli.mjs pipeline discover "<niche>" [--company "<name>"] [--contact "<name>"] [--email "<email>"] [--amount <inr>]
   node cli.mjs pipeline reply <deal_id> "<text>"
+  node cli.mjs pipeline sync-replies
   node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|build_approve|work_approve|pay_confirm|pay_wait|followup_due>
   node cli.mjs samples list
   node cli.mjs samples add "<title>" "<niche>" "<demo_url>" [--summary "<text>"] [--outcomes "<text>"]
   node cli.mjs media plan "<topic>"
-  node cli.mjs gmail test <to_email>
+  node cli.mjs gmail test <to_email> [--live]
   node cli.mjs youtube stats
   node cli.mjs crm list
   node cli.mjs crm add "<company>" "<notes>"
@@ -245,8 +248,14 @@ function formatArtifactPreview(artifact) {
     .join('\n');
 }
 
-async function runCliTick(storage, orchestrator, meetings, forceDue = true) {
-  return runAutonomousTick(orchestrator, meetings, {
+async function runCliTick(
+  storage,
+  orchestrator,
+  meetings,
+  forceDue = true,
+  runtimeOpts = {},
+) {
+  const tickResult = await runAutonomousTick(orchestrator, meetings, {
     forceDue,
     onSecurityScan: () => {
       const sec = scanWorkspaceSecrets(process.cwd(), '.');
@@ -262,6 +271,24 @@ async function runCliTick(storage, orchestrator, meetings, forceDue = true) {
       return `AES-256-GCM backup ${path.basename(result.path)} (${result.bytes}B, sha256:${result.sha256.slice(0, 12)})`;
     },
   });
+
+  const env = runtimeOpts.env ?? process.env;
+  const fetchImpl = runtimeOpts.fetchImpl;
+  const hasGmailToken = Boolean((env.CORPOS_GMAIL_TOKEN || '').trim());
+  const offlineBlocked = env.CORPOS_OFFLINE_ONLY === '1' && !runtimeOpts.hasInjectedFetch;
+
+  let gmailReplySync = null;
+  if (!tickResult.haltedByKillSwitch && hasGmailToken && !offlineBlocked) {
+    gmailReplySync = await syncGmailReplies(orchestrator, {
+      env,
+      fetchImpl,
+    });
+  }
+
+  return {
+    ...tickResult,
+    gmailReplySync,
+  };
 }
 
 function extractFlagValue(args, flagName) {
@@ -402,13 +429,28 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
     }
 
     if (cmd === 'tick') {
-      const result = await runCliTick(storage, orchestrator, meetings, true);
+      const result = await runCliTick(storage, orchestrator, meetings, true, {
+        env,
+        fetchImpl,
+        hasInjectedFetch: Boolean(runtimeDeps.fetchImpl),
+      });
       console.log(`=== CorpOS v3.0.0 Autonomous Tick (${result.ranAt}) ===`);
       console.log(
         `Autonomy: L${result.autonomyLevel} | Kill Switch: ${result.haltedByKillSwitch ? 'HALTED' : 'NOMINAL'} | Executed: ${result.executedCount} | Skipped: ${result.skippedCount} | Failed: ${result.failedCount}`,
       );
       for (const o of result.outcomes) {
         console.log(`  - [${o.status}] ${o.name} (${o.jobType}): ${o.summary}`);
+      }
+      if (result.gmailReplySync) {
+        const gs = result.gmailReplySync;
+        console.log(
+          `Gmail Reply Sync: checked=${gs.checkedDeals} processed=${gs.processed.length} dupes=${gs.skippedDuplicates} errors=${gs.errors.length}`,
+        );
+        for (const item of gs.processed) {
+          console.log(
+            `  - reply ${item.gmailMessageId} -> ${item.dealId} [${item.intent}] ${item.previousStatus} -> ${item.newStatus} (telegram=${item.telegramNotified})`,
+          );
+        }
       }
       return;
     }
@@ -421,14 +463,18 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       let timer = null;
 
       console.log(`=== CorpOS v3.0.0 Autonomous Daemon ===`);
-      console.log(`Interval: ${intervalMin} min | DB: ${DB_PATH}`);
+      console.log(`Interval: ${intervalMin} min | DB: ${dbPath}`);
       console.log(`Press Ctrl+C to shut down gracefully.`);
 
       const cycle = async () => {
         if (stopped) return;
-        const result = await runCliTick(storage, orchestrator, meetings, false);
+        const result = await runCliTick(storage, orchestrator, meetings, false, {
+          env,
+          fetchImpl,
+          hasInjectedFetch: Boolean(runtimeDeps.fetchImpl),
+        });
         console.log(
-          `[${result.ranAt}] Tick: ran=${result.executedCount}, skipped=${result.skippedCount}, failed=${result.failedCount}${result.haltedByKillSwitch ? ' (HALTED BY KILL SWITCH)' : ''}`,
+          `[${result.ranAt}] Tick: ran=${result.executedCount}, skipped=${result.skippedCount}, failed=${result.failedCount}${result.gmailReplySync ? `, gmailReplies=${result.gmailReplySync.processed.length}` : ''}${result.haltedByKillSwitch ? ' (HALTED BY KILL SWITCH)' : ''}`,
         );
         if (!stopped) {
           timer = setTimeout(cycle, intervalMs);
@@ -617,7 +663,12 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
     if (cmd === 'telegram') {
       const sub = positionalArgs[0] || 'test';
       if (sub === 'test') {
-        const res = await testTelegramBot({ sendTestMessage: true, orchestrator });
+        const res = await testTelegramBot({
+          sendTestMessage: true,
+          orchestrator,
+          env,
+          fetchImpl,
+        });
         if (!res.ok) {
           console.log(`Telegram test: DISCONNECTED / ERROR — ${res.error}`);
         } else {
@@ -628,15 +679,25 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         return;
       }
       if (sub === 'poll') {
-        const res = await pollTelegramUpdates(orchestrator, meetings);
+        const res = await pollTelegramUpdates(orchestrator, meetings, {
+          env,
+          fetchImpl,
+        });
         if (!res.ok) {
           console.log(`Telegram poll failed: ${res.error}`);
           return;
         }
         console.log(`Telegram poll processed ${res.processed.length} update(s).`);
         for (const p of res.processed) {
+          const extras = [
+            p.dealId ? `deal=${p.dealId}` : '',
+            p.dealStatus ? `status=${p.dealStatus}` : '',
+            p.gmailSent ? `gmailSent=true${p.gmailMessageId ? `(${p.gmailMessageId})` : ''}` : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
           console.log(
-            `  - update=${p.updateId} accepted=${p.accepted} denied=${p.securityDenied} cmd=${p.command}`,
+            `  - update=${p.updateId} accepted=${p.accepted} denied=${p.securityDenied} cmd=${p.command}${extras ? ` ${extras}` : ''}`,
           );
         }
         return;
@@ -1111,20 +1172,46 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         if (!niche) {
           throw new Error('Usage: node cli.mjs pipeline discover "<niche>"');
         }
-        const res = await discoverAgencyLead(orchestrator, {
-          niche,
-          clientName,
-          contactName,
-          contactEmail,
-          amountInr,
-        });
+        const res = await discoverAgencyLead(
+          orchestrator,
+          {
+            niche,
+            clientName,
+            contactName,
+            contactEmail,
+            amountInr,
+          },
+          { env, fetchImpl },
+        );
         console.log(`=== CorpOS Agency Pipeline Discovery ===`);
-        console.log(`Deal ID:      ${res.deal.dealId}`);
-        console.log(`Client:       ${res.deal.clientName} (${res.deal.contactName} <${res.deal.contactEmail}>)`);
-        console.log(`Status:       ${res.deal.status}`);
-        console.log(`Subject:      ${res.deal.outreachSubject}`);
-        console.log(`Draft Words:  ${res.outreachDraft?.validation.wordCount ?? 0}`);
-        console.log(`Sample Match: ${res.sampleProject?.title ?? 'none'}`);
+        console.log(`Deal ID:       ${res.deal.dealId}`);
+        console.log(`Client:        ${res.deal.clientName} (${res.deal.contactName} <${res.deal.contactEmail}>)`);
+        console.log(`Status:        ${res.deal.status}`);
+        console.log(`Subject:       ${res.deal.outreachSubject}`);
+        console.log(`Draft Words:   ${res.outreachDraft?.validation.wordCount ?? 0}`);
+        console.log(`Sample Match:  ${res.sampleProject?.title ?? 'none'}`);
+        console.log(`Telegram Sent: ${res.telegramNotified ? 'YES' : 'NO'}`);
+        return;
+      }
+
+      if (sub === 'sync-replies') {
+        const report = await syncGmailReplies(orchestrator, {
+          env,
+          fetchImpl,
+        });
+        console.log(`=== CorpOS Agency Gmail Reply Sync ===`);
+        console.log(`Status:            ${report.ok ? 'OK' : 'ATTENTION'}`);
+        console.log(
+          `Checked Deals:     ${report.checkedDeals} | Processed: ${report.processed.length} | Skipped Dupes: ${report.skippedDuplicates} | Errors: ${report.errors.length}`,
+        );
+        for (const item of report.processed) {
+          console.log(
+            `  - ${item.dealId} (${item.clientEmail}) | msg=${item.gmailMessageId} | intent=${item.intent} | ${item.previousStatus} -> ${item.newStatus} | injectionsStripped=${item.injectionsStripped} | telegram=${item.telegramNotified}`,
+          );
+        }
+        for (const err of report.errors) {
+          console.log(`  ! Error: ${err}`);
+        }
         return;
       }
 
@@ -1149,6 +1236,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         if (res.sampleProject) {
           console.log(`Sample Attached: ${res.sampleProject.title} (${res.sampleProject.demoUrl})`);
         }
+        console.log(`Telegram Sent:   ${res.telegramNotified ? 'YES' : 'NO'}`);
         console.log(`Message:         ${res.message}`);
         return;
       }
@@ -1175,18 +1263,30 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
           fetchImpl,
         });
         console.log(`=== CorpOS Agency Pipeline Action ===`);
-        console.log(`Deal ID:      ${res.deal.dealId}`);
-        console.log(`Action:       ${actionName} (ok=${res.ok})`);
-        console.log(`Status:       ${res.deal.status}`);
+        console.log(`Deal ID:       ${res.deal.dealId}`);
+        console.log(`Action:        ${actionName} (ok=${res.ok})`);
+        console.log(`Status:        ${res.deal.status}`);
         if (res.invoice) {
-          console.log(`Invoice:      ${res.invoice.invoiceId} (${res.invoice.status}, ₹${res.invoice.amountInr})`);
+          console.log(`Invoice:       ${res.invoice.invoiceId} (${res.invoice.status}, ₹${res.invoice.amountInr})`);
         }
-        console.log(`Message:      ${res.message}`);
+        if (res.gmailSent !== undefined) {
+          console.log(`Gmail Sent:    ${res.gmailSent ? 'YES' : 'NO'}`);
+        }
+        if (res.gmailMessageId) {
+          console.log(`Gmail Msg ID:  ${res.gmailMessageId}`);
+        }
+        if (res.gmailError) {
+          console.log(`Gmail Error:   ${res.gmailError}`);
+        }
+        if (res.telegramNotified !== undefined) {
+          console.log(`Telegram Sent: ${res.telegramNotified ? 'YES' : 'NO'}`);
+        }
+        console.log(`Message:       ${res.message}`);
         return;
       }
 
       throw new Error(
-        'Usage: node cli.mjs pipeline [list | discover "<niche>" | reply <deal_id> "<text>" | action <deal_id> <action>]',
+        'Usage: node cli.mjs pipeline [list | discover "<niche>" | sync-replies | reply <deal_id> "<text>" | action <deal_id> <action>]',
       );
     }
 
@@ -1269,9 +1369,11 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
 
     if (cmd === 'gmail') {
       const sub = (positionalArgs[0] || '').toLowerCase();
-      const toEmail = positionalArgs[1];
+      const isLive = positionalArgs.includes('--live');
+      const cleanedArgs = positionalArgs.slice(1).filter((a) => a !== '--live');
+      const toEmail = cleanedArgs[0];
       if (sub !== 'test' || !toEmail) {
-        throw new Error('Usage: node cli.mjs gmail test <to_email>');
+        throw new Error('Usage: node cli.mjs gmail test <to_email> [--live]');
       }
       const res = await sendAuthorizedEmail(
         orchestrator,
@@ -1279,7 +1381,8 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
           to: toEmail,
           subject: 'CorpOS v4.0.0 Authorized Connectivity Check',
           body: 'Policy-governed Gmail connectivity test initiated by CorpOS Owner CLI.',
-          actorId: 'sales-director',
+          actorId: isLive ? 'human-owner' : 'sales-director',
+          ownerApproved: isLive,
           contactRecord: { email: toEmail, consentGranted: true, optedOut: false },
         },
         {
@@ -1289,7 +1392,9 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       );
       console.log(`=== CorpOS v4.0.0 Gmail OAuth Test ===`);
       console.log(`Recipient:        ${toEmail}`);
+      console.log(`Live Mode:        ${isLive ? 'YES (Owner CLI override)' : 'NO (Policy scope enforced)'}`);
       console.log(`Status:           ${res.status} (ok=${res.ok})`);
+      console.log(`Gmail Sent:       ${res.ok && res.status === 'SENT' ? 'YES' : 'NO'}`);
       if (res.messageId) console.log(`Message ID:       ${res.messageId}`);
       if (res.approvalTicketId) console.log(`Approval Ticket:  ${res.approvalTicketId}`);
       if (res.reason) console.log(`Details:          ${res.reason}`);

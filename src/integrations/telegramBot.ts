@@ -74,6 +74,8 @@ export interface TelegramCommandOutcome {
   dealId?: string;
   dealStatus?: AgencyDealStatus;
   replyMarkup?: TelegramInlineKeyboardMarkup;
+  gmailSent?: boolean;
+  gmailMessageId?: string | null;
 }
 
 function readEnv(
@@ -356,6 +358,7 @@ export async function handleTelegramUpdate(
       actionRes = await handleOwnerDealAction(orchestrator, dealId, action, {
         env: options.env,
         fetchImpl,
+        skipAutoTelegramNotify: true,
       });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -371,14 +374,18 @@ export async function handleTelegramUpdate(
       };
     }
 
-    const replyText = actionRes.ownerPrompt || actionRes.message;
+    const baseReply = actionRes.ownerPrompt || actionRes.message;
+    const replyText =
+      actionRes.gmailSent && !baseReply.includes('Gmail')
+        ? `${baseReply}\nGmail Sent: true (messageId: ${actionRes.gmailMessageId ?? 'ok'})`
+        : baseReply;
 
     await orchestrator.appendAudit({
       actorId: `owner:telegram:${ownerChatId}`,
       eventType: 'TELEGRAM_CALLBACK',
       targetId: dealId,
       outcome: actionRes.ok ? 'ALLOW' : 'DENY',
-      details: `Processed 1-click Telegram callback ${callbackData} -> deal status ${actionRes.deal.status}.`,
+      details: `Processed 1-click Telegram callback ${callbackData} -> deal status ${actionRes.deal.status} (gmailSent=${Boolean(actionRes.gmailSent)}, messageId=${actionRes.gmailMessageId ?? 'none'}).`,
     });
 
     let sentToTelegram = false;
@@ -423,6 +430,8 @@ export async function handleTelegramUpdate(
       replyMarkup: actionRes.replyMarkup,
       sentToTelegram,
       securityDenied: Boolean(actionRes.securityDenied),
+      gmailSent: actionRes.gmailSent,
+      gmailMessageId: actionRes.gmailMessageId ?? null,
       updateId: update.update_id,
     };
   }

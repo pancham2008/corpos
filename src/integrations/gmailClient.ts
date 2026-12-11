@@ -1,26 +1,33 @@
 /**
- * CorpOS v4.0.0 Gmail OAuth Adapter (`src/integrations/gmailClient.ts`).
+ * CorpOS v4.3.0 Gmail OAuth Adapter (`src/integrations/gmailClient.ts`).
  *
  * Zero-dependency native `fetch()` adapter.
  * - Reads OAuth bearer token strictly from `CORPOS_GMAIL_TOKEN` (never stored in SQLite or Git).
  * - Runs Pre-Model / Outbound Secret Scanner (`ASI01`/`ASI06`) before any outbound call.
  * - Enforces Consent & Opt-Out Policy: hard-blocks if `opted_out === 1` or `consent_granted !== 1` (`SECURITY_DENY`).
- * - Evaluates `policyEngine` (`EMAIL_SEND` daily cap + recipient scope); pauses at `ASI09` Approval Gate when outside policy.
+ * - Evaluates `policyEngine` (`EMAIL_SEND` daily cap + recipient scope):
+ *     * Autonomous sends pause at `ASI09` Approval Gate when outside scope (`internal@corpos.local`).
+ *     * Explicit Owner-approved agency pipeline actions (`ownerApproved: true`) bypass only the
+ *       `internal@corpos.local` scope restriction while still strictly enforcing Kill Switch,
+ *       HARD_OPT_OUT, Outbound DLP, and daily frequency caps.
  * - Calls `https://gmail.googleapis.com/gmail/v1/users/me/messages/send` with RFC 2822 base64url payload and logs `GMAIL_SENT`.
+ * - Reads inbound client replies via `GET https://gmail.googleapis.com/gmail/v1/users/me/messages`.
  */
 
-import { generateId, nowIso, sha256Canonical } from '../core/crypto.ts';
+import { generateId, sha256Canonical } from '../core/crypto.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import { evaluateActionPolicy } from '../core/policyEngine.ts';
 import { scanForSecrets } from '../core/security.ts';
 import type {
   ApprovalTicket,
   GmailContactRecord,
+  GmailReplyFetchResult,
+  GmailReplyMessage,
   GmailSendResult,
 } from '../core/types.ts';
 
-const GMAIL_SEND_ENDPOINT =
-  'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
+const GMAIL_API_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me/messages';
+const GMAIL_SEND_ENDPOINT = `${GMAIL_API_BASE}/send`;
 
 const SIMPLE_EMAIL_RE = /^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]{2,}$/;
 
@@ -31,6 +38,13 @@ export interface SendAuthorizedEmailInput {
   actorId?: string;
   taskId?: string | null;
   contactRecord?: GmailContactRecord | null;
+  /**
+   * True ONLY when the Owner explicitly approved this specific outbound action
+   * (agency pipeline 1-click decision or explicit CLI `--live` flag).
+   * Bypasses only the `internal@corpos.local` scope restriction while strictly
+   * enforcing Kill Switch, HARD_OPT_OUT, Outbound DLP, and daily frequency cap.
+   */
+  ownerApproved?: boolean;
 }
 
 export interface GmailClientOptions {
@@ -71,6 +85,25 @@ export function encodeBase64Url(input: string): string {
   return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
+/**
+ * Isomorphic RFC 4648 base64url -> UTF-8 decoder (works in Node.js 24 and browsers).
+ */
+export function decodeBase64Url(input: string): string {
+  const raw = String(input || '').trim();
+  if (!raw) return '';
+  let base64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+  while (base64.length % 4 !== 0) base64 += '=';
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(base64, 'base64').toString('utf8');
+  }
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 export function buildRfc2822Base64Url(params: {
   to: string;
   subject: string;
@@ -101,6 +134,16 @@ function isConsentGranted(contact?: GmailContactRecord | null): boolean {
   );
 }
 
+function formatGmailHttpError(status: number, errText: string): string {
+  if (status === 401) {
+    return `401 token expired or unauthorized — refresh CORPOS_GMAIL_TOKEN${errText ? ` (${errText.slice(0, 120)})` : ''}`;
+  }
+  if (status === 403) {
+    return `403 Gmail scope/permission denied — ensure gmail.send & gmail.readonly scopes are granted${errText ? ` (${errText.slice(0, 120)})` : ''}`;
+  }
+  return `Gmail API returned HTTP ${status}${errText ? `: ${errText.slice(0, 160)}` : ''}`;
+}
+
 export async function sendAuthorizedEmail(
   orchestrator: CorpOSOrchestrator,
   input: SendAuthorizedEmailInput,
@@ -111,6 +154,7 @@ export async function sendAuthorizedEmail(
   const to = String(input.to || '').trim();
   const subject = String(input.subject || '').trim();
   const body = String(input.body || '');
+  const ownerApproved = Boolean(input.ownerApproved);
   const nowDate = options.now ?? new Date();
   const ts = nowDate.toISOString();
 
@@ -145,7 +189,7 @@ export async function sendAuthorizedEmail(
     };
   }
 
-  // 1. Pre-Model / Outbound Secret Scanner (ASI01 / ASI06)
+  // 1. Pre-Model / Outbound Secret Scanner (ASI01 / ASI06) — ALWAYS enforced
   const scan = scanForSecrets(`${to}\n${subject}\n${body}`);
   if (!scan.clean) {
     const labels = scan.findings.map((f) => f.label).join(', ');
@@ -163,7 +207,7 @@ export async function sendAuthorizedEmail(
     };
   }
 
-  // 2. Strict Consent & Opt-Out Policy
+  // 2. Strict Consent & Opt-Out Policy — ALWAYS enforced
   if (isOptedOut(input.contactRecord)) {
     await orchestrator.appendAudit({
       actorId,
@@ -219,7 +263,23 @@ export async function sendAuthorizedEmail(
     };
   }
 
-  if (policy.verdict === 'REQUIRE_OWNER_APPROVAL') {
+  // Hard daily frequency cap even when Owner explicitly approved a single deal action
+  if (ownerApproved && policy.maxPerDay > 0 && policy.dailyCount >= policy.maxPerDay) {
+    await orchestrator.appendAudit({
+      actorId,
+      eventType: 'SECURITY_DENY',
+      targetId: to,
+      outcome: 'DENY',
+      details: `EMAIL_SEND daily cap reached (${policy.dailyCount}/${policy.maxPerDay}) for ${to}.`,
+    });
+    return {
+      ok: false,
+      status: 'BLOCKED_POLICY',
+      reason: `EMAIL_SEND daily cap reached (${policy.dailyCount}/${policy.maxPerDay}).`,
+    };
+  }
+
+  if (policy.verdict === 'REQUIRE_OWNER_APPROVAL' && !ownerApproved) {
     const bodySha256 = await sha256Canonical({ to, subject, body });
     const rawActionPreview = [
       'ACTION: gmail.messages.send (EXTERNAL_COMMS)',
@@ -239,7 +299,6 @@ export async function sendAuthorizedEmail(
       state.objectives[0]?.id ||
       'obj-gmail-approval';
 
-    // Only persist approval ticket if foreign key task exists (or on browser/in-memory storage)
     const hasLinkedTask = state.tasks.some((t) => t.id === linkedTaskId);
     if (hasLinkedTask) {
       const ticket: ApprovalTicket = {
@@ -311,7 +370,7 @@ export async function sendAuthorizedEmail(
         ok: false,
         status: 'ERROR',
         httpStatus: resp.status,
-        reason: `Gmail API returned HTTP ${resp.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`,
+        reason: formatGmailHttpError(resp.status, errText),
       };
     }
 
@@ -327,7 +386,7 @@ export async function sendAuthorizedEmail(
       agentId: actorId,
       taskId,
       actionCategory: 'EMAIL_SEND',
-      policyVerdict: policy.verdict,
+      policyVerdict: ownerApproved ? 'AUTO_ALLOW' : policy.verdict,
       status: 'SUCCESS',
       latencyMs,
       attempts: 1,
@@ -340,7 +399,7 @@ export async function sendAuthorizedEmail(
       eventType: 'GMAIL_SENT',
       targetId: payload.id || to,
       outcome: 'ALLOW',
-      details: `Authorized Gmail message sent to ${to} (subject: "${subject}", messageId: ${payload.id || 'n/a'}, dailyCount: ${policy.dailyCount + 1}/${policy.maxPerDay}).`,
+      details: `Authorized Gmail message sent to ${to} (subject: "${subject}", messageId: ${payload.id || 'n/a'}, ownerApproved=${ownerApproved}, dailyCount: ${policy.dailyCount + 1}/${policy.maxPerDay}).`,
     });
 
     return {
@@ -355,6 +414,207 @@ export async function sendAuthorizedEmail(
       ok: false,
       status: 'ERROR',
       reason: `Gmail network request failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+// ============================================================================
+// Live Gmail Inbox Reply Reader (GET users/me/messages + full body extraction)
+// ============================================================================
+
+interface GmailMessagePart {
+  mimeType?: string;
+  body?: { data?: string; size?: number };
+  parts?: GmailMessagePart[];
+}
+
+interface GmailMessagePayload extends GmailMessagePart {
+  headers?: Array<{ name?: string; value?: string }>;
+}
+
+interface GmailFullMessageResponse {
+  id?: string;
+  threadId?: string;
+  snippet?: string;
+  internalDate?: string;
+  payload?: GmailMessagePayload;
+}
+
+function stripHtmlTags(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractTextFromGmailPayload(
+  payload?: GmailMessagePayload,
+  snippet?: string,
+): string {
+  if (!payload) return String(snippet || '').trim();
+
+  const findPart = (
+    node: GmailMessagePart,
+    targetMime: string,
+  ): string | null => {
+    if (
+      node.mimeType?.toLowerCase() === targetMime &&
+      node.body?.data
+    ) {
+      return decodeBase64Url(node.body.data);
+    }
+    if (Array.isArray(node.parts)) {
+      for (const child of node.parts) {
+        const found = findPart(child, targetMime);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+
+  const plain = findPart(payload, 'text/plain');
+  if (plain && plain.trim()) return plain.trim();
+
+  const html = findPart(payload, 'text/html');
+  if (html && html.trim()) return stripHtmlTags(html);
+
+  if (payload.body?.data) {
+    const direct = decodeBase64Url(payload.body.data);
+    if (direct.trim()) {
+      return payload.mimeType?.toLowerCase().includes('html')
+        ? stripHtmlTags(direct)
+        : direct.trim();
+    }
+  }
+
+  return String(snippet || '').trim();
+}
+
+function getHeader(
+  payload: GmailMessagePayload | undefined,
+  headerName: string,
+): string {
+  const target = headerName.toLowerCase();
+  const hit = payload?.headers?.find(
+    (h) => String(h.name || '').toLowerCase() === target,
+  );
+  return String(hit?.value || '').trim();
+}
+
+/**
+ * Fetches recent inbound Gmail replies from a specific client email address
+ * (`GET /users/me/messages?q=from:<client_email>+newer_than:7d&maxResults=3`).
+ */
+export async function fetchClientRepliesFromGmail(
+  clientEmail: string,
+  options: GmailClientOptions & { maxResults?: number } = {},
+): Promise<GmailReplyFetchResult> {
+  const email = String(clientEmail || '').trim();
+  if (!email || hasCrlf(email) || !SIMPLE_EMAIL_RE.test(email)) {
+    return {
+      ok: false,
+      messages: [],
+      error: 'Invalid client email address for Gmail inbox query.',
+    };
+  }
+
+  const env = resolveEnv(options.env);
+  const token = (env.CORPOS_GMAIL_TOKEN || '').trim();
+  if (!token) {
+    return {
+      ok: false,
+      messages: [],
+      error: 'CORPOS_GMAIL_TOKEN is not configured in environment.',
+    };
+  }
+
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const maxResults = Math.max(1, Math.min(10, Number(options.maxResults ?? 3)));
+  const q = `from:${email} newer_than:7d`;
+  const listUrl = `${GMAIL_API_BASE}?q=${encodeURIComponent(q)}&maxResults=${maxResults}`;
+
+  try {
+    const listResp = await fetchImpl(listUrl, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      },
+    });
+
+    if (!listResp.ok) {
+      const errText = await listResp.text().catch(() => '');
+      return {
+        ok: false,
+        messages: [],
+        httpStatus: listResp.status,
+        error: formatGmailHttpError(listResp.status, errText),
+      };
+    }
+
+    const listJson = (await listResp.json().catch(() => ({}))) as {
+      messages?: Array<{ id?: string; threadId?: string }>;
+    };
+    const refs = Array.isArray(listJson.messages) ? listJson.messages.slice(0, maxResults) : [];
+    if (refs.length === 0) {
+      return { ok: true, messages: [], httpStatus: listResp.status };
+    }
+
+    const messages: GmailReplyMessage[] = [];
+    for (const ref of refs) {
+      const id = String(ref.id || '').trim();
+      if (!id) continue;
+      const msgUrl = `${GMAIL_API_BASE}/${encodeURIComponent(id)}?format=full`;
+      const msgResp = await fetchImpl(msgUrl, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+      });
+      if (!msgResp.ok) {
+        if (msgResp.status === 401) {
+          return {
+            ok: false,
+            messages,
+            httpStatus: 401,
+            error: formatGmailHttpError(401, ''),
+          };
+        }
+        continue;
+      }
+
+      const full = (await msgResp.json().catch(() => ({}))) as GmailFullMessageResponse;
+      const bodyText = extractTextFromGmailPayload(full.payload, full.snippet);
+      const internalMs = Number(full.internalDate);
+      const receivedAt = Number.isFinite(internalMs) && internalMs > 0
+        ? new Date(internalMs).toISOString()
+        : (options.now ?? new Date()).toISOString();
+
+      messages.push({
+        messageId: String(full.id || id),
+        threadId: full.threadId ?? ref.threadId ?? null,
+        from: getHeader(full.payload, 'From') || email,
+        subject: getHeader(full.payload, 'Subject') || '(no subject)',
+        bodyText,
+        receivedAt,
+      });
+    }
+
+    return { ok: true, messages, httpStatus: listResp.status };
+  } catch (err) {
+    return {
+      ok: false,
+      messages: [],
+      error: `Gmail inbox sync network request failed: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
 }

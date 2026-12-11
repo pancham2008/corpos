@@ -460,7 +460,8 @@ export type AuditEventType =
   | 'PROSPECT_DISCOVERED'
   | 'WEBSITE_AUDITED'
   | 'WHATSAPP_SENT'
-  | 'MONDAY_DIGEST_SENT';
+  | 'MONDAY_DIGEST_SENT'
+  | 'GMAIL_REPLY_SYNCED';
 
 export interface AuditEntry {
   seq: number;
@@ -968,6 +969,45 @@ export interface GmailSendResult {
   httpStatus?: number;
 }
 
+export interface GmailReplyMessage {
+  messageId: string;
+  threadId: string | null;
+  from: string;
+  subject: string;
+  bodyText: string;
+  receivedAt: string;
+}
+
+export interface GmailReplyFetchResult {
+  ok: boolean;
+  messages: GmailReplyMessage[];
+  httpStatus?: number;
+  error?: string;
+}
+
+export interface GmailReplySyncItem {
+  dealId: string;
+  clientName: string;
+  clientEmail: string;
+  gmailMessageId: string;
+  trustLevel: 'EXTERNAL_UNTRUSTED';
+  injectionsStripped: number;
+  intent: ReplyIntent | 'BLOCKED';
+  previousStatus: AgencyDealStatus;
+  newStatus: AgencyDealStatus;
+  telegramNotified: boolean;
+}
+
+export interface GmailReplySyncReport {
+  ok: boolean;
+  skipped: boolean;
+  checkedDeals: number;
+  processed: GmailReplySyncItem[];
+  skippedDuplicates: number;
+  errors: string[];
+  syncedAt: string;
+}
+
 export interface YouTubeChannelStats {
   ok: boolean;
   channelId?: string;
@@ -1191,6 +1231,10 @@ export interface AgencyActionResult {
   sampleProject?: SampleProject | null;
   outreachDraft?: HumanOutreachDraft | null;
   classification?: ReplyClassification | null;
+  gmailSent?: boolean;
+  gmailMessageId?: string | null;
+  gmailError?: string | null;
+  telegramNotified?: boolean;
 }
 
 // ============================================================================

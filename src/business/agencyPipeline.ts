@@ -38,6 +38,10 @@ import type {
   TelegramInlineKeyboardMarkup,
 } from '../core/types.ts';
 import { sendAuthorizedEmail } from '../integrations/gmailClient.ts';
+import {
+  dispatchOwnerTelegramCard,
+  hasTelegramOwnerConfig,
+} from '../integrations/telegramDispatch.ts';
 import { buildWaMeLink } from '../integrations/whatsapp.ts';
 import { createInvoiceDraft } from './studioOps.ts';
 
@@ -90,6 +94,8 @@ export interface AgencyPipelineEnvOptions {
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
   now?: Date;
+  /** Internal flag used by handleTelegramUpdate to avoid duplicate sendMessage calls on callback replies. */
+  skipAutoTelegramNotify?: boolean;
 }
 
 export interface DiscoverAgencyLeadInput {
@@ -119,6 +125,36 @@ function readEnv(options?: AgencyPipelineEnvOptions): Record<string, string | un
     return process.env as Record<string, string | undefined>;
   }
   return {};
+}
+
+function shouldSendLiveGmail(
+  env: Record<string, string | undefined>,
+  options?: AgencyPipelineEnvOptions,
+): boolean {
+  const token = String(env.CORPOS_GMAIL_TOKEN || '').trim();
+  if (!token) return false;
+  if (env.CORPOS_OFFLINE_ONLY === '1' && !options?.fetchImpl) return false;
+  return typeof (options?.fetchImpl ?? globalThis.fetch) === 'function';
+}
+
+async function maybeNotifyOwnerTelegram(
+  orchestrator: CorpOSOrchestrator,
+  title: string,
+  body: string,
+  replyMarkup: TelegramInlineKeyboardMarkup,
+  env: Record<string, string | undefined>,
+  options?: AgencyPipelineEnvOptions,
+): Promise<boolean> {
+  if (options?.skipAutoTelegramNotify) return false;
+  if (!hasTelegramOwnerConfig({ env, fetchImpl: options?.fetchImpl })) {
+    return false;
+  }
+  const res = await dispatchOwnerTelegramCard(title, body, replyMarkup, {
+    env,
+    fetchImpl: options?.fetchImpl,
+    orchestrator,
+  });
+  return res.sent;
 }
 
 function countWords(text: string): number {
@@ -152,7 +188,7 @@ export function buildLeadApprovalKeyboard(
 ): TelegramInlineKeyboardMarkup {
   const rows: TelegramInlineKeyboardMarkup['inline_keyboard'] = [
     [
-      { text: '✅ Approve Outreach', callback_data: `cb:lead_approve:${dealId}` },
+      { text: '✅ Approve & Send Email', callback_data: `cb:lead_approve:${dealId}` },
       { text: '❌ Reject', callback_data: `cb:lead_reject:${dealId}` },
     ],
   ];
@@ -166,7 +202,10 @@ export function buildBuildApprovalKeyboard(dealId: string): TelegramInlineKeyboa
   return {
     inline_keyboard: [
       [
-        { text: '🚀 Approve Build', callback_data: `cb:build_approve:${dealId}` },
+        {
+          text: '🚀 Approve Build (Rohan + Isha)',
+          callback_data: `cb:build_approve:${dealId}`,
+        },
         { text: '❌ Reject', callback_data: `cb:lead_reject:${dealId}` },
       ],
     ],
@@ -180,9 +219,10 @@ export function buildWorkReadyKeyboard(
   const rows: TelegramInlineKeyboardMarkup['inline_keyboard'] = [
     [
       {
-        text: '📤 Approve & Send UPI/QR',
+        text: '📤 Approve Preview & Send UPI',
         callback_data: `cb:work_approve:${dealId}`,
       },
+      { text: '❌ Reject', callback_data: `cb:lead_reject:${dealId}` },
     ],
   ];
   if (waMeLink && waMeLink.startsWith('https://wa.me/')) {
@@ -198,13 +238,11 @@ export function buildPaymentConfirmKeyboard(
   const rows: TelegramInlineKeyboardMarkup['inline_keyboard'] = [
     [
       {
-        text: '💰 Payment Received — Deliver Final Work',
+        text: '💰 Payment Received -> Deliver',
         callback_data: `cb:pay_confirm:${dealId}`,
       },
-    ],
-    [
       {
-        text: '⏳ Still Waiting',
+        text: '⏳ Wait',
         callback_data: `cb:pay_wait:${dealId}`,
       },
     ],
@@ -784,13 +822,15 @@ export function listAgencyDeals(orchestrator: CorpOSOrchestrator): AgencyDeal[] 
 export async function discoverAgencyLead(
   orchestrator: CorpOSOrchestrator,
   input: DiscoverAgencyLeadInput,
+  options?: AgencyPipelineEnvOptions,
 ): Promise<AgencyActionResult> {
   if (orchestrator.getState().company.emergencyStopped) {
     throw new Error('Cannot discover agency leads while Emergency Kill Switch is active.');
   }
 
-  const nowDate = input.now ?? new Date();
+  const nowDate = input.now ?? options?.now ?? new Date();
   const ts = nowDate.toISOString() || nowIso();
+  const env = readEnv(options);
   const niche = String(input.niche || '').trim();
   if (!niche) throw new Error('Lead discovery niche is required.');
 
@@ -889,6 +929,15 @@ export async function discoverAgencyLead(
     deal.outreachBody,
   ].join('\n');
 
+  const telegramNotified = await maybeNotifyOwnerTelegram(
+    orchestrator,
+    `New Lead Pending Owner (${deal.clientName})`,
+    ownerPrompt,
+    replyMarkup,
+    env,
+    options,
+  );
+
   return {
     ok: true,
     deal,
@@ -898,6 +947,7 @@ export async function discoverAgencyLead(
     replyMarkup,
     sampleProject: matchedSample,
     outreachDraft: draft,
+    telegramNotified,
   };
 }
 
@@ -992,14 +1042,24 @@ export async function processClientReply(
       details: `Client ${updated.clientName} expressed positive interest (${classification.matchedSignals.join(', ')}). Extracted requirements and requested Owner 1-Click [Approve Build].`,
     });
 
+    const env = readEnv(options);
     const replyMarkup = buildBuildApprovalKeyboard(updated.dealId);
     const ownerPrompt = [
       `Client Interested — Build Approval Required (${updated.dealId})`,
       `Client: ${updated.clientName} (${updated.contactName} <${updated.contactEmail}>)`,
       `Requirements: ${requirementsText}`,
       `Est. Invoice: INR ${updated.amountInr}`,
-      `Tap [🚀 Approve Build] to assign Rohan (Dev), Tanvi (Product), and Isha (QA).`,
+      `Tap [🚀 Approve Build (Rohan + Isha)] to start build and independent QA verification.`,
     ].join('\n');
+
+    const telegramNotified = await maybeNotifyOwnerTelegram(
+      orchestrator,
+      `Client Interested — Build Approval (${updated.clientName})`,
+      ownerPrompt,
+      replyMarkup,
+      env,
+      options,
+    );
 
     return {
       ok: true,
@@ -1009,6 +1069,7 @@ export async function processClientReply(
       ownerPrompt,
       replyMarkup,
       classification,
+      telegramNotified,
     };
   }
 
@@ -1165,7 +1226,11 @@ export async function runDueFollowUp(
   }
 
   const env = readEnv(options);
-  if (env.CORPOS_GMAIL_TOKEN && options?.fetchImpl) {
+  let gmailSent = false;
+  let gmailMessageId: string | null = null;
+  let gmailError: string | null = null;
+
+  if (shouldSendLiveGmail(env, options)) {
     const sendRes = await sendAuthorizedEmail(
       orchestrator,
       {
@@ -1173,6 +1238,7 @@ export async function runDueFollowUp(
         subject: draft.subject,
         body: draft.body,
         actorId: 'sales-followup',
+        ownerApproved: true,
         contactRecord: {
           email: deal.contactEmail,
           leadId: deal.leadId ?? undefined,
@@ -1182,18 +1248,22 @@ export async function runDueFollowUp(
       },
       {
         env,
-        fetchImpl: options.fetchImpl,
+        fetchImpl: options?.fetchImpl,
         now: nowDate,
       },
     );
-    if (!sendRes.ok && sendRes.status !== 'PAUSED_APPROVAL') {
+    if (!sendRes.ok) {
       return {
         ok: false,
         deal,
         action: 'followup_due',
+        gmailSent: false,
+        gmailError: sendRes.reason || `Gmail follow-up send blocked (${sendRes.status}).`,
         message: sendRes.reason || `Gmail follow-up send blocked (${sendRes.status}).`,
       };
     }
+    gmailSent = true;
+    gmailMessageId = sendRes.messageId ?? null;
   }
 
   const ts = nowDate.toISOString() || nowIso();
@@ -1218,18 +1288,24 @@ export async function runDueFollowUp(
     eventType: 'DEAL_OUTREACH_SENT',
     targetId: updated.dealId,
     outcome: 'ALLOW',
-    details: `Kabir sent spaced follow-up #${nextCount}/${deal.maxFollowups} to ${updated.clientName} with sample ${sample?.title ?? 'none'}. Next follow-up: ${nextFollowupAt ?? 'STOPPED_AT_CAP'}.`,
+    details: `Kabir sent spaced follow-up #${nextCount}/${deal.maxFollowups} to ${updated.clientName} with sample ${sample?.title ?? 'none'} (gmailSent=${gmailSent}, messageId=${gmailMessageId ?? 'local'}). Next follow-up: ${nextFollowupAt ?? 'STOPPED_AT_CAP'}.`,
   });
 
   return {
     ok: true,
     deal: updated,
     action: 'followup_due',
-    message: `Sent follow-up #${nextCount}/${deal.maxFollowups} for ${updated.dealId} attaching "${sample?.title ?? 'none'}".`,
+    message: `Sent follow-up #${nextCount}/${deal.maxFollowups} for ${updated.dealId} attaching "${sample?.title ?? 'none'}"${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}.`,
     sampleProject: sample,
     outreachDraft: draft,
+    gmailSent,
+    gmailMessageId,
+    gmailError,
   };
 }
+
+/** Alias for Kabir reply classifier & deal transition entrypoint. */
+export const handleClientReply = processClientReply;
 
 export async function handleOwnerDealAction(
   orchestrator: CorpOSOrchestrator,
@@ -1263,7 +1339,7 @@ export async function handleOwnerDealAction(
   // Hard Opt-Out guard on any outreach/action trying to contact an opted-out prospect
   if (
     (deal.optedOut || deal.status === 'HARD_OPT_OUT') &&
-    (action === 'lead_approve' || action === 'work_approve')
+    (action === 'lead_approve' || action === 'work_approve' || action === 'pay_confirm')
   ) {
     await orchestrator.appendAudit({
       actorId: 'sales-director',
@@ -1277,6 +1353,7 @@ export async function handleOwnerDealAction(
       deal,
       action,
       securityDenied: true,
+      gmailSent: false,
       message: `SECURITY_DENY: Deal ${deal.dealId} is permanently opted out (HARD_OPT_OUT).`,
     };
   }
@@ -1335,15 +1412,23 @@ export async function handleOwnerDealAction(
         );
       }
 
+      const finalSubject = deal.outreachSubject?.trim() || draft.subject;
+      const finalBody = deal.outreachBody?.trim() || draft.body;
+
       let channelNote = 'local_authorized_dispatch';
-      if (env.CORPOS_GMAIL_TOKEN && options?.fetchImpl) {
+      let gmailSent = false;
+      let gmailMessageId: string | null = null;
+      let gmailError: string | null = null;
+
+      if (shouldSendLiveGmail(env, options)) {
         const gmailRes = await sendAuthorizedEmail(
           orchestrator,
           {
             to: deal.contactEmail,
-            subject: draft.subject,
-            body: draft.body,
+            subject: finalSubject,
+            body: finalBody,
             actorId: 'sales-copywriter',
+            ownerApproved: true,
             contactRecord: {
               email: deal.contactEmail,
               leadId: deal.leadId ?? undefined,
@@ -1353,26 +1438,30 @@ export async function handleOwnerDealAction(
           },
           {
             env,
-            fetchImpl: options.fetchImpl,
+            fetchImpl: options?.fetchImpl,
             now: nowDate,
           },
         );
-        if (!gmailRes.ok && gmailRes.status !== 'PAUSED_APPROVAL') {
+        if (!gmailRes.ok) {
           return {
             ok: false,
             deal,
             action,
+            gmailSent: false,
+            gmailError: gmailRes.reason || `Gmail outreach failed (${gmailRes.status}).`,
             message: gmailRes.reason || `Gmail outreach failed (${gmailRes.status}).`,
           };
         }
-        channelNote = `gmail:${gmailRes.messageId || gmailRes.status}`;
+        gmailSent = true;
+        gmailMessageId = gmailRes.messageId ?? null;
+        channelNote = `gmail:${gmailMessageId || gmailRes.status}`;
       }
 
       const updated: AgencyDeal = {
         ...deal,
         status: 'OUTREACH_SENT',
-        outreachSubject: draft.subject,
-        outreachBody: draft.body,
+        outreachSubject: finalSubject,
+        outreachBody: finalBody,
         updatedAt: ts,
       };
       await orchestrator.storage.upsertAgencyDeal(updated);
@@ -1383,7 +1472,7 @@ export async function handleOwnerDealAction(
           await orchestrator.storage.upsertCrmLead({
             ...lead,
             stage: 'OWNER_APPROVED',
-            draftOutreach: `Subject: ${draft.subject}\n\n${draft.body}`,
+            draftOutreach: `Subject: ${finalSubject}\n\n${finalBody}`,
             updatedAt: ts,
           });
         }
@@ -1394,16 +1483,19 @@ export async function handleOwnerDealAction(
         eventType: 'DEAL_OUTREACH_SENT',
         targetId: updated.dealId,
         outcome: 'ALLOW',
-        details: `Owner approved outreach for ${updated.clientName}. Meera (Outreach) sent ${draft.validation.wordCount}-word human-tone email (${channelNote}).`,
+        details: `Owner approved outreach for ${updated.clientName}. Meera (Outreach) sent ${draft.validation.wordCount}-word human-tone email (${channelNote}, gmailSent=${gmailSent}).`,
       });
 
       return {
         ok: true,
         deal: updated,
         action,
-        message: `Outreach approved and sent to ${updated.clientName} (${updated.dealId} -> OUTREACH_SENT).`,
+        message: `Outreach approved and sent to ${updated.clientName} (${updated.dealId} -> OUTREACH_SENT)${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}.`,
         outreachDraft: draft,
         sampleProject: sample,
+        gmailSent,
+        gmailMessageId,
+        gmailError,
       };
     }
 
@@ -1472,8 +1564,17 @@ export async function handleOwnerDealAction(
         deliverablePreview,
         `QA SHA-256: ${deliverableSha256.slice(0, 16)}...`,
         `Invoice Amount: INR ${ready.amountInr}`,
-        `Tap [📤 Approve & Send UPI/QR] to send watermarked preview + invoice + UPI link to client.`,
+        `Tap [📤 Approve Preview & Send UPI] to send watermarked preview + invoice + UPI link to client.`,
       ].join('\n');
+
+      const telegramNotified = await maybeNotifyOwnerTelegram(
+        orchestrator,
+        `Work Ready for Preview Sign-Off (${ready.clientName})`,
+        ownerPrompt,
+        replyMarkup,
+        env,
+        options,
+      );
 
       return {
         ok: true,
@@ -1482,6 +1583,7 @@ export async function handleOwnerDealAction(
         message: `Build completed & QA-verified (${ready.dealId}: WORK_IN_PROGRESS -> WORK_READY_PENDING_OWNER).`,
         ownerPrompt,
         replyMarkup,
+        telegramNotified,
       };
     }
 
@@ -1515,7 +1617,8 @@ export async function handleOwnerDealAction(
       const ephemeralClientMessage = [
         `Hi ${firstNameOf(deal.contactName)},`,
         '',
-        `Your deliverable preview for ${deal.clientName} is ready and QA-verified (checksum ${String(deal.deliverableSha256 || '').slice(0, 12)}).`,
+        `Your watermarked deliverable preview for ${deal.clientName} is ready and QA-verified (checksum ${String(deal.deliverableSha256 || '').slice(0, 12)}).`,
+        `Preview Summary: ${deal.deliverablePreview.replace(/\n/g, ' | ').slice(0, 260)}`,
         `Invoice: ${invoice.invoiceId} | Amount: INR ${invoice.amountInr} | Due: ${invoice.dueDate}`,
         ephemeralPaymentLink
           ? `UPI Payment Link (${payeeName}): ${ephemeralPaymentLink}`
@@ -1523,6 +1626,45 @@ export async function handleOwnerDealAction(
         '',
         `Once payment is confirmed by the owner, we will immediately release the final unwatermarked files.`,
       ].join('\n');
+
+      let gmailSent = false;
+      let gmailMessageId: string | null = null;
+      let gmailError: string | null = null;
+      if (shouldSendLiveGmail(env, options)) {
+        const sendRes = await sendAuthorizedEmail(
+          orchestrator,
+          {
+            to: deal.contactEmail,
+            subject: `Watermarked Preview & Invoice ${invoice.invoiceId} — ${deal.clientName}`,
+            body: ephemeralClientMessage,
+            actorId: 'fin-cfo',
+            ownerApproved: true,
+            contactRecord: {
+              email: deal.contactEmail,
+              leadId: deal.leadId ?? undefined,
+              consentGranted: true,
+              optedOut: false,
+            },
+          },
+          {
+            env,
+            fetchImpl: options?.fetchImpl,
+            now: nowDate,
+          },
+        );
+        if (!sendRes.ok) {
+          return {
+            ok: false,
+            deal,
+            action,
+            gmailSent: false,
+            gmailError: sendRes.reason || `Gmail preview/UPI send failed (${sendRes.status}).`,
+            message: sendRes.reason || `Gmail preview/UPI send failed (${sendRes.status}).`,
+          };
+        }
+        gmailSent = true;
+        gmailMessageId = sendRes.messageId ?? null;
+      }
 
       const pendingPayment: AgencyDeal = {
         ...deal,
@@ -1537,26 +1679,39 @@ export async function handleOwnerDealAction(
         eventType: 'DEAL_PAYMENT_REQUESTED',
         targetId: pendingPayment.dealId,
         outcome: 'PAUSED',
-        details: `Sent Work-Ready Preview + DRAFT invoice ${invoice.invoiceId} (INR ${invoice.amountInr}, upi_env_configured=${upiConfigured}) to ${pendingPayment.clientName}. Final delivery locked until Owner confirms payment.`,
+        details: `Sent Work-Ready Preview + DRAFT invoice ${invoice.invoiceId} (INR ${invoice.amountInr}, upi_env_configured=${upiConfigured}, gmailSent=${gmailSent}, messageId=${gmailMessageId ?? 'local'}) to ${pendingPayment.clientName}. Final delivery locked until Owner confirms payment.`,
       });
 
       const replyMarkup = buildPaymentConfirmKeyboard(pendingPayment.dealId);
       const ownerPrompt = [
         `Paise aalet ka? (${pendingPayment.dealId})`,
         `Client: ${pendingPayment.clientName} | Invoice: ${invoice.invoiceId} (INR ${invoice.amountInr})`,
-        `Work-Ready Preview + Invoice sent. Final files are LOCKED until you tap [💰 Payment Received — Deliver Final Work].`,
+        `Work-Ready Preview + Invoice sent${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}. Final files are LOCKED until you tap [💰 Payment Received -> Deliver].`,
       ].join('\n');
+
+      const telegramNotified = await maybeNotifyOwnerTelegram(
+        orchestrator,
+        `Payment Confirmation Required (${pendingPayment.clientName})`,
+        ownerPrompt,
+        replyMarkup,
+        env,
+        options,
+      );
 
       return {
         ok: true,
         deal: pendingPayment,
         action,
-        message: `Work preview & invoice ${invoice.invoiceId} sent. Deal ${pendingPayment.dealId} -> PAYMENT_PENDING_OWNER_CONFIRM. Paise aalet ka?`,
+        message: `Work preview & invoice ${invoice.invoiceId} sent${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}. Deal ${pendingPayment.dealId} -> PAYMENT_PENDING_OWNER_CONFIRM. Paise aalet ka?`,
         ownerPrompt,
         replyMarkup,
         ephemeralPaymentLink,
         ephemeralClientMessage,
         invoice,
+        gmailSent,
+        gmailMessageId,
+        gmailError,
+        telegramNotified,
       };
     }
 
@@ -1594,8 +1749,63 @@ export async function handleOwnerDealAction(
           deal,
           action,
           securityDenied: true,
+          gmailSent: false,
           message: `SECURITY_DENY: Cannot deliver final work from ${deal.status}. Deal must be in PAYMENT_PENDING_OWNER_CONFIRM first.`,
         };
+      }
+
+      const finalDeliveryBody = [
+        `Hi ${firstNameOf(deal.contactName)},`,
+        '',
+        `Thank you — payment for Invoice ${deal.invoiceId || deal.dealId} (INR ${deal.amountInr}) has been confirmed by our team.`,
+        '',
+        `Your final unwatermarked deliverable for ${deal.clientName} (${deal.niche}) is now released and ready for production use.`,
+        `QA Verification Checksum (SHA-256): ${String(deal.deliverableSha256 || 'verified').slice(0, 32)}`,
+        `Scope Delivered: ${deal.requirementsText || deal.niche}`,
+        '',
+        `Reply directly to this email anytime if you need handover walkthrough support.`,
+        '',
+        `Warm regards,`,
+        `CorpOS Delivery Team`,
+      ].join('\n');
+
+      let gmailSent = false;
+      let gmailMessageId: string | null = null;
+      let gmailError: string | null = null;
+      if (shouldSendLiveGmail(env, options)) {
+        const sendRes = await sendAuthorizedEmail(
+          orchestrator,
+          {
+            to: deal.contactEmail,
+            subject: `Final Deliverable Released (Paid) — ${deal.clientName}`,
+            body: finalDeliveryBody,
+            actorId: 'eng-dev',
+            ownerApproved: true,
+            contactRecord: {
+              email: deal.contactEmail,
+              leadId: deal.leadId ?? undefined,
+              consentGranted: true,
+              optedOut: false,
+            },
+          },
+          {
+            env,
+            fetchImpl: options?.fetchImpl,
+            now: nowDate,
+          },
+        );
+        if (!sendRes.ok) {
+          return {
+            ok: false,
+            deal,
+            action,
+            gmailSent: false,
+            gmailError: sendRes.reason || `Gmail final delivery email failed (${sendRes.status}).`,
+            message: sendRes.reason || `Gmail final delivery email failed (${sendRes.status}).`,
+          };
+        }
+        gmailSent = true;
+        gmailMessageId = sendRes.messageId ?? null;
       }
 
       let paidInvoice: InvoiceRecord | null = null;
@@ -1638,15 +1848,18 @@ export async function handleOwnerDealAction(
         eventType: 'DEAL_DELIVERED_PAID',
         targetId: delivered.dealId,
         outcome: 'ALLOW',
-        details: `Owner confirmed payment for ${delivered.clientName} (invoice ${delivered.invoiceId || 'n/a'} marked PAID, INR ${delivered.amountInr}). Final QA-verified work (${String(delivered.deliverableSha256 || '').slice(0, 12)}) delivered.`,
+        details: `Owner confirmed payment for ${delivered.clientName} (invoice ${delivered.invoiceId || 'n/a'} marked PAID, INR ${delivered.amountInr}, gmailSent=${gmailSent}, messageId=${gmailMessageId ?? 'local'}). Final QA-verified work (${String(delivered.deliverableSha256 || '').slice(0, 12)}) delivered.`,
       });
 
       return {
         ok: true,
         deal: delivered,
         action,
-        message: `Payment confirmed! Invoice ${delivered.invoiceId || 'n/a'} marked PAID and final work delivered (${delivered.dealId} -> DELIVERED_AND_PAID).`,
+        message: `Payment confirmed! Invoice ${delivered.invoiceId || 'n/a'} marked PAID and final work delivered (${delivered.dealId} -> DELIVERED_AND_PAID)${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}.`,
         invoice: paidInvoice,
+        gmailSent,
+        gmailMessageId,
+        gmailError,
       };
     }
 
