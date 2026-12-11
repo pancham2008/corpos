@@ -4,7 +4,7 @@
   "version": "4.0.0-stage4c",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test tests/corpos.test.mjs",
