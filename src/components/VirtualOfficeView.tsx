@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Box,
   CheckCircle2,
-  Grid2X2,
   Map as MapIcon,
+  Maximize2,
   Rocket,
   ZoomIn,
   ZoomOut,
@@ -27,6 +28,10 @@ import {
   type OfficeFilterId,
 } from '../core/virtualOffice.ts';
 import { AgentDeskDrawer, AgentPortraitSvg } from './AgentDeskDrawer.tsx';
+
+const VirtualOffice3D = lazy(() =>
+  import('./VirtualOffice3D.tsx').then((m) => ({ default: m.VirtualOffice3D })),
+);
 
 interface VirtualOfficeViewProps {
   state: PersistedCorpState;
@@ -54,6 +59,7 @@ interface VirtualOfficeViewProps {
     dealId: string,
     replyText: string,
   ) => Promise<AgencyActionResult | null>;
+  onLaunchFullScreen3D?: () => void;
 }
 
 /**
@@ -355,9 +361,10 @@ export function VirtualOfficeView({
   onDiscoverAgencyDeal,
   onRunAgencyDealAction,
   onProcessAgencyClientReply,
+  onLaunchFullScreen3D,
 }: VirtualOfficeViewProps) {
   const [activeFilter, setActiveFilter] = useState<OfficeFilterId>('all');
-  const [viewMode, setViewMode] = useState<'floorplan' | 'grid'>('floorplan');
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
   const [zoomed, setZoomed] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [bannerNote, setBannerNote] = useState<string | null>(null);
@@ -482,7 +489,7 @@ export function VirtualOfficeView({
               <span>{activeDeal ? 'New Deal' : 'Launch Sample Deal'}</span>
             </button>
 
-            {/* View Toggle: Architectural Floorplan vs Mobile Desk Grid */}
+            {/* Prominent 1-Click Segmented Toggle: 2D Floorplan | 3D Office */}
             <div
               role="group"
               aria-label="Office view mode"
@@ -490,46 +497,59 @@ export function VirtualOfficeView({
             >
               <button
                 type="button"
-                onClick={() => setViewMode('floorplan')}
-                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2.5 text-xs font-medium ${
-                  viewMode === 'floorplan'
-                    ? 'bg-slate-800 text-sky-300'
+                aria-pressed={viewMode === '2d'}
+                onClick={() => setViewMode('2d')}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  viewMode === '2d'
+                    ? 'bg-sky-600 text-white'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
                 <MapIcon className="h-3.5 w-3.5" />
-                <span>Floorplan</span>
+                <span>2D Floorplan</span>
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode('grid')}
-                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2.5 text-xs font-medium ${
-                  viewMode === 'grid'
-                    ? 'bg-slate-800 text-sky-300'
+                aria-pressed={viewMode === '3d'}
+                onClick={() => setViewMode('3d')}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  viewMode === '3d'
+                    ? 'bg-sky-600 text-white'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <Grid2X2 className="h-3.5 w-3.5" />
-                <span>Desk Grid</span>
+                <Box className="h-3.5 w-3.5" />
+                <span>3D Office</span>
               </button>
             </div>
 
-            {viewMode === 'floorplan' && (
+            {onLaunchFullScreen3D && (
+              <button
+                type="button"
+                onClick={onLaunchFullScreen3D}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/20 whitespace-nowrap"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span>Full-Screen 3D</span>
+              </button>
+            )}
+
+            {viewMode === '2d' && (
               <button
                 type="button"
                 onClick={() => setZoomed((z) => !z)}
                 aria-label={zoomed ? 'Fit floorplan to screen' : 'Zoom in floorplan'}
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-700 bg-[#090D16] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500"
+                className="hidden min-h-[38px] items-center gap-1 rounded-lg border border-slate-700 bg-[#090D16] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 lg:inline-flex"
               >
                 {zoomed ? (
                   <>
                     <ZoomOut className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Fit</span>
+                    <span>Fit</span>
                   </>
                 ) : (
                   <>
                     <ZoomIn className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Zoom</span>
+                    <span>Zoom</span>
                   </>
                 )}
               </button>
@@ -652,281 +672,326 @@ export function VirtualOfficeView({
         </div>
       )}
 
-      {/* Main Floorplan OR Mobile-First Desk Grid */}
-      {viewMode === 'floorplan' ? (
-        <div className="overflow-x-auto rounded-xl border border-slate-800 bg-[#080C14]">
-          <div className={zoomed ? 'min-w-[1060px] p-2' : 'min-w-[680px] p-2 lg:min-w-0'}>
-            <svg
-              viewBox="0 0 1200 820"
-              className="block h-auto w-full select-none"
-              role="img"
-              aria-label="CorpOS Interactive 34-Agent Virtual Office Floorplan across 6 Departmental Zones"
-            >
-              <defs>
-                {/* Architectural Blueprint Hairline Grid */}
-                <pattern
-                  id="office-blueprint-grid"
-                  width="32"
-                  height="32"
-                  patternUnits="userSpaceOnUse"
-                >
-                  <path
-                    d="M 32 0 L 0 0 0 32"
-                    fill="none"
-                    stroke="#131C2E"
-                    strokeWidth="1"
-                  />
-                </pattern>
-                <marker
-                  id="seq-arrow-cyan"
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#22D3EE" />
-                </marker>
-                <marker
-                  id="seq-arrow-amber"
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#F59E0B" />
-                </marker>
-              </defs>
-
-              {/* Floor Background */}
-              <rect width="1200" height="820" fill="#080C14" />
-              <rect width="1200" height="820" fill="url(#office-blueprint-grid)" />
-
-              {/* 6 Architectural Departmental Office Zones */}
-              {OFFICE_ZONES.map((zone) => {
-                const { x, y, w, h } = zone.rect;
-                const zonePresences = presences.filter((p) => p.zoneId === zone.id);
-                const zoneWorking = zonePresences.filter(
-                  (p) =>
-                    p.visualState === 'WORKING' ||
-                    p.visualState === 'AWAITING_APPROVAL',
-                ).length;
-
-                return (
-                  <g key={zone.id}>
-                    {/* Room Slab */}
-                    <rect
-                      x={x}
-                      y={y}
-                      width={w}
-                      height={h}
-                      rx="12"
-                      fill="#0D1422"
-                      fillOpacity="0.92"
-                      stroke="#1E293B"
-                      strokeWidth="1.5"
-                    />
-                    {/* Top Architectural Zone Accent Line */}
-                    <line
-                      x1={x + 12}
-                      y1={y + 1}
-                      x2={x + w - 12}
-                      y2={y + 1}
-                      stroke={zone.accentHex}
-                      strokeWidth="2"
-                      strokeOpacity="0.7"
-                    />
-                    {/* Room Header Bar */}
-                    <line
-                      x1={x}
-                      y1={y + 42}
-                      x2={x + w}
-                      y2={y + 42}
-                      stroke="#1E293B"
-                      strokeWidth="1"
-                    />
-                    <text
-                      x={x + 16}
-                      y={y + 20}
-                      fill="#F1F5F9"
-                      fontSize="12.5"
-                      fontWeight="700"
-                      fontFamily="Plus Jakarta Sans, system-ui, sans-serif"
-                    >
-                      {zone.name}
-                    </text>
-                    <text
-                      x={x + 16}
-                      y={y + 34}
-                      fill="#64748B"
-                      fontSize="9.5"
-                      fontFamily="DM Sans, system-ui, sans-serif"
-                    >
-                      {zone.subtitle}
-                    </text>
-                    <text
-                      x={x + w - 14}
-                      y={y + 25}
-                      textAnchor="end"
-                      fill={zoneWorking > 0 ? zone.accentHex : '#64748B'}
-                      fontSize="10"
-                      fontWeight="600"
-                      fontFamily="JetBrains Mono, monospace"
-                    >
-                      {zonePresences.length} DESKS
-                      {zoneWorking > 0 ? ` · ${zoneWorking} LIVE` : ''}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Animated SVG Sequence Flow Connectors between Active Pipeline Agents */}
-              {sequenceFlow.edges.length > 0 && (
-                <g aria-label="Live pipeline sequence connectors">
-                  {sequenceFlow.edges.map((edge) => {
-                    const midX = (edge.from.x + edge.to.x) / 2;
-                    const midY = (edge.from.y + edge.to.y) / 2 - 28;
-                    const d = `M ${edge.from.x} ${edge.from.y} Q ${midX} ${midY} ${edge.to.x} ${edge.to.y}`;
-                    const strokeColor = edge.awaitingOwner
-                      ? '#F59E0B'
-                      : edge.active
-                        ? '#22D3EE'
-                        : '#334155';
-                    return (
-                      <path
-                        key={edge.id}
-                        d={d}
-                        fill="none"
-                        stroke={strokeColor}
-                        strokeWidth={edge.active || edge.awaitingOwner ? 2.4 : 1.2}
-                        strokeOpacity={edge.active || edge.awaitingOwner ? 0.85 : 0.3}
-                        markerEnd={
-                          edge.awaitingOwner
-                            ? 'url(#seq-arrow-amber)'
-                            : edge.active
-                              ? 'url(#seq-arrow-cyan)'
-                              : undefined
-                        }
-                        className={
-                          edge.active || edge.awaitingOwner
-                            ? 'office-anim-flow'
-                            : undefined
-                        }
-                      />
-                    );
-                  })}
-                </g>
-              )}
-
-              {/* All 32 Animated SVG Agent Characters */}
-              {presences.map((presence) => (
-                <FloorplanAgentFigure
-                  key={presence.agent.id}
-                  presence={presence}
-                  dimmed={!visibleIds.has(presence.agent.id)}
-                  selected={selectedAgentId === presence.agent.id}
-                  onSelect={setSelectedAgentId}
-                />
-              ))}
-            </svg>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 px-4 py-2.5 text-[11px] text-slate-400">
-            <span>
-              Tap any agent character to open their 1-Click Control Drawer.
-            </span>
-            <span className="font-mono text-slate-500">
-              Cyan = Working · Amber = Needs 1-Click · Emerald = Standby · Shield = Locked
-            </span>
-          </div>
-        </div>
+      {/* Main 2D Floorplan (Responsive Zero-Overflow Mobile + Desktop SVG) OR 3D Isometric Office */}
+      {viewMode === '3d' ? (
+        <Suspense
+          fallback={
+            <div className="flex h-[460px] w-full flex-col items-center justify-center gap-2 rounded-xl border border-slate-800 bg-[#070b14] p-6 text-center sm:h-[540px]">
+              <Box className="h-7 w-7 text-sky-400" />
+              <div className="text-sm font-semibold text-slate-100">
+                Loading 3D Isometric Virtual Office...
+              </div>
+              <p className="text-xs text-slate-400">
+                Building 34 procedural desks, 6 zones, and the Central Round Scrum Table
+              </p>
+            </div>
+          }
+        >
+          <VirtualOffice3D
+            state={state}
+            presences={presences}
+            visibleAgentIds={visibleIds}
+            selectedAgentId={selectedAgentId}
+            onSelectAgent={setSelectedAgentId}
+            onFallbackTo2D={() => setViewMode('2d')}
+          />
+        </Suspense>
       ) : (
-        /* Mobile-First Responsive Desk Grid grouped by the 6 Office Zones */
-        <div className="space-y-4">
-          {OFFICE_ZONES.map((zone) => {
-            const zoneAgents = filteredPresences.filter(
-              (p) => p.zoneId === zone.id,
-            );
-            if (zoneAgents.length === 0) return null;
-            return (
-              <section
-                key={zone.id}
-                className="rounded-xl border border-slate-800 bg-[#0F1624] p-3.5"
-              >
-                <div className="mb-3 flex items-baseline justify-between gap-2 border-b border-slate-800/80 pb-2">
-                  <div>
-                    <h3 className="font-display text-sm font-bold text-slate-100">
-                      {zone.name}
-                    </h3>
-                    <p className="text-[11px] text-slate-400">{zone.subtitle}</p>
-                  </div>
-                  <span className="font-mono text-[11px] tabular-nums text-slate-500">
-                    {zoneAgents.length} shown
-                  </span>
-                </div>
+        <div className="w-full overflow-x-hidden">
+          {/* Mobile & Tablet (< lg): Responsive Zero-Overflow 2-Column Compact Zone Floorplan */}
+          <div className="space-y-3.5 lg:hidden" data-testid="mobile-2d-floorplan">
+            {OFFICE_ZONES.map((zone) => {
+              const zoneAgents = filteredPresences.filter(
+                (p) => p.zoneId === zone.id,
+              );
+              if (zoneAgents.length === 0) return null;
+              const liveCount = zoneAgents.filter(
+                (p) =>
+                  p.visualState === 'WORKING' ||
+                  p.visualState === 'AWAITING_APPROVAL',
+              ).length;
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                  {zoneAgents.map((presence) => {
-                    const isApproval =
-                      presence.visualState === 'AWAITING_APPROVAL';
-                    const isWorking = presence.visualState === 'WORKING';
-                    return (
-                      <button
-                        key={presence.agent.id}
-                        type="button"
-                        onClick={() => setSelectedAgentId(presence.agent.id)}
-                        className={`flex min-h-[72px] items-center gap-3 rounded-xl border p-3 text-left transition-colors ${
-                          isApproval
-                            ? 'border-amber-500/45 bg-amber-950/20 hover:border-amber-400'
-                            : isWorking
-                              ? 'border-cyan-500/45 bg-cyan-950/20 hover:border-cyan-400'
-                              : 'border-slate-800 bg-[#0B111D] hover:border-slate-600'
-                        }`}
-                      >
-                        <AgentPortraitSvg presence={presence} size={46} />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-semibold text-slate-100">
-                            {presence.shortName}
-                          </div>
-                          <div className="truncate font-mono text-[11px] text-slate-400">
-                            {presence.roleTag}
-                          </div>
-                          <div
-                            className={`mt-1 truncate text-[11px] font-medium ${
-                              isApproval
-                                ? 'text-amber-300'
-                                : isWorking
-                                  ? 'text-cyan-300'
-                                  : presence.visualState === 'QUARANTINED'
-                                    ? 'text-rose-400'
-                                    : presence.visualState === 'PAUSED'
-                                      ? 'text-slate-500'
-                                      : 'text-emerald-400'
+              return (
+                <section
+                  key={zone.id}
+                  className="w-full overflow-hidden rounded-xl border border-slate-800 bg-[#0D1422]"
+                >
+                  <div
+                    className="h-[2px] w-full"
+                    style={{ backgroundColor: zone.accentHex }}
+                    aria-hidden="true"
+                  />
+                  <div className="p-3">
+                    <div className="mb-2.5 flex items-baseline justify-between gap-2 border-b border-slate-800/80 pb-2">
+                      <div className="min-w-0">
+                        <h3 className="truncate font-display text-xs font-bold text-slate-100">
+                          {zone.name}
+                        </h3>
+                        <p className="truncate text-[11px] text-slate-400">
+                          {zone.subtitle}
+                        </p>
+                      </div>
+                      <span className="shrink-0 font-mono text-[10px] tabular-nums text-slate-400">
+                        {zoneAgents.length} desks
+                        {liveCount > 0 ? ` · ${liveCount} live` : ''}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {zoneAgents.map((presence) => {
+                        const isApproval =
+                          presence.visualState === 'AWAITING_APPROVAL';
+                        const isWorking = presence.visualState === 'WORKING';
+                        const isSelected = selectedAgentId === presence.agent.id;
+                        return (
+                          <button
+                            key={presence.agent.id}
+                            type="button"
+                            onClick={() => setSelectedAgentId(presence.agent.id)}
+                            className={`flex min-h-[68px] min-w-0 items-center gap-2 rounded-lg border p-2 text-left transition-colors ${
+                              isSelected
+                                ? 'border-sky-400 bg-sky-950/35'
+                                : isApproval
+                                  ? 'border-amber-500/50 bg-amber-950/20'
+                                  : isWorking
+                                    ? 'border-cyan-500/50 bg-cyan-950/20'
+                                    : 'border-slate-800 bg-[#090D16] hover:border-slate-600'
                             }`}
                           >
-                            {presence.bubbleText ??
-                              (presence.visualState === 'IDLE'
-                                ? 'Standby'
-                                : presence.visualState)}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
+                            <AgentPortraitSvg presence={presence} size={36} />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-bold text-slate-100">
+                                {presence.shortName}
+                              </div>
+                              <div className="truncate font-mono text-[10px] text-slate-400">
+                                {presence.roleTag}
+                              </div>
+                              <div
+                                className={`mt-0.5 truncate text-[10px] font-medium ${
+                                  isApproval
+                                    ? 'text-amber-300'
+                                    : isWorking
+                                      ? 'text-cyan-300'
+                                      : presence.visualState === 'QUARANTINED'
+                                        ? 'text-rose-400'
+                                        : presence.visualState === 'PAUSED'
+                                          ? 'text-slate-500'
+                                          : 'text-emerald-400'
+                                }`}
+                              >
+                                {presence.bubbleText ??
+                                  (presence.visualState === 'IDLE'
+                                    ? 'Standby'
+                                    : presence.visualState)}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </section>
+              );
+            })}
 
-          {filteredPresences.length === 0 && (
-            <div className="rounded-xl border border-slate-800 bg-[#0F1624] p-6 text-center text-xs text-slate-400">
-              No agents currently match the “
-              {OFFICE_FILTER_OPTIONS.find((o) => o.id === activeFilter)?.label}”
-              filter.
+            {filteredPresences.length === 0 && (
+              <div className="rounded-xl border border-slate-800 bg-[#0F1624] p-6 text-center text-xs text-slate-400">
+                No agents currently match the “
+                {OFFICE_FILTER_OPTIONS.find((o) => o.id === activeFilter)?.label}”
+                filter.
+              </div>
+            )}
+          </div>
+
+          {/* Desktop (>= lg): Full 1200x820 Architectural Blueprint SVG Floorplan */}
+          <div className="hidden overflow-x-auto rounded-xl border border-slate-800 bg-[#080C14] lg:block">
+            <div className={zoomed ? 'min-w-[1160px] p-2' : 'w-full p-2'}>
+              <svg
+                viewBox="0 0 1200 820"
+                className="block h-auto w-full select-none"
+                role="img"
+                aria-label="CorpOS Interactive 34-Agent Virtual Office Floorplan across 6 Departmental Zones"
+              >
+                <defs>
+                  {/* Architectural Blueprint Hairline Grid */}
+                  <pattern
+                    id="office-blueprint-grid"
+                    width="32"
+                    height="32"
+                    patternUnits="userSpaceOnUse"
+                  >
+                    <path
+                      d="M 32 0 L 0 0 0 32"
+                      fill="none"
+                      stroke="#131C2E"
+                      strokeWidth="1"
+                    />
+                  </pattern>
+                  <marker
+                    id="seq-arrow-cyan"
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#22D3EE" />
+                  </marker>
+                  <marker
+                    id="seq-arrow-amber"
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#F59E0B" />
+                  </marker>
+                </defs>
+
+                {/* Floor Background */}
+                <rect width="1200" height="820" fill="#080C14" />
+                <rect width="1200" height="820" fill="url(#office-blueprint-grid)" />
+
+                {/* 6 Architectural Departmental Office Zones */}
+                {OFFICE_ZONES.map((zone) => {
+                  const { x, y, w, h } = zone.rect;
+                  const zonePresences = presences.filter((p) => p.zoneId === zone.id);
+                  const zoneWorking = zonePresences.filter(
+                    (p) =>
+                      p.visualState === 'WORKING' ||
+                      p.visualState === 'AWAITING_APPROVAL',
+                  ).length;
+
+                  return (
+                    <g key={zone.id}>
+                      {/* Room Slab */}
+                      <rect
+                        x={x}
+                        y={y}
+                        width={w}
+                        height={h}
+                        rx="12"
+                        fill="#0D1422"
+                        fillOpacity="0.92"
+                        stroke="#1E293B"
+                        strokeWidth="1.5"
+                      />
+                      {/* Top Architectural Zone Accent Line */}
+                      <line
+                        x1={x + 12}
+                        y1={y + 1}
+                        x2={x + w - 12}
+                        y2={y + 1}
+                        stroke={zone.accentHex}
+                        strokeWidth="2"
+                        strokeOpacity="0.7"
+                      />
+                      {/* Room Header Bar */}
+                      <line
+                        x1={x}
+                        y1={y + 42}
+                        x2={x + w}
+                        y2={y + 42}
+                        stroke="#1E293B"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={x + 16}
+                        y={y + 20}
+                        fill="#F1F5F9"
+                        fontSize="12.5"
+                        fontWeight="700"
+                        fontFamily="Plus Jakarta Sans, system-ui, sans-serif"
+                      >
+                        {zone.name}
+                      </text>
+                      <text
+                        x={x + 16}
+                        y={y + 34}
+                        fill="#64748B"
+                        fontSize="9.5"
+                        fontFamily="DM Sans, system-ui, sans-serif"
+                      >
+                        {zone.subtitle}
+                      </text>
+                      <text
+                        x={x + w - 14}
+                        y={y + 25}
+                        textAnchor="end"
+                        fill={zoneWorking > 0 ? zone.accentHex : '#64748B'}
+                        fontSize="10"
+                        fontWeight="600"
+                        fontFamily="JetBrains Mono, monospace"
+                      >
+                        {zonePresences.length} DESKS
+                        {zoneWorking > 0 ? ` · ${zoneWorking} LIVE` : ''}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* Animated SVG Sequence Flow Connectors between Active Pipeline Agents */}
+                {sequenceFlow.edges.length > 0 && (
+                  <g aria-label="Live pipeline sequence connectors">
+                    {sequenceFlow.edges.map((edge) => {
+                      const midX = (edge.from.x + edge.to.x) / 2;
+                      const midY = (edge.from.y + edge.to.y) / 2 - 28;
+                      const d = `M ${edge.from.x} ${edge.from.y} Q ${midX} ${midY} ${edge.to.x} ${edge.to.y}`;
+                      const strokeColor = edge.awaitingOwner
+                        ? '#F59E0B'
+                        : edge.active
+                          ? '#22D3EE'
+                          : '#334155';
+                      return (
+                        <path
+                          key={edge.id}
+                          d={d}
+                          fill="none"
+                          stroke={strokeColor}
+                          strokeWidth={edge.active || edge.awaitingOwner ? 2.4 : 1.2}
+                          strokeOpacity={edge.active || edge.awaitingOwner ? 0.85 : 0.3}
+                          markerEnd={
+                            edge.awaitingOwner
+                              ? 'url(#seq-arrow-amber)'
+                              : edge.active
+                                ? 'url(#seq-arrow-cyan)'
+                                : undefined
+                          }
+                          className={
+                            edge.active || edge.awaitingOwner
+                              ? 'office-anim-flow'
+                              : undefined
+                          }
+                        />
+                      );
+                    })}
+                  </g>
+                )}
+
+                {/* All 34 Animated SVG Agent Characters */}
+                {presences.map((presence) => (
+                  <FloorplanAgentFigure
+                    key={presence.agent.id}
+                    presence={presence}
+                    dimmed={!visibleIds.has(presence.agent.id)}
+                    selected={selectedAgentId === presence.agent.id}
+                    onSelect={setSelectedAgentId}
+                  />
+                ))}
+              </svg>
             </div>
-          )}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 px-4 py-2.5 text-[11px] text-slate-400">
+              <span>
+                Tap any agent character to open their 1-Click Control Drawer.
+              </span>
+              <span className="font-mono text-slate-500">
+                Cyan = Working · Amber = Needs 1-Click · Emerald = Standby · Shield = Locked
+              </span>
+            </div>
+          </div>
         </div>
       )}
 

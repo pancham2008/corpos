@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertOctagon,
   ArrowRight,
   Clock,
+  Cpu,
   Link2,
   Play,
   RotateCcw,
@@ -21,6 +22,7 @@ import type {
   WatchdogSweepReport,
 } from '../core/types.ts';
 import type { KernelStatus } from '../hooks/useCorpOS.ts';
+import { CollapsibleSection, QuickJumpBar } from './CollapsibleSection.tsx';
 import { ProactiveCeoWatchdogPanel } from './ProactiveCeoWatchdogPanel.tsx';
 
 interface OverviewViewProps {
@@ -71,6 +73,26 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onNavigate,
   onReset,
 }) => {
+  const [activeJump, setActiveJump] = useState<string>('home-kpis');
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    'home-ceo': true,
+    'home-scheduler': false,
+    'home-gateway': false,
+    'home-audit': false,
+  });
+
+  const handleJump = (sectionId: string) => {
+    setActiveJump(sectionId);
+    if (sectionId in openSections && !openSections[sectionId]) {
+      setOpenSections((prev) => ({ ...prev, [sectionId]: true }));
+    }
+    requestAnimationFrame(() => {
+      document
+        .getElementById(sectionId)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
   const activeAgents = state.agents.filter((a) => a.status === 'ACTIVE').length;
   const pausedAgents = state.agents.filter((a) => a.status === 'PAUSED').length;
   const quarantinedAgents = state.agents.filter(
@@ -95,9 +117,24 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   ).length;
 
   const recentAudit = [...state.auditLog].reverse().slice(0, 7);
+  const enabledJobs = state.scheduledJobs.filter((j) => j.enabled).length;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
+      <QuickJumpBar
+        ariaLabel="Home section quick jump"
+        activeId={activeJump}
+        onSelect={handleJump}
+        items={[
+          { id: 'home-kpis', label: 'KPIs' },
+          { id: 'home-autonomy', label: `Autonomy L${state.company.autonomyLevel}` },
+          { id: 'home-ceo', label: 'CEO & Watchdog' },
+          { id: 'home-scheduler', label: 'Scheduler', count: enabledJobs },
+          { id: 'home-gateway', label: 'Gateway', count: state.quotaRecords.length },
+          { id: 'home-audit', label: 'Audit', count: state.auditLog.length },
+        ]}
+      />
+
       {/* Emergency Kill Switch Banner (when active) */}
       {state.company.emergencyStopped && (
         <section
@@ -126,8 +163,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       )}
 
       {/* Primary KPI Strip */}
-      <section aria-label="Operational KPIs">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section id="home-kpis" aria-label="Operational KPIs" className="scroll-mt-28">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
           <div className="rounded-xl border border-slate-800 bg-[#0F1624] p-5">
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Agent Roster</span>
@@ -259,7 +296,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       </section>
 
       {/* Main Governance Controls: Autonomy Level Selector (L0-L5) + Emergency Kill Switch */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <section
+        id="home-autonomy"
+        className="scroll-mt-28 grid grid-cols-1 gap-6 lg:grid-cols-12"
+      >
         <div className="rounded-xl border border-slate-800 bg-[#0F1624] p-6 lg:col-span-8">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
@@ -380,43 +420,42 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       </section>
 
       {/* Proactive AI CEO Discovery, Watchdog Heartbeat & 24/7 Edge Ingress */}
-      <ProactiveCeoWatchdogPanel
-        state={state}
-        lastDiscoveryReport={lastDiscoveryReport}
-        lastWatchdogReport={lastWatchdogReport}
-        busy={busy}
-        onRunCeoDiscovery={onRunCeoDiscovery}
-        onRunWatchdogSweep={onRunWatchdogSweep}
-        onGoToTasks={() => onNavigate('objectives')}
-        onGoToSecurity={() => onNavigate('security')}
-      />
+      <div id="home-ceo" className="scroll-mt-28">
+        <ProactiveCeoWatchdogPanel
+          state={state}
+          lastDiscoveryReport={lastDiscoveryReport}
+          lastWatchdogReport={lastWatchdogReport}
+          busy={busy}
+          onRunCeoDiscovery={onRunCeoDiscovery}
+          onRunWatchdogSweep={onRunWatchdogSweep}
+          onGoToTasks={() => onNavigate('objectives')}
+          onGoToSecurity={() => onNavigate('security')}
+        />
+      </div>
 
       {/* Autonomous Ops Scheduler & A2A v1.0 External Worker Bridge */}
-      <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <Clock className="h-4 w-4 text-sky-400" />
-              <h2 className="text-base font-semibold text-slate-100">
-                Autonomous Ops Scheduler & A2A Bridge
-              </h2>
-            </div>
-            <p className="mt-1 text-sm text-slate-400">
-              Executes due scheduled jobs under Autonomy Level L
-              {state.company.autonomyLevel} and halts immediately when the Kill
-              Switch is engaged.
-            </p>
-          </div>
+      <CollapsibleSection
+        id="home-scheduler"
+        title="Autonomous Ops Scheduler & A2A Bridge"
+        subtitle={`Runs due scheduled jobs under L${state.company.autonomyLevel}; halts instantly on Kill Switch.`}
+        summaryText={`${enabledJobs}/${state.scheduledJobs.length} enabled`}
+        icon={<Clock className="h-4 w-4 text-sky-400" />}
+        open={openSections['home-scheduler']}
+        onToggle={(v) =>
+          setOpenSections((prev) => ({ ...prev, 'home-scheduler': v }))
+        }
+        headerAction={
           <button
             type="button"
             disabled={busy}
             onClick={() => onRunAutonomousTick()}
-            className="inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 whitespace-nowrap"
           >
             <Play className="h-3.5 w-3.5" />
-            <span>Run Autonomous Tick</span>
+            <span>Run Tick</span>
           </button>
-        </div>
+        }
+      >
 
         {lastTickResult && (
           <div className="mt-4 rounded-lg border border-slate-800 bg-[#090D16] px-4 py-3 text-xs">
@@ -519,32 +558,32 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </div>
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* Quota Health Bars + Gateway & Kernel Settings Trigger */}
-      <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-slate-100">
-              Free-Tier Model Gateway & Quota Health
-            </h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Defaults to Local Deterministic Engine (₹0). Real fetch() adapters
-              track prompt/completion tokens, HTTP status, and latency with
-              automatic 429 failover.
-            </p>
-          </div>
+      <CollapsibleSection
+        id="home-gateway"
+        title="Free-Tier Model Gateway & Quota Health"
+        subtitle="Defaults to Local Deterministic Engine (₹0) with automatic 429 failover."
+        summaryText={`${state.quotaRecords.length} providers`}
+        icon={<Cpu className="h-4 w-4 text-sky-400" />}
+        open={openSections['home-gateway']}
+        onToggle={(v) =>
+          setOpenSections((prev) => ({ ...prev, 'home-gateway': v }))
+        }
+        headerAction={
           <button
             type="button"
             onClick={onOpenGatewayDrawer}
-            className="flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-700 bg-[#090D16] px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-slate-600 whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-[#090D16] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 whitespace-nowrap"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>Configure Gateway & Kernel</span>
+            <span>Configure</span>
           </button>
-        </div>
+        }
+      >
 
-        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {state.quotaRecords.map((q) => {
             const pct = Math.min(
               100,
@@ -603,25 +642,32 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             );
           })}
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* Recent Cryptographic Audit Activity */}
-      <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
-        <div className="flex items-center justify-between gap-4">
-          <h2 className="text-base font-semibold text-slate-100">
-            Recent Hash-Chained Audit Activity
-          </h2>
+      <CollapsibleSection
+        id="home-audit"
+        title="Recent Hash-Chained Audit Activity"
+        subtitle="SHA-256 tamper-evident log of governance, tool, and owner override events."
+        summaryText={`${chainStatus.checkedEntries} entries · ${chainStatus.valid ? 'Intact' : 'Alert'}`}
+        icon={<ShieldCheck className="h-4 w-4 text-emerald-400" />}
+        open={openSections['home-audit']}
+        onToggle={(v) =>
+          setOpenSections((prev) => ({ ...prev, 'home-audit': v }))
+        }
+        headerAction={
           <button
             type="button"
             onClick={() => onNavigate('security')}
-            className="flex items-center gap-1 text-xs font-medium text-sky-400 hover:text-sky-300 whitespace-nowrap"
+            className="inline-flex min-h-[34px] items-center gap-1 text-xs font-medium text-sky-400 hover:text-sky-300 whitespace-nowrap"
           >
-            <span>Open Security Center</span>
+            <span>Security</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
-        </div>
+        }
+      >
 
-        <div className="mt-4 overflow-x-auto">
+        <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-800 text-slate-400">
@@ -669,7 +715,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </tbody>
           </table>
         </div>
-      </section>
+      </CollapsibleSection>
     </div>
   );
 };

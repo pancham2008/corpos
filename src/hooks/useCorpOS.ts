@@ -22,6 +22,18 @@ import {
 } from '../core/security.ts';
 import { ToolExecutionEngine } from '../core/toolEngine.ts';
 import { runWatchdogSweep } from '../core/watchdog.ts';
+import {
+  setCompanyBrainEntry,
+} from '../core/companyBrain.ts';
+import {
+  buildGoogleMapsUrl,
+  discoverProspectsFromMap,
+} from '../agency/prospectFinder.ts';
+import { auditProspectWebsite } from '../agency/websiteAuditor.ts';
+import type {
+  AuditedProspectItem,
+  ProspectDiscoveryBatch,
+} from '../components/ProspectFinderPanel.tsx';
 import type {
   AgencyActionName,
   AgencyActionResult,
@@ -31,7 +43,10 @@ import type {
   AutonomousTickResult,
   AutonomyLevel,
   CeoDiscoveryReport,
+  CompanyBrainCategory,
+  CompanyBrainEntry,
   DataQualityReport,
+  DiscoveredProspect,
   IntegrationId,
   InvoiceRecord,
   KernelConnectionConfig,
@@ -164,6 +179,16 @@ export interface CorpOSController {
     dealId: string,
     replyText: string,
   ) => Promise<AgencyActionResult | null>;
+  discoverProspects: (input: {
+    city: string;
+    category: string;
+  }) => Promise<ProspectDiscoveryBatch | null>;
+  saveCompanyBrainEntry: (input: {
+    id?: string;
+    category: CompanyBrainCategory;
+    title: string;
+    content: string;
+  }) => Promise<CompanyBrainEntry | null>;
   verifyAuditNow: () => Promise<AuditChainVerification | null>;
   simulateAuditTamperToggle: () => Promise<void>;
   testSelfVerificationBlock: (taskId: string) => Promise<string>;
@@ -1225,6 +1250,204 @@ export function useCorpOS(): CorpOSController {
     [withAction, sandboxEnvMap],
   );
 
+  const discoverProspects = useCallback(
+    async (input: {
+      city: string;
+      category: string;
+    }): Promise<ProspectDiscoveryBatch | null> => {
+      return withAction(async () => {
+        const orch = orchestratorRef.current!;
+        const city = input.city.trim();
+        const category = input.category.trim();
+        const capCat = category.charAt(0).toUpperCase() + category.slice(1);
+
+        try {
+          const fastFetch: typeof fetch = async (inputUrl, init) => {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 4500);
+            try {
+              return await fetch(inputUrl, { ...init, signal: ctrl.signal });
+            } finally {
+              clearTimeout(timer);
+            }
+          };
+
+          const report = await discoverProspectsFromMap(orch, {
+            city,
+            category,
+            limit: 6,
+            env: sandboxEnvMap,
+            fetchImpl: fastFetch,
+          });
+
+          if (report.discovered.length > 0) {
+            const items: AuditedProspectItem[] = [];
+            for (const prospect of report.discovered) {
+              const audit = await auditProspectWebsite(orch, prospect.website, {
+                timeoutMs: 3500,
+              });
+              items.push({ prospect, audit });
+            }
+            items.sort((a, b) => b.audit.fitScore - a.audit.fitScore);
+            return { report, items, usedSandboxFallback: false };
+          }
+        } catch (err) {
+          // Graceful browser-sandbox fallback if live OSM Overpass is unreachable or CORS-restricted
+          const reason = err instanceof Error ? err.message : String(err);
+          const now = new Date().toISOString();
+          const samples: Array<{
+            name: string;
+            locality: string;
+            phone: string;
+            website: string | null;
+            fitScore: number;
+            hasHttps: boolean;
+            hasMobileViewport: boolean;
+            hasWhatsAppOrBookingCta: boolean;
+            painPointHook: string;
+          }> = [
+            {
+              name: `${city.split(',')[0].trim()} Prime ${capCat} Care`,
+              locality: `Main Road, ${city}`,
+              phone: '+91 98220 41102',
+              website: null,
+              fitScore: 85,
+              hasHttps: false,
+              hasMobileViewport: false,
+              hasWhatsAppOrBookingCta: false,
+              painPointHook:
+                'No website found on listing — losing local mobile customers before they can book.',
+            },
+            {
+              name: `Arogya ${capCat} Studio`,
+              locality: `Sector 24, ${city}`,
+              phone: '+91 98231 55219',
+              website: `http://arogya-${category.toLowerCase().replace(/[^a-z0-9]/g, '')}.example.in`,
+              fitScore: 95,
+              hasHttps: false,
+              hasMobileViewport: false,
+              hasWhatsAppOrBookingCta: false,
+              painPointHook:
+                'Website runs without HTTPS and lacks mobile viewport layout and has no instant WhatsApp or booking CTA — adding a fast mobile + WhatsApp booking flow removes friction.',
+            },
+            {
+              name: `Urban ${capCat} Hub`,
+              locality: `Station Chowk, ${city}`,
+              phone: '+91 97654 30218',
+              website: `https://urban-${category.toLowerCase().replace(/[^a-z0-9]/g, '')}.example.in`,
+              fitScore: 75,
+              hasHttps: true,
+              hasMobileViewport: true,
+              hasWhatsAppOrBookingCta: false,
+              painPointHook:
+                'Website has no instant WhatsApp or booking CTA — adding a fast mobile + WhatsApp booking flow removes friction.',
+            },
+          ];
+
+          const discovered: DiscoveredProspect[] = samples.map((s) => ({
+            name: s.name,
+            category,
+            address: s.locality,
+            phone: s.phone,
+            website: s.website,
+            email: null,
+            lat: null,
+            lon: null,
+            googleMapsUrl: buildGoogleMapsUrl(s.name, s.locality),
+            source: 'openstreetmap',
+            trustLevel: 'EXTERNAL_UNTRUSTED',
+          }));
+
+          const items: AuditedProspectItem[] = samples.map((s, idx) => ({
+            prospect: discovered[idx],
+            audit: {
+              url: s.website,
+              reachable: Boolean(s.website),
+              ssrfBlocked: false,
+              ssrfReason: null,
+              hasWebsite: Boolean(s.website),
+              hasHttps: s.hasHttps,
+              hasMobileViewport: s.hasMobileViewport,
+              hasWhatsAppOrBookingCta: s.hasWhatsAppOrBookingCta,
+              publicEmail: null,
+              publicPhone: s.phone,
+              fitScore: s.fitScore,
+              qualifiedForOwnerQueue: s.fitScore >= 70,
+              painPointHook: s.painPointHook,
+              injectionsStripped: 0,
+              bytesRead: 0,
+              trustLevel: 'EXTERNAL_UNTRUSTED',
+              auditedAt: now,
+            },
+          }));
+
+          items.sort((a, b) => b.audit.fitScore - a.audit.fitScore);
+
+          await orch.appendAudit({
+            actorId: 'sales-prospector',
+            eventType: 'PROSPECT_DISCOVERED',
+            targetId: `${city}:${category}`,
+            outcome: 'ALLOW',
+            details: `Raghav (Prospector) generated ${items.length} sandbox preview ${category} prospects in ${city} after live OSM error (${reason.slice(0, 80)}).`,
+          });
+
+          return {
+            report: {
+              city,
+              category,
+              sourceUsed: 'openstreetmap',
+              discovered,
+              skippedDuplicates: 0,
+              skippedOptOut: 0,
+              trustLevel: 'EXTERNAL_UNTRUSTED',
+              fetchedAt: now,
+            },
+            items,
+            usedSandboxFallback: true,
+            fallbackReason: reason,
+          };
+        }
+
+        // Empty live OSM result fallback
+        const now = new Date().toISOString();
+        return {
+          report: {
+            city,
+            category,
+            sourceUsed: 'openstreetmap',
+            discovered: [],
+            skippedDuplicates: 0,
+            skippedOptOut: 0,
+            trustLevel: 'EXTERNAL_UNTRUSTED',
+            fetchedAt: now,
+          },
+          items: [],
+          usedSandboxFallback: false,
+        };
+      });
+    },
+    [withAction, sandboxEnvMap],
+  );
+
+  const saveCompanyBrainEntry = useCallback(
+    async (input: {
+      id?: string;
+      category: CompanyBrainCategory;
+      title: string;
+      content: string;
+    }): Promise<CompanyBrainEntry | null> => {
+      return withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          throw new Error(
+            'Use `node cli.mjs brain set <category> <title> <content>` on Termux Kernel, or switch to Sandbox mode.',
+          );
+        }
+        return setCompanyBrainEntry(orchestratorRef.current!, input);
+      });
+    },
+    [withAction],
+  );
+
   const resetWorkspace = useCallback(async () => {
     if (kernelConfigRef.current.mode === 'termux_kernel') {
       setError('Workspace reset is disabled while connected to a live Termux Kernel.');
@@ -1291,6 +1514,8 @@ export function useCorpOS(): CorpOSController {
     discoverAgencyDeal,
     runAgencyDealAction,
     processAgencyClientReply,
+    discoverProspects,
+    saveCompanyBrainEntry,
     verifyAuditNow,
     simulateAuditTamperToggle,
     testSelfVerificationBlock,

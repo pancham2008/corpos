@@ -113,6 +113,12 @@ import {
   OFFICE_ZONES,
 } from '../src/core/virtualOffice.ts';
 import {
+  buildDesk3DLayout,
+  deriveScrumState3D,
+  OFFICE_ZONES_3D,
+  SCRUM_TABLE_3D,
+} from '../src/core/virtualOffice3d.ts';
+import {
   getConnectionSnapshots,
   syncConnectionsToStorage,
   testIntegrationHealth,
@@ -6413,4 +6419,77 @@ test('76. Monday CEO Revenue Digest (Naina -> Aarav), CLI agency commands & Clou
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('77. 3D Virtual Office spatial layout maps all 34 agents across 6 zones without desk collisions and gathers Scrum team around Round Conference Table', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    const state = storage.getState();
+
+    // 1. All 6 zones and all 34 agents (including Raghav & Kavya) have deterministic 3D desk poses
+    assert.equal(OFFICE_ZONES_3D.length, 6);
+    const layout = buildDesk3DLayout();
+    const poseList = Object.values(layout);
+    assert.equal(poseList.length, 34, 'All 34 agents must have 3D desk coordinates');
+    assert.ok(layout['sales-prospector'], 'Raghav (sales-prospector) must have a 3D desk');
+    assert.ok(layout['sales-auditor'], 'Kavya (sales-auditor) must have a 3D desk');
+    assert.equal(layout['sales-prospector'].zoneId, 'sales_growth');
+    assert.equal(layout['sales-auditor'].zoneId, 'sales_growth');
+
+    // 2. Pairwise desk spacing check: zero overlapping desks (min distance >= 1.5m)
+    for (let i = 0; i < poseList.length; i += 1) {
+      for (let j = i + 1; j < poseList.length; j += 1) {
+        const dx = poseList[i].x - poseList[j].x;
+        const dz = poseList[i].z - poseList[j].z;
+        const dist = Math.hypot(dx, dz);
+        assert.ok(
+          dist >= 1.5,
+          `Desks ${poseList[i].agentId} and ${poseList[j].agentId} collided (dist=${dist.toFixed(2)}m)`,
+        );
+      }
+    }
+
+    // 3. Idle state -> Scrum inactive; active deal -> gathers core Scrum team around SCRUM_TABLE_3D
+    const presencesIdle = buildVirtualOfficePresences(state);
+    const scrumIdle = deriveScrumState3D(state, presencesIdle, false);
+    assert.equal(scrumIdle.active, false);
+    assert.equal(scrumIdle.participantIds.length, 0);
+
+    // Discover a live Agency Deal so Scrum table activates
+    await discoverAgencyLead(orch, {
+      niche: 'Dental Clinic Website + WhatsApp Booking',
+      clientName: 'SmileCare Dental Pune',
+      contactName: 'Dr. Kulkarni',
+      contactEmail: 'dr.kulkarni@smilecarepune.in',
+      amountInr: 18000,
+    });
+
+    const activeState = storage.getState();
+    const presencesActive = buildVirtualOfficePresences(activeState);
+    const scrumActive = deriveScrumState3D(activeState, presencesActive, false);
+    assert.equal(scrumActive.active, true);
+    assert.ok(scrumActive.participantIds.includes('exec-ceo'));
+    assert.ok(scrumActive.participantIds.includes('sales-prospector'));
+    assert.ok(scrumActive.participantIds.includes('sales-auditor'));
+    assert.ok(scrumActive.participantIds.includes('sales-copywriter'));
+
+    // Every Scrum seat lies precisely on SCRUM_TABLE_3D.seatRadius around the round table
+    for (const id of scrumActive.participantIds) {
+      const seat = scrumActive.seats[id];
+      assert.ok(seat, `Missing Scrum seat for ${id}`);
+      const radialDist = Math.hypot(
+        seat.x - SCRUM_TABLE_3D.cx,
+        seat.z - SCRUM_TABLE_3D.cz,
+      );
+      assert.ok(
+        Math.abs(radialDist - SCRUM_TABLE_3D.seatRadius) < 0.05,
+        `Seat for ${id} expected radius ${SCRUM_TABLE_3D.seatRadius}, got ${radialDist}`,
+      );
+    }
+  } finally {
+    storage.close();
+  }
+});
+
 

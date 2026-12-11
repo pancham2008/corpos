@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   History,
   Lock,
+  MessageCircle,
   Pause,
   Play,
   RotateCcw,
@@ -24,6 +25,7 @@ import {
   getZoneForAgentId,
   type AgentOfficePresence,
 } from '../core/virtualOffice.ts';
+import { buildWaMeLink } from '../integrations/whatsapp.ts';
 
 interface AgentDeskDrawerProps {
   presence: AgentOfficePresence | null;
@@ -516,6 +518,29 @@ export function AgentDeskDrawer({
                       </button>
                     </div>
                   ) : null}
+                  {/* 1-Click WhatsApp Outreach Link */}
+                  {(() => {
+                    const waText = `Hi ${presence.pendingDeal.contactName || 'there'}, quick note regarding ${presence.pendingDeal.clientName} — we prepared a lightweight ${presence.pendingDeal.niche} preview for you.`;
+                    const phoneMatch = `${presence.pendingDeal.requirementsText || ''} ${presence.pendingDeal.outreachBody || ''}`.match(
+                      /(?:\+?\d[\d\s-]{7,16}\d)/,
+                    );
+                    const waUrl =
+                      buildWaMeLink(phoneMatch?.[0], waText) ||
+                      `https://wa.me/?text=${encodeURIComponent(waText)}`;
+                    return (
+                      <div className="pt-1">
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          <span>Send on WhatsApp (1-Click)</span>
+                        </a>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </section>

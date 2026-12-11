@@ -1,19 +1,32 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  BookOpen,
   Briefcase,
+  Building2,
+  Compass,
   FileText,
   Plus,
   Send,
   ShieldCheck,
 } from 'lucide-react';
 import type {
+  AgencyActionResult,
   AgencyWorkflowReport,
+  CompanyBrainCategory,
+  CompanyBrainEntry,
   InvoiceRecord,
   MediaWorkflowReport,
   PersistedCorpState,
 } from '../core/types.ts';
+import type { DiscoverAgencyLeadInput } from '../business/agencyPipeline.ts';
 import { BusinessStudiosPanel } from './BusinessStudiosPanel.tsx';
+import { CollapsibleSection, QuickJumpBar } from './CollapsibleSection.tsx';
+import { CompanyBrainPanel } from './CompanyBrainPanel.tsx';
+import {
+  ProspectFinderPanel,
+  type ProspectDiscoveryBatch,
+} from './ProspectFinderPanel.tsx';
 
 interface GrowthCrmViewProps {
   state: PersistedCorpState;
@@ -51,6 +64,19 @@ interface GrowthCrmViewProps {
     topic: string;
     campaign?: string;
   }) => Promise<MediaWorkflowReport | null>;
+  onDiscoverProspects: (input: {
+    city: string;
+    category: string;
+  }) => Promise<ProspectDiscoveryBatch | null>;
+  onSaveBrainEntry: (input: {
+    id?: string;
+    category: CompanyBrainCategory;
+    title: string;
+    content: string;
+  }) => Promise<CompanyBrainEntry | null>;
+  onDiscoverAgencyDeal: (
+    input: DiscoverAgencyLeadInput,
+  ) => Promise<AgencyActionResult | null>;
   onGoToApprovals: () => void;
   onGoToObjectives: () => void;
 }
@@ -80,6 +106,9 @@ export const GrowthCrmView: React.FC<GrowthCrmViewProps> = ({
   onRunAgencyWorkflow,
   onCreateInvoiceDraft,
   onRunMediaWorkflow,
+  onDiscoverProspects,
+  onSaveBrainEntry,
+  onDiscoverAgencyDeal,
   onGoToApprovals,
   onGoToObjectives,
 }) => {
@@ -95,6 +124,26 @@ export const GrowthCrmView: React.FC<GrowthCrmViewProps> = ({
   const [keywords, setKeywords] = useState('');
 
   const [notice, setNotice] = useState<string | null>(null);
+  const [activeJump, setActiveJump] = useState<string>('growth-prospects');
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    'growth-prospects': true,
+    'growth-brain': true,
+    'growth-studios': false,
+    'growth-crm': false,
+    'growth-content': false,
+  });
+
+  const handleJump = (sectionId: string) => {
+    setActiveJump(sectionId);
+    if (sectionId in openSections && !openSections[sectionId]) {
+      setOpenSections((prev) => ({ ...prev, [sectionId]: true }));
+    }
+    requestAnimationFrame(() => {
+      document
+        .getElementById(sectionId)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
 
   const pendingExternalApprovals = state.approvals.filter(
     (a) => a.status === 'PENDING' && a.riskCategory === 'EXTERNAL_COMMS',
@@ -165,10 +214,32 @@ export const GrowthCrmView: React.FC<GrowthCrmViewProps> = ({
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
+      {/* Sticky Quick-Jump Bar */}
+      <QuickJumpBar
+        ariaLabel="Growth and CRM section quick jump"
+        activeId={activeJump}
+        onSelect={handleJump}
+        items={[
+          { id: 'growth-prospects', label: 'Prospect Finder' },
+          {
+            id: 'growth-brain',
+            label: 'Company Brain',
+            count: (state.companyBrain || []).length,
+          },
+          { id: 'growth-studios', label: 'Studios' },
+          { id: 'growth-crm', label: 'CRM Leads', count: state.crmLeads.length },
+          {
+            id: 'growth-content',
+            label: 'Content',
+            count: state.contentCalendar.length,
+          },
+        ]}
+      />
+
       {/* KPI Summary Strip */}
       <section aria-label="Growth and CRM Summary">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
           <div className="rounded-xl border border-slate-800 bg-[#0F1624] p-5">
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Local CRM Pipeline</span>
@@ -270,34 +341,90 @@ export const GrowthCrmView: React.FC<GrowthCrmViewProps> = ({
         </div>
       )}
 
+      {/* Part 3A: Map & Demand Prospect Finder Card (Raghav + Kavya) */}
+      <CollapsibleSection
+        id="growth-prospects"
+        testId="prospect-finder-section"
+        title="Map & Demand Prospect Finder"
+        subtitle="Raghav discovers local ₹0 OSM listings; Kavya scores 0–100 Fit & pain-point hooks."
+        summaryText="Raghav · Kavya · wa.me"
+        icon={<Compass className="h-4 w-4 text-sky-400" />}
+        open={openSections['growth-prospects']}
+        onToggle={(v) =>
+          setOpenSections((prev) => ({ ...prev, 'growth-prospects': v }))
+        }
+      >
+        <ProspectFinderPanel
+          busy={busy}
+          emergencyStopped={state.company.emergencyStopped}
+          onDiscoverProspects={onDiscoverProspects}
+          onDiscoverAgencyDeal={onDiscoverAgencyDeal}
+          onAddLead={onAddLead}
+          onNotice={setNotice}
+        />
+      </CollapsibleSection>
+
+      {/* Part 3A: Company Brain Editor Card (Harsh CDO) */}
+      <CollapsibleSection
+        id="growth-brain"
+        testId="company-brain-section"
+        title="Company Brain (Services, Pricing & Tone)"
+        subtitle="Single source of truth synced into Meera, Kabir, Rohan & Nikhil workflows."
+        summaryText={`${(state.companyBrain || []).length} entries`}
+        icon={<BookOpen className="h-4 w-4 text-emerald-400" />}
+        open={openSections['growth-brain']}
+        onToggle={(v) =>
+          setOpenSections((prev) => ({ ...prev, 'growth-brain': v }))
+        }
+      >
+        <CompanyBrainPanel
+          entries={state.companyBrain || []}
+          busy={busy}
+          emergencyStopped={state.company.emergencyStopped}
+          onSaveEntry={onSaveBrainEntry}
+          onNotice={setNotice}
+        />
+      </CollapsibleSection>
+
       {/* Business Studios: Agency / Indie / Media */}
-      <BusinessStudiosPanel
-        state={state}
-        busy={busy}
-        onRunAgencyWorkflow={onRunAgencyWorkflow}
-        onCreateInvoiceDraft={onCreateInvoiceDraft}
-        onRunMediaWorkflow={onRunMediaWorkflow}
-        onGoToObjectives={onGoToObjectives}
-        onNotice={setNotice}
-      />
+      <CollapsibleSection
+        id="growth-studios"
+        title="Business Studios (Agency · Indie · Media)"
+        subtitle="Run deterministic Agency quotes, INR invoice drafts, and Media plans."
+        summaryText={`${state.invoices.length} invoices`}
+        icon={<Building2 className="h-4 w-4 text-sky-400" />}
+        open={openSections['growth-studios']}
+        onToggle={(v) =>
+          setOpenSections((prev) => ({ ...prev, 'growth-studios': v }))
+        }
+      >
+        <BusinessStudiosPanel
+          state={state}
+          busy={busy}
+          onRunAgencyWorkflow={onRunAgencyWorkflow}
+          onCreateInvoiceDraft={onCreateInvoiceDraft}
+          onRunMediaWorkflow={onRunMediaWorkflow}
+          onGoToObjectives={onGoToObjectives}
+          onNotice={setNotice}
+        />
+      </CollapsibleSection>
 
       {/* Local CRM Pipeline (Sales Department) */}
-      <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Briefcase className="h-4 w-4 text-sky-400" />
-            <h2 className="text-base font-semibold text-slate-100">
-              Local CRM Pipeline
-            </h2>
-          </div>
-          <span className="font-mono text-xs text-slate-400">
-            Table: crm_leads · Owner-gated EXTERNAL_COMMS
-          </span>
-        </div>
+      <CollapsibleSection
+        id="growth-crm"
+        title="Local CRM Pipeline"
+        subtitle="Table: crm_leads · Owner-gated EXTERNAL_COMMS with consent enforcement."
+        summaryText={`${state.crmLeads.length} leads · ${approvedLeads} approved`}
+        icon={<Briefcase className="h-4 w-4 text-sky-400" />}
+        open={openSections['growth-crm']}
+        onToggle={(v) =>
+          setOpenSections((prev) => ({ ...prev, 'growth-crm': v }))
+        }
+      >
 
         <form
           onSubmit={handleCreateLead}
-          className="mt-5 grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#090D16] p-4 sm:grid-cols-12"
+          className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#090D16] p-4 sm:grid-cols-12"
         >
           <div className="sm:col-span-3">
             <label
@@ -483,25 +610,24 @@ export const GrowthCrmView: React.FC<GrowthCrmViewProps> = ({
             </tbody>
           </table>
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* Marketing Content Calendar */}
-      <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <FileText className="h-4 w-4 text-sky-400" />
-            <h2 className="text-base font-semibold text-slate-100">
-              Marketing Content Calendar
-            </h2>
-          </div>
-          <span className="font-mono text-xs text-slate-400">
-            Table: content_calendar · SEO & Copywriter drafts
-          </span>
-        </div>
+      <CollapsibleSection
+        id="growth-content"
+        title="Marketing Content Calendar"
+        subtitle="Table: content_calendar · SEO & Copywriter drafts gated before publishing."
+        summaryText={`${state.contentCalendar.length} drafts · ${approvedContent} approved`}
+        icon={<FileText className="h-4 w-4 text-sky-400" />}
+        open={openSections['growth-content']}
+        onToggle={(v) =>
+          setOpenSections((prev) => ({ ...prev, 'growth-content': v }))
+        }
+      >
 
         <form
           onSubmit={handleCreateDraft}
-          className="mt-5 grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#090D16] p-4 sm:grid-cols-12"
+          className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#090D16] p-4 sm:grid-cols-12"
         >
           <div className="sm:col-span-3">
             <label
@@ -653,7 +779,7 @@ export const GrowthCrmView: React.FC<GrowthCrmViewProps> = ({
             );
           })}
         </div>
-      </section>
+      </CollapsibleSection>
     </div>
   );
 };

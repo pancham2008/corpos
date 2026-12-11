@@ -4,6 +4,7 @@ import {
   BarChart3,
   CheckCircle2,
   History,
+  Network,
   PauseCircle,
   PlayCircle,
   RotateCcw,
@@ -11,6 +12,7 @@ import {
   Search,
   ShieldBan,
   AlertTriangle,
+  Users,
 } from 'lucide-react';
 import { CORE_DEPARTMENTS } from '../core/registry.ts';
 import type {
@@ -21,6 +23,7 @@ import type {
   OperationalBiReport,
   PersistedCorpState,
 } from '../core/types.ts';
+import { CollapsibleSection, QuickJumpBar } from './CollapsibleSection.tsx';
 
 interface OrgAgentsViewProps {
   state: PersistedCorpState;
@@ -53,6 +56,24 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
     assessment: string;
     digestSha256: string;
   } | null>(null);
+  const [activeJump, setActiveJump] = useState<string>('org-chart');
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    'org-chart': true,
+    'org-bi-legal': false,
+    'org-directory': false,
+  });
+
+  const handleJump = (sectionId: string) => {
+    setActiveJump(sectionId);
+    if (sectionId in openSections && !openSections[sectionId]) {
+      setOpenSections((prev) => ({ ...prev, [sectionId]: true }));
+    }
+    requestAnimationFrame(() => {
+      document
+        .getElementById(sectionId)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
 
   const metricsByAgent = useMemo(() => {
     const map: Record<
@@ -130,9 +151,9 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
   const handleRunLegalCheck = async () => {
     const res = await onRunLegalSampleAudit({
       agentId: 'legal-manager',
-      topic: 'CorpOS v3.0.0 Dependency & Governance Review',
+      topic: 'CorpOS v4.2.0 Dependency & Governance Review',
       findingsSummary:
-        'Reviewed runtime package manifest across all 12 departments (React, Vite, Tailwind, Lucide, Motion — all MIT/Apache permissive), zero paid third-party SDKs, strict loopback control server.',
+        'Reviewed runtime package manifest across all 12 departments (React, Vite, Tailwind, Lucide, Three.js — all MIT/Apache permissive), zero paid third-party SDKs, strict loopback control server.',
     });
     if (res) setLegalResult(res);
   };
@@ -144,27 +165,29 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
   };
 
   return (
-    <div className="space-y-8">
-      {/* Visual 3-Tier Org Chart (12 Departments / 32 Agents) */}
-      <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-slate-100">
-              3-Tier Autonomous Organization Chart
-            </h2>
-            <p className="mt-1 text-sm text-slate-400">
-              {CORE_DEPARTMENTS.length} Departments · {state.agents.length} A2A
-              v1.0 Agents with SHA-256 signed Capability Manifests. Click any
-              agent to inspect prompt revisions.
-            </p>
-          </div>
-          <span className="font-mono text-xs text-slate-400">
-            Tier 1 Executive ({tier1.length}) → Tier 2 Leads ({tier2.length}) →
-            Tier 3 Specialists ({tier3.length})
-          </span>
-        </div>
+    <div className="space-y-6">
+      <QuickJumpBar
+        ariaLabel="Organization section quick jump"
+        activeId={activeJump}
+        onSelect={handleJump}
+        items={[
+          { id: 'org-chart', label: 'Org Chart', count: state.agents.length },
+          { id: 'org-bi-legal', label: 'BI & Legal' },
+          { id: 'org-directory', label: `${state.agents.length}-Agent Table`, count: state.agents.length },
+        ]}
+      />
 
-        <div className="mt-6 space-y-5">
+      {/* Visual 3-Tier Org Chart (12 Departments / 34 Agents) */}
+      <CollapsibleSection
+        id="org-chart"
+        title="3-Tier Autonomous Organization Chart"
+        subtitle={`${CORE_DEPARTMENTS.length} Departments · ${state.agents.length} A2A v1.0 Agents with SHA-256 signed Capability Manifests.`}
+        summaryText={`T1:${tier1.length} · T2:${tier2.length} · T3:${tier3.length}`}
+        icon={<Network className="h-4 w-4 text-sky-400" />}
+        open={openSections['org-chart']}
+        onToggle={(v) => setOpenSections((prev) => ({ ...prev, 'org-chart': v }))}
+      >
+        <div className="space-y-5">
           {/* Tier 1 (Executive Leadership) */}
           <div className="flex flex-wrap justify-center gap-3">
             {tier1.map((agent) => (
@@ -172,7 +195,7 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
                 key={agent.id}
                 type="button"
                 onClick={() => setInspectAgentId(agent.id)}
-                className="w-full max-w-sm rounded-lg border border-sky-500/40 bg-[#090D16] p-4 text-left hover:border-sky-400"
+                className="w-full max-w-sm rounded-lg border border-sky-500/40 bg-[#090D16] p-3.5 text-left hover:border-sky-400"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-semibold text-slate-100">
@@ -187,29 +210,29 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
             ))}
           </div>
 
-          <div className="mx-auto h-4 w-px bg-slate-700" aria-hidden="true" />
+          <div className="mx-auto h-3 w-px bg-slate-700" aria-hidden="true" />
 
-          {/* Tier 2 (7 Department Leads) */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Tier 2 (Department Leads) */}
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
             {tier2.map((agent) => (
               <button
                 key={agent.id}
                 type="button"
                 onClick={() => setInspectAgentId(agent.id)}
-                className="rounded-lg border border-slate-800 bg-[#090D16] p-3.5 text-left hover:border-slate-600"
+                className="rounded-lg border border-slate-800 bg-[#090D16] p-3 text-left hover:border-slate-600"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-semibold text-slate-100">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="truncate text-xs font-semibold text-slate-100 sm:text-sm">
                     {agent.name}
                   </span>
-                  <span className="shrink-0 text-xs">
+                  <span className="shrink-0 text-[11px]">
                     {renderStatusText(agent.status)}
                   </span>
                 </div>
-                <div className="mt-1 truncate text-xs text-slate-400">
-                  {agent.id} · {agent.departmentLabel}
+                <div className="mt-1 truncate text-[11px] text-slate-400">
+                  {agent.departmentLabel}
                 </div>
-                <div className="mt-2 font-mono text-[11px] tabular-nums text-slate-500">
+                <div className="mt-1.5 font-mono text-[10px] tabular-nums text-slate-500">
                   {agent.manifest.allowedTools.length} tools · cap{' '}
                   {agent.manifest.perTaskTokenCap.toLocaleString()}
                 </div>
@@ -217,32 +240,30 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
             ))}
           </div>
 
-          <div className="mx-auto h-4 w-px bg-slate-700" aria-hidden="true" />
+          <div className="mx-auto h-3 w-px bg-slate-700" aria-hidden="true" />
 
-          {/* Tier 3 (8 Specialists) */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Tier 3 (Specialists) */}
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
             {tier3.map((agent) => (
               <button
                 key={agent.id}
                 type="button"
                 onClick={() => setInspectAgentId(agent.id)}
-                className="rounded-lg border border-slate-800 bg-[#090D16] p-3.5 text-left hover:border-slate-600"
+                className="rounded-lg border border-slate-800 bg-[#090D16] p-3 text-left hover:border-slate-600"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-semibold text-slate-100">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="truncate text-xs font-semibold text-slate-100 sm:text-sm">
                     {agent.name}
                   </span>
-                  <span className="shrink-0 text-xs">
+                  <span className="shrink-0 text-[11px]">
                     {renderStatusText(agent.status)}
                   </span>
                 </div>
-                <div className="mt-1 truncate text-xs text-slate-400">
-                  {agent.id} · reports to {agent.managerId}
+                <div className="mt-1 truncate text-[11px] text-slate-400">
+                  {agent.id}
                 </div>
-                <div className="mt-2 font-mono text-[11px] tabular-nums text-slate-500">
-                  {agent.manifest.canVerifyOthers
-                    ? 'Independent Verifier · '
-                    : ''}
+                <div className="mt-1.5 font-mono text-[10px] tabular-nums text-slate-500">
+                  {agent.manifest.canVerifyOthers ? 'Verifier · ' : ''}
                   {agent.manifest.allowedTools.length} tools · v
                   {agent.activePromptVersion}
                 </div>
@@ -250,11 +271,20 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
             ))}
           </div>
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* Data & BI Operational Telemetry + Data Quality Audit + Legal Guardrail */}
       {biReport && dataQuality && (
-        <section
+        <CollapsibleSection
+          id="org-bi-legal"
+          title="Data BI Telemetry & Legal Guardrail"
+          subtitle="Per-department token consumption, data quality audit, and stamped legal checks."
+          summaryText={`${biReport.verificationRatePercent}% verified · ${dataQuality.healthy ? 'Healthy' : 'Attention'}`}
+          icon={<BarChart3 className="h-4 w-4 text-sky-400" />}
+          open={openSections['org-bi-legal']}
+          onToggle={(v) => setOpenSections((prev) => ({ ...prev, 'org-bi-legal': v }))}
+        >
+        <div
           aria-label="Data BI Telemetry and Legal Compliance"
           className="grid grid-cols-1 gap-6 lg:grid-cols-12"
         >
@@ -429,7 +459,8 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
               )}
             </div>
           </div>
-        </section>
+        </div>
+        </CollapsibleSection>
       )}
 
       {/* Prompt Version History & 1-Click Rollback Inspector */}
@@ -541,14 +572,24 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
         </section>
       )}
 
-      {/* 32-Agent Directory Table */}
-      <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
+      {/* 34-Agent Directory Table (Collapsed by default for crisp mobile scroll) */}
+      <CollapsibleSection
+        id="org-directory"
+        testId="org-agent-directory-section"
+        title={`Agent Directory & Governance Controls`}
+        subtitle="Full 34-agent RBAC matrix, token telemetry, prompt rollback, and pause/quarantine controls."
+        summaryText={`${filteredAgents.length}/${state.agents.length} shown`}
+        icon={<Users className="h-4 w-4 text-sky-400" />}
+        open={openSections['org-directory']}
+        onToggle={(v) =>
+          setOpenSections((prev) => ({ ...prev, 'org-directory': v }))
+        }
+      >
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-semibold text-slate-100">
-              Agent Directory & Governance Controls ({filteredAgents.length}/
-              {state.agents.length})
-            </h2>
+            <span className="font-mono text-xs text-slate-400">
+              Showing {filteredAgents.length} of {state.agents.length} agents
+            </span>
             <div className="relative w-full sm:w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
               <input
@@ -698,7 +739,7 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
             </tbody>
           </table>
         </div>
-      </section>
+      </CollapsibleSection>
     </div>
   );
 };
