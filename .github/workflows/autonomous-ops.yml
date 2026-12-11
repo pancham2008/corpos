@@ -31,6 +31,12 @@ jobs:
       - name: Initialize Local CorpOS SQLite State
         run: node cli.mjs init --provider deterministic_offline
 
+      - name: Run Watchdog & Self-Recovery Sweep
+        run: node cli.mjs watchdog --provider deterministic_offline
+
+      - name: Run Proactive AI CEO Discovery Cycle
+        run: node cli.mjs discover --provider deterministic_offline
+
       - name: Run Autonomous Operations Tick
         run: node cli.mjs tick --provider deterministic_offline
 

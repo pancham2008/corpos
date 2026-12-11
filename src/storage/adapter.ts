@@ -28,6 +28,7 @@ import type {
   ProviderId,
   QuotaRecord,
   ScheduledJob,
+  SystemHeartbeat,
   Task,
   ToolExecutionRecord,
 } from '../core/types.ts';
@@ -727,6 +728,7 @@ export async function createBootstrapState(
     integrations,
     deadLetterQueue: [],
     toolExecutions: [],
+    systemHeartbeats: [],
     auditLog: [initAudit],
   };
 }
@@ -754,6 +756,7 @@ export interface StorageAdapter {
   upsertIntegration(integration: IntegrationRecord): Promise<void>;
   upsertDlqItem(item: DeadLetterItem): Promise<void>;
   appendToolExecution(exec: ToolExecutionRecord): Promise<void>;
+  appendHeartbeat(hb: SystemHeartbeat): Promise<void>;
   appendAudit(entry: AuditEntry): Promise<void>;
   reset(): Promise<PersistedCorpState>;
 }
@@ -902,6 +905,10 @@ export class InMemoryStorageAdapter implements StorageAdapter {
 
   async appendToolExecution(exec: ToolExecutionRecord): Promise<void> {
     this.getState().toolExecutions.unshift(exec);
+  }
+
+  async appendHeartbeat(hb: SystemHeartbeat): Promise<void> {
+    this.getState().systemHeartbeats.unshift(hb);
   }
 
   async appendAudit(entry: AuditEntry): Promise<void> {

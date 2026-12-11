@@ -408,7 +408,10 @@ export type AuditEventType =
   | 'RESEARCH_FETCH'
   | 'CODE_PATCH_COMMITTED'
   | 'RECOVERY_ROLLBACK'
-  | 'GITHUB_PR_CREATED';
+  | 'GITHUB_PR_CREATED'
+  | 'CEO_DISCOVERY'
+  | 'WATCHDOG_RECOVERY'
+  | 'HEARTBEAT_RECORDED';
 
 export interface AuditEntry {
   seq: number;
@@ -691,6 +694,7 @@ export interface PersistedCorpState {
   integrations: IntegrationRecord[];
   deadLetterQueue: DeadLetterItem[];
   toolExecutions: ToolExecutionRecord[];
+  systemHeartbeats: SystemHeartbeat[];
   auditLog: AuditEntry[];
 }
 
@@ -798,4 +802,87 @@ export interface GitHubPullRequestSummary {
   receiptSha256: string;
   createdAt: string;
 }
+
+// ============================================================================
+// Stage 4C: Proactive AI CEO Discovery, Watchdog & Heartbeats
+// ============================================================================
+
+export type SystemHeartbeatStatus = 'HEALTHY' | 'DEGRADED' | 'HALTED';
+
+export interface SystemHeartbeat {
+  heartbeatId: string;
+  status: SystemHeartbeatStatus;
+  activeAgents: number;
+  stalledTasksRecovered: number;
+  dlqEscalated: number;
+  auditChainValid: boolean;
+  activeProvider: ProviderId;
+  details: string;
+  createdAt: string;
+}
+
+export type CeoSignalSource =
+  | 'unfinished_task'
+  | 'open_dlq'
+  | 'crm_lead'
+  | 'content_draft'
+  | 'security_dq_alert'
+  | 'quota_warning'
+  | 'github_issue'
+  | 'github_ci_failure';
+
+export interface CeoObservedFact {
+  source: CeoSignalSource;
+  refId: string;
+  severity: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  summary: string;
+  idempotencyKey: string;
+  proposedActionCategory: PolicyActionCategory;
+  targetDepartment: DepartmentId;
+  assignedAgentId: string;
+}
+
+export interface CeoPolicySkip {
+  source: CeoSignalSource;
+  refId: string;
+  idempotencyKey: string;
+  verdict: PolicyVerdict | 'MAX_TASKS_CAP' | 'DEDUPLICATED';
+  reason: string;
+}
+
+export interface CeoEscalation {
+  source: CeoSignalSource;
+  refId: string;
+  reason: string;
+  recommendedOwnerAction: string;
+}
+
+export interface CeoDiscoveryReport {
+  cycleId: string;
+  ranAt: string;
+  autonomyLevel: AutonomyLevel;
+  halted: boolean;
+  haltedReason?: 'EMERGENCY_KILL_SWITCH' | 'AUTONOMY_DISABLED_L0';
+  maxAutoTasks: number;
+  repoChecked: string | null;
+  observedFacts: CeoObservedFact[];
+  createdTasks: Task[];
+  skippedByPolicy: CeoPolicySkip[];
+  escalations: CeoEscalation[];
+  deduplicatedCount: number;
+}
+
+export interface WatchdogSweepReport {
+  sweepId: string;
+  ranAt: string;
+  stalledThresholdMs: number;
+  maxTaskRetries: number;
+  stalledDetected: number;
+  retriedTaskIds: string[];
+  dlqEscalatedTaskIds: string[];
+  dlqItemIds: string[];
+  auditChainValid: boolean;
+  heartbeat: SystemHeartbeat;
+}
+
 

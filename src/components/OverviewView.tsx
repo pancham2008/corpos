@@ -16,19 +16,26 @@ import type {
   AuditChainVerification,
   AutonomousTickResult,
   AutonomyLevel,
+  CeoDiscoveryReport,
   PersistedCorpState,
+  WatchdogSweepReport,
 } from '../core/types.ts';
 import type { KernelStatus } from '../hooks/useCorpOS.ts';
+import { ProactiveCeoWatchdogPanel } from './ProactiveCeoWatchdogPanel.tsx';
 
 interface OverviewViewProps {
   state: PersistedCorpState;
   chainStatus: AuditChainVerification;
   kernelStatus: KernelStatus;
   lastTickResult: AutonomousTickResult | null;
+  lastDiscoveryReport: CeoDiscoveryReport | null;
+  lastWatchdogReport: WatchdogSweepReport | null;
   busy: boolean;
   onSetAutonomy: (level: AutonomyLevel) => Promise<void>;
   onToggleKillSwitch: (reason?: string) => Promise<void>;
   onRunAutonomousTick: () => Promise<AutonomousTickResult | null>;
+  onRunCeoDiscovery: () => Promise<CeoDiscoveryReport | null>;
+  onRunWatchdogSweep: () => Promise<WatchdogSweepReport | null>;
   onToggleScheduledJob: (jobId: string, enabled: boolean) => Promise<void>;
   onOpenGatewayDrawer: () => void;
   onNavigate: (
@@ -50,10 +57,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   chainStatus,
   kernelStatus,
   lastTickResult,
+  lastDiscoveryReport,
+  lastWatchdogReport,
   busy,
   onSetAutonomy,
   onToggleKillSwitch,
   onRunAutonomousTick,
+  onRunCeoDiscovery,
+  onRunWatchdogSweep,
   onToggleScheduledJob,
   onOpenGatewayDrawer,
   onNavigate,
@@ -366,6 +377,18 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Proactive AI CEO Discovery, Watchdog Heartbeat & 24/7 Edge Ingress */}
+      <ProactiveCeoWatchdogPanel
+        state={state}
+        lastDiscoveryReport={lastDiscoveryReport}
+        lastWatchdogReport={lastWatchdogReport}
+        busy={busy}
+        onRunCeoDiscovery={onRunCeoDiscovery}
+        onRunWatchdogSweep={onRunWatchdogSweep}
+        onGoToTasks={() => onNavigate('objectives')}
+        onGoToSecurity={() => onNavigate('security')}
+      />
 
       {/* Autonomous Ops Scheduler & A2A v1.0 External Worker Bridge */}
       <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">

@@ -1,10 +1,10 @@
 /**
- * CorpOS v4.0.0-stage4b Termux Local Control Server (`node:http`).
+ * CorpOS v4.0.0-stage4c Termux Local Control Server (`node:http`).
  * - Strictly bound to 127.0.0.1 (never 0.0.0.0).
  * - Protects all `/api/*` endpoints with a constant-time verified Owner Bearer Token.
  * - Strict CORS allowlist (`http://localhost:*`, `http://127.0.0.1:*`, `https://praduman-supanekar.github.io`), never `*`.
  * - Exposes REST controls (Org, Objectives, Approvals, Meetings, CRM, Marketing, Autonomous Ops,
- *   Connection Center, L0–L5 Policies, DLQ, Live Cited Research, and GitHub Ops) + SSE stream.
+ *   Connection Center, L0–L5 Policies, DLQ, Live Cited Research, GitHub Ops, Proactive CEO & Watchdog) + SSE stream.
  */
 
 import http from 'node:http';
@@ -12,10 +12,12 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { computeOperationalBiReport, runDataQualityAudit } from '../core/analytics.ts';
 import { updatePolicyRule } from '../core/policyEngine.ts';
+import { runProactiveDiscoveryCycle } from '../core/proactiveCeo.ts';
 import { CORE_DEPARTMENTS } from '../core/registry.ts';
 import { runAutonomousTick, setScheduledJobEnabled } from '../core/scheduler.ts';
 import { evaluateOwaspMatrix, verifyAuditChain } from '../core/security.ts';
 import { ToolExecutionEngine } from '../core/toolEngine.ts';
+import { runWatchdogSweep } from '../core/watchdog.ts';
 import {
   getConnectionSnapshots,
   testAllIntegrations,
@@ -705,6 +707,52 @@ export function createLocalControlServer(options) {
           broadcast('state_updated', { kind: 'github_pr_created', repo: `${owner}/${repo}` });
         }
         sendJson(req, res, outcome.ok ? 200 : 400, outcome);
+        return;
+      }
+
+      // POST /api/ceo/discover
+      if (req.method === 'POST' && pathname === '/api/ceo/discover') {
+        const body = await readJsonBody(req);
+        const repo =
+          typeof body.repo === 'string' && body.repo.trim()
+            ? body.repo.trim()
+            : undefined;
+        const maxAutoTasks =
+          body.maxAutoTasks !== undefined ? Number(body.maxAutoTasks) : 5;
+        const report = await runProactiveDiscoveryCycle(orchestrator, {
+          repo,
+          maxAutoTasks,
+        });
+        broadcast('state_updated', {
+          kind: 'ceo_discovery',
+          cycleId: report.cycleId,
+          createdTasks: report.createdTasks.length,
+        });
+        sendJson(req, res, 200, { report });
+        return;
+      }
+
+      // POST /api/watchdog/sweep
+      if (req.method === 'POST' && pathname === '/api/watchdog/sweep') {
+        const body = await readJsonBody(req);
+        const stalledThresholdMs =
+          body.stalledThresholdMs !== undefined
+            ? Number(body.stalledThresholdMs)
+            : undefined;
+        const maxTaskRetries =
+          body.maxTaskRetries !== undefined
+            ? Number(body.maxTaskRetries)
+            : undefined;
+        const report = await runWatchdogSweep(orchestrator, {
+          stalledThresholdMs,
+          maxTaskRetries,
+        });
+        broadcast('state_updated', {
+          kind: 'watchdog_sweep',
+          sweepId: report.sweepId,
+          status: report.heartbeat.status,
+        });
+        sendJson(req, res, 200, { report });
         return;
       }
 

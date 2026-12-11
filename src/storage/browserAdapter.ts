@@ -29,6 +29,7 @@ import type {
   ProviderByokConfig,
   QuotaRecord,
   ScheduledJob,
+  SystemHeartbeat,
   Task,
   ToolExecutionRecord,
 } from '../core/types.ts';
@@ -208,6 +209,9 @@ export class BrowserStorageAdapter implements StorageAdapter {
           : [],
         toolExecutions: Array.isArray(candidate.toolExecutions)
           ? candidate.toolExecutions
+          : [],
+        systemHeartbeats: Array.isArray(candidate.systemHeartbeats)
+          ? candidate.systemHeartbeats
           : [],
       };
     };
@@ -397,6 +401,11 @@ export class BrowserStorageAdapter implements StorageAdapter {
 
   async appendToolExecution(exec: ToolExecutionRecord): Promise<void> {
     this.getState().toolExecutions.unshift(exec);
+    await this.persist();
+  }
+
+  async appendHeartbeat(hb: SystemHeartbeat): Promise<void> {
+    this.getState().systemHeartbeats.unshift(hb);
     await this.persist();
   }
 

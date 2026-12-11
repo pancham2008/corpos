@@ -318,6 +318,18 @@ CREATE TABLE IF NOT EXISTS tool_executions (
   created_at TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS system_heartbeats (
+  heartbeat_id TEXT PRIMARY KEY,
+  status TEXT NOT NULL CHECK(status IN ('HEALTHY','DEGRADED','HALTED')),
+  active_agents INTEGER NOT NULL,
+  stalled_tasks_recovered INTEGER NOT NULL,
+  dlq_escalated INTEGER NOT NULL,
+  audit_chain_valid INTEGER NOT NULL,
+  active_provider TEXT NOT NULL,
+  details TEXT NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+
 CREATE INDEX IF NOT EXISTS idx_tasks_queue_status ON tasks(status, department, updated_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_objective ON tasks(objective_id);
 CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status, created_at);
@@ -331,6 +343,7 @@ CREATE INDEX IF NOT EXISTS idx_policy_category ON policy_rules(action_category);
 CREATE INDEX IF NOT EXISTS idx_integrations_status ON integrations(status, category);
 CREATE INDEX IF NOT EXISTS idx_dlq_status ON dead_letter_queue(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_tool_exec_created ON tool_executions(action_category, created_at);
+CREATE INDEX IF NOT EXISTS idx_heartbeats_created ON system_heartbeats(created_at DESC);
 `;
 
 export class SqliteStorageAdapter {
@@ -839,6 +852,21 @@ export class SqliteStorageAdapter {
         createdAt: r.created_at,
       }));
 
+    const systemHeartbeats = this.db
+      .prepare('SELECT * FROM system_heartbeats ORDER BY created_at DESC LIMIT 100')
+      .all()
+      .map((r) => ({
+        heartbeatId: r.heartbeat_id,
+        status: r.status,
+        activeAgents: r.active_agents,
+        stalledTasksRecovered: r.stalled_tasks_recovered,
+        dlqEscalated: r.dlq_escalated,
+        auditChainValid: Boolean(r.audit_chain_valid),
+        activeProvider: r.active_provider,
+        details: r.details,
+        createdAt: r.created_at,
+      }));
+
     const auditLog = this.db
       .prepare('SELECT * FROM audit_log ORDER BY seq ASC')
       .all()
@@ -874,6 +902,7 @@ export class SqliteStorageAdapter {
       integrations,
       deadLetterQueue,
       toolExecutions,
+      systemHeartbeats,
       auditLog,
     };
   }
@@ -905,6 +934,7 @@ export class SqliteStorageAdapter {
     for (const integration of next.integrations || []) await this.upsertIntegration(integration);
     for (const dlq of next.deadLetterQueue || []) await this.upsertDlqItem(dlq);
     for (const exec of next.toolExecutions || []) await this.appendToolExecution(exec);
+    for (const hb of next.systemHeartbeats || []) await this.appendHeartbeat(hb);
     for (const aud of next.auditLog) await this.appendAudit(aud);
     this._cache = this._loadAllFromDb();
   }
@@ -1567,6 +1597,33 @@ export class SqliteStorageAdapter {
     }
   }
 
+  async appendHeartbeat(hb) {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO system_heartbeats (
+          heartbeat_id, status, active_agents, stalled_tasks_recovered,
+          dlq_escalated, audit_chain_valid, active_provider, details, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        hb.heartbeatId,
+        hb.status,
+        hb.activeAgents,
+        hb.stalledTasksRecovered,
+        hb.dlqEscalated,
+        hb.auditChainValid ? 1 : 0,
+        hb.activeProvider,
+        hb.details,
+        hb.createdAt,
+      );
+    if (
+      this._cache &&
+      !this._cache.systemHeartbeats.some((h) => h.heartbeatId === hb.heartbeatId)
+    ) {
+      this._cache.systemHeartbeats.unshift(hb);
+    }
+  }
+
   async appendAudit(entry) {
     this.db
       .prepare(
@@ -1676,6 +1733,7 @@ export class SqliteStorageAdapter {
       DELETE FROM integrations;
       DELETE FROM dead_letter_queue;
       DELETE FROM tool_executions;
+      DELETE FROM system_heartbeats;
       DELETE FROM audit_log;
       DELETE FROM agent_prompt_versions;
       DELETE FROM agents;

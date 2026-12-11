@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CorpOS v4.0.0-stage4b Termux ARM64 & Node.js 24 CLI (12 Departments, 29 Agents, L0–L5 Policy Engine).
+ * CorpOS v4.0.0-stage4c Termux ARM64 & Node.js 24 CLI (12 Departments, 29 Agents, L0–L5 Policy Engine).
  * Commands:
  *   corpos init
  *   corpos status
@@ -9,6 +9,8 @@
  *   corpos approve <approval_id> [note]
  *   corpos reject <approval_id> [note]
  *   corpos meeting [daily|executive] [--provider <name>]
+ *   corpos discover [--repo owner/repo] [--max-tasks 5]
+ *   corpos watchdog
  *   corpos tick [--provider <name>]
  *   corpos daemon [--interval-min 30] [--provider <name>]
  *   corpos connections [test [id]]
@@ -37,7 +39,9 @@ import {
 } from './src/core/gateway.ts';
 import { CorpOSOrchestrator } from './src/core/orchestrator.ts';
 import { BlackboardMeetingEngine } from './src/core/meetings.ts';
+import { runProactiveDiscoveryCycle } from './src/core/proactiveCeo.ts';
 import { runAutonomousTick } from './src/core/scheduler.ts';
+import { runWatchdogSweep } from './src/core/watchdog.ts';
 import { computeOperationalBiReport, runDataQualityAudit } from './src/core/analytics.ts';
 import { CORE_DEPARTMENTS } from './src/core/registry.ts';
 import { verifyAuditChain } from './src/core/security.ts';
@@ -69,7 +73,7 @@ function resolveDbPath(override) {
 }
 
 function printHelp() {
-  console.log(`CorpOS v4.0.0-stage4b CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 29 Agents, L0–L5 Policy Engine)
+  console.log(`CorpOS v4.0.0-stage4c CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 29 Agents, L0–L5 Policy Engine)
 Usage:
   node cli.mjs init
   node cli.mjs status
@@ -78,6 +82,8 @@ Usage:
   node cli.mjs approve <approval_id> [note]
   node cli.mjs reject <approval_id> [note]
   node cli.mjs meeting [daily|executive] [--provider <name>]
+  node cli.mjs discover [--repo owner/repo] [--max-tasks 5]
+  node cli.mjs watchdog
   node cli.mjs tick [--provider <name>]
   node cli.mjs daemon [--interval-min 30] [--provider <name>]
   node cli.mjs connections
@@ -284,7 +290,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       await syncConnectionsToStorage(storage, env);
       const state = storage.getState();
       const pragmas = storage.getPragmas();
-      console.log(`CorpOS v4.0.0-stage4b initialized at ${dbPath}`);
+      console.log(`CorpOS v4.0.0-stage4c initialized at ${dbPath}`);
       console.log(
         `SQLite: journal_mode=${pragmas.journal_mode}, foreign_keys=${pragmas.foreign_keys}, busy_timeout=${pragmas.busy_timeout}ms`,
       );
@@ -305,7 +311,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       const bi = computeOperationalBiReport(state);
       const dq = runDataQualityAudit(state);
       const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
-      console.log(`=== CorpOS v4.0.0-stage4b Status ===`);
+      console.log(`=== CorpOS v4.0.0-stage4c Status ===`);
       console.log(`Company:           ${state.company.companyName}`);
       console.log(`Autonomy Level:    L${state.company.autonomyLevel} (L0–L5 Policy-Bounded)`);
       console.log(`Kill Switch:       ${state.company.emergencyStopped ? 'ENGAGED (HALTED)' : 'DISENGAGED (NOMINAL)'}`);
@@ -698,6 +704,59 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       return;
     }
 
+    if (cmd === 'discover') {
+      let repo = undefined;
+      let maxAutoTasks = 5;
+      for (let i = 0; i < positionalArgs.length; i += 1) {
+        const arg = positionalArgs[i];
+        if (arg === '--repo' && positionalArgs[i + 1]) {
+          repo = positionalArgs[i + 1];
+          i += 1;
+        } else if (arg.startsWith('--repo=')) {
+          repo = arg.slice('--repo='.length);
+        } else if (arg === '--max-tasks' && positionalArgs[i + 1]) {
+          maxAutoTasks = Number(positionalArgs[i + 1]) || 5;
+          i += 1;
+        } else if (arg.startsWith('--max-tasks=')) {
+          maxAutoTasks = Number(arg.slice('--max-tasks='.length)) || 5;
+        }
+      }
+      const report = await runProactiveDiscoveryCycle(orchestrator, {
+        repo,
+        maxAutoTasks,
+        env,
+        fetchImpl,
+      });
+      console.log(`=== CorpOS v4.0.0-stage4c Proactive CEO Discovery (${report.cycleId}) ===`);
+      console.log(`Autonomy Level:   L${report.autonomyLevel} | Max Auto Tasks: ${report.maxAutoTasks}`);
+      if (report.halted) {
+        console.log(`Status:           HALTED (${report.haltedReason})`);
+        return;
+      }
+      console.log(
+        `Observed Facts:   ${report.observedFacts.length} | Created Tasks: ${report.createdTasks.length} | Skipped: ${report.skippedByPolicy.length} | Escalations: ${report.escalations.length}`,
+      );
+      for (const t of report.createdTasks) {
+        console.log(`  + [${t.department}] ${t.title} (${t.idempotencyKey})`);
+      }
+      for (const sk of report.skippedByPolicy) {
+        console.log(`  ~ [${sk.verdict}] ${sk.source}:${sk.refId} — ${sk.reason}`);
+      }
+      return;
+    }
+
+    if (cmd === 'watchdog') {
+      const sweep = await runWatchdogSweep(orchestrator);
+      console.log(`=== CorpOS v4.0.0-stage4c Watchdog Sweep (${sweep.sweepId}) ===`);
+      console.log(`Heartbeat Status: ${sweep.heartbeat.status} (${sweep.heartbeat.heartbeatId})`);
+      console.log(`Audit Chain:      ${sweep.auditChainValid ? 'VALID' : 'TAMPERED'}`);
+      console.log(
+        `Stalled Tasks:    ${sweep.stalledDetected} detected | ${sweep.retriedTaskIds.length} retried | ${sweep.dlqEscalatedTaskIds.length} escalated to DLQ`,
+      );
+      console.log(`Details:          ${sweep.heartbeat.details}`);
+      return;
+    }
+
     if (cmd === 'approvals') {
       const pending = storage
         .getState()
@@ -813,7 +872,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       });
       const info = await controlServer.start();
       keepOpenForLongRunning = true;
-      console.log(`=== CorpOS v4.0.0-stage4b Local Control Server ===`);
+      console.log(`=== CorpOS v4.0.0-stage4c Local Control Server ===`);
       console.log(`Listening:    http://${info.host}:${info.port}`);
       console.log(`Owner Token:  ${info.ownerToken}`);
       console.log(`Provider:     ${gateway.getPrimaryProvider()}`);

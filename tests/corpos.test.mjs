@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.0.0-stage4b Automated Security & Architecture Test Suite (45 Tests)
+ * CorpOS v4.0.0-stage4c Automated Security & Architecture Test Suite (52 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -90,6 +90,12 @@ import {
   listRepoIssues,
   verifyEngineeringReceipt,
 } from '../src/integrations/githubClient.ts';
+import { runProactiveDiscoveryCycle } from '../src/core/proactiveCeo.ts';
+import { runWatchdogSweep } from '../src/core/watchdog.ts';
+import {
+  computeHmacSha256Hex,
+  handleEdgeRequest,
+} from '../edge/cloudflare-worker.js';
 import { runCli } from '../cli.mjs';
 
 function makeTempDbPath(label) {
@@ -3160,7 +3166,7 @@ test('45. End-to-end CLI (`cli.mjs research`, `cli.mjs github`) and Stage 4B Loc
       encoding: 'utf8',
     });
     assert.equal(initCli.status, 0, initCli.stderr);
-    assert.match(initCli.stdout, /v4\.0\.0-stage4b/);
+    assert.match(initCli.stdout, /v4\.0\.0-stage4/);
 
     // Tavily without CORPOS_TAVILY_KEY fails gracefully with 0 fabricated URLs and zero network calls
     const tavilyOfflineCli = spawnSync(
@@ -3329,6 +3335,767 @@ test('45. End-to-end CLI (`cli.mjs research`, `cli.mjs github`) and Stage 4B Loc
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// Stage 4C Tests (46–52): Proactive AI CEO, Watchdog, Cloudflare Edge Ingress
+// ============================================================================
+
+function createMockD1Binding() {
+  const rows = [];
+  return {
+    rows,
+    prepare(sql) {
+      let bound = [];
+      const stmt = {
+        bind(...args) {
+          bound = args;
+          return stmt;
+        },
+        async run() {
+          if (/INSERT\s+INTO\s+edge_events/i.test(sql)) {
+            rows.push({
+              event_id: bound[0],
+              source: bound[1],
+              event_type: bound[2],
+              payload_json: bound[3],
+              status: bound[4],
+              received_at: bound[5],
+            });
+          }
+          return { success: true };
+        },
+        async first() {
+          if (/SELECT\s+COUNT\(\*\)\s+AS\s+count\s+FROM\s+edge_events/i.test(sql)) {
+            const count = rows.filter((r) => r.status === 'QUEUED').length;
+            return { count };
+          }
+          return null;
+        },
+      };
+      return stmt;
+    },
+  };
+}
+
+test('46. Proactive AI CEO Discovery Engine scans real signals and deduplicates idempotently on re-run', async () => {
+  const { dir, dbPath } = makeTempDbPath('stage4c-ceo-discover');
+  const storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    // Raise to L3 so CRM_MODIFY (NEW lead qualification) and FILE_READ triage are auto-allowed
+    await orch.setAutonomyLevel(3);
+
+    const fixedNow = new Date('2026-12-10T10:00:00.000Z');
+    const obj = await orch.submitAndExecuteObjective({
+      title: 'Baseline Objective for CEO Discovery',
+      description: 'Seed an objective so we can attach an unfinished queued task.',
+    });
+
+    // 1. Seed Signal Source 1: Unfinished QUEUED task
+    await storage.upsertTask({
+      id: 'task-unfinished-46',
+      objectiveId: obj.objective.id,
+      idempotencyKey: 'manual-unfinished-46',
+      title: 'Complete offline sync checksum verification',
+      description: 'Pending engineering task waiting for triage.',
+      department: 'engineering',
+      assignedAgentId: 'eng-dev',
+      createdByAgentId: 'exec-ceo',
+      status: 'QUEUED',
+      riskCategory: 'LOW',
+      tokenBudget: 1200,
+      tokensUsed: 0,
+      artifact: null,
+      artifactSha256: null,
+      verificationReceipt: null,
+      approvalTicketId: null,
+      errorMessage: null,
+      createdAt: fixedNow.toISOString(),
+      updatedAt: fixedNow.toISOString(),
+    });
+
+    // 2. Seed Signal Source 2: OPEN DLQ item
+    await storage.upsertDlqItem({
+      dlqId: 'dlq-open-46',
+      taskId: 'task-unfinished-46',
+      agentId: 'ops-sre',
+      toolId: 'github.actions_runs',
+      errorMessage: 'Upstream HTTP 503 during CI sync',
+      attempts: 3,
+      payload: { repo: 'corpos/hq' },
+      status: 'OPEN',
+      createdAt: fixedNow.toISOString(),
+      updatedAt: fixedNow.toISOString(),
+    });
+
+    // 3. Seed Signal Source 3: Unqualified NEW CRM lead (bootstrap already includes DRAFT content too)
+    await storage.upsertCrmLead({
+      leadId: 'lead-new-46',
+      companyName: 'Vanguard Local Labs',
+      contactName: 'Ananya Rao',
+      stage: 'NEW',
+      score: 88,
+      notes: 'Requested zero-cloud compliance briefing',
+      draftOutreach: '',
+      approvalId: null,
+      createdAt: fixedNow.toISOString(),
+      updatedAt: fixedNow.toISOString(),
+    });
+
+    // 4. Mock GitHub failed CI run & open issue for Signal Source 6
+    const mockGhFetch = async (url) => {
+      const target = String(url);
+      if (target.includes('/repos/corpos/hq/actions/runs')) {
+        return new Response(
+          JSON.stringify({
+            workflow_runs: [
+              {
+                id: 9946,
+                name: 'Autonomous Ops CI',
+                head_branch: 'main',
+                conclusion: 'failure',
+                status: 'completed',
+                html_url: 'https://github.com/corpos/hq/actions/runs/9946',
+                created_at: '2026-12-10T09:00:00Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (target.includes('/repos/corpos/hq/issues')) {
+        return new Response(
+          JSON.stringify([
+            {
+              number: 46,
+              title: 'Verify ARM64 Termux memory cap',
+              state: 'open',
+              html_url: 'https://github.com/corpos/hq/issues/46',
+              user: { login: 'owner' },
+              labels: [{ name: 'ops' }],
+              updated_at: '2026-12-10T09:15:00Z',
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const report1 = await runProactiveDiscoveryCycle(orch, {
+      repo: 'corpos/hq',
+      maxAutoTasks: 10,
+      env: {},
+      fetchImpl: mockGhFetch,
+      now: fixedNow,
+    });
+
+    assert.equal(report1.halted, false);
+    assert.equal(report1.repoChecked, 'corpos/hq');
+
+    const observedSources = new Set(report1.observedFacts.map((f) => f.source));
+    assert.ok(observedSources.has('unfinished_task'), 'expected unfinished_task fact');
+    assert.ok(observedSources.has('open_dlq'), 'expected open_dlq fact');
+    assert.ok(observedSources.has('crm_lead'), 'expected crm_lead fact');
+    assert.ok(observedSources.has('github_ci_failure'), 'expected github_ci_failure fact');
+    assert.ok(observedSources.has('github_issue'), 'expected github_issue fact');
+
+    assert.ok(
+      report1.createdTasks.length >= 5,
+      `expected >= 5 created tasks, got ${report1.createdTasks.length}`,
+    );
+    for (const t of report1.createdTasks) {
+      assert.match(t.idempotencyKey, /^discover:[a-z_]+:[^:]+:2026-12-10$/);
+    }
+
+    // Immediate second run on the same UTC date MUST deduplicate 100% of signals
+    const report2 = await runProactiveDiscoveryCycle(orch, {
+      repo: 'corpos/hq',
+      maxAutoTasks: 10,
+      env: {},
+      fetchImpl: mockGhFetch,
+      now: fixedNow,
+    });
+
+    assert.equal(report2.halted, false);
+    assert.equal(report2.createdTasks.length, 0);
+    assert.ok(
+      report2.deduplicatedCount >= 5,
+      `expected >= 5 deduplicated signals, got ${report2.deduplicatedCount}`,
+    );
+    assert.ok(
+      report2.skippedByPolicy.every((s) => s.verdict === 'DEDUPLICATED'),
+      'second run skips should all be DEDUPLICATED',
+    );
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('47. Proactive CEO enforces maxAutoTasks cap, halts on L0 Disabled, and halts on Emergency Kill Switch', async () => {
+  const { dir, dbPath } = makeTempDbPath('stage4c-ceo-bounds');
+  const storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.setAutonomyLevel(3);
+    const fixedNow = new Date('2026-12-10T11:00:00.000Z');
+
+    // Seed 4 open DLQ items so there are at least 4 eligible signals
+    for (let i = 1; i <= 4; i += 1) {
+      await storage.upsertDlqItem({
+        dlqId: `dlq-cap-47-${i}`,
+        taskId: null,
+        agentId: 'ops-sre',
+        toolId: `tool.test_${i}`,
+        errorMessage: `Simulated failure #${i}`,
+        attempts: 2,
+        payload: { idx: i },
+        status: 'OPEN',
+        createdAt: fixedNow.toISOString(),
+        updatedAt: fixedNow.toISOString(),
+      });
+    }
+
+    // 1. maxAutoTasks: 2 MUST create at most 2 tasks and log MAX_TASKS_CAP skips
+    const cappedReport = await runProactiveDiscoveryCycle(orch, {
+      maxAutoTasks: 2,
+      now: fixedNow,
+    });
+    assert.equal(cappedReport.halted, false);
+    assert.equal(cappedReport.createdTasks.length, 2);
+    assert.ok(
+      cappedReport.skippedByPolicy.some((s) => s.verdict === 'MAX_TASKS_CAP'),
+      'expected MAX_TASKS_CAP skip entries',
+    );
+
+    // 2. Autonomy L0 Disabled MUST halt immediately with 0 tasks created
+    await orch.setAutonomyLevel(0);
+    const l0Report = await runProactiveDiscoveryCycle(orch, {
+      maxAutoTasks: 5,
+      now: new Date('2026-12-11T11:00:00.000Z'),
+    });
+    assert.equal(l0Report.halted, true);
+    assert.equal(l0Report.haltedReason, 'AUTONOMY_DISABLED_L0');
+    assert.equal(l0Report.createdTasks.length, 0);
+
+    // 3. Emergency Kill Switch MUST halt immediately even when Autonomy is L4
+    await orch.setAutonomyLevel(4);
+    await orch.triggerKillSwitch('Stage 4C kill switch halt verification');
+    const killReport = await runProactiveDiscoveryCycle(orch, {
+      maxAutoTasks: 5,
+      now: new Date('2026-12-12T11:00:00.000Z'),
+    });
+    assert.equal(killReport.halted, true);
+    assert.equal(killReport.haltedReason, 'EMERGENCY_KILL_SWITCH');
+    assert.equal(killReport.createdTasks.length, 0);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('48. Watchdog recovers stalled IN_PROGRESS tasks, escalates retry-exhausted tasks to deduplicated DLQ, and persists heartbeats', async () => {
+  const { dir, dbPath } = makeTempDbPath('stage4c-watchdog');
+  let storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    const obj = await orch.submitAndExecuteObjective({
+      title: 'Watchdog Recovery Objective',
+      description: 'Verify stalled task recovery and heartbeat logging.',
+    });
+
+    const staleTime = new Date('2026-12-10T08:00:00.000Z');
+    const sweepTime1 = new Date('2026-12-10T08:30:00.000Z'); // 30m later (> 15m default)
+
+    const stalledTask = {
+      id: 'task-stalled-48',
+      objectiveId: obj.objective.id,
+      idempotencyKey: 'stalled-task-48',
+      title: 'Build ARM64 release manifest',
+      description: 'Simulated hung worker task.',
+      department: 'engineering',
+      assignedAgentId: 'eng-dev',
+      createdByAgentId: 'exec-ceo',
+      status: 'IN_PROGRESS',
+      riskCategory: 'LOW',
+      tokenBudget: 1500,
+      tokensUsed: 120,
+      artifact: null,
+      artifactSha256: null,
+      verificationReceipt: null,
+      approvalTicketId: null,
+      errorMessage: null,
+      createdAt: staleTime.toISOString(),
+      updatedAt: staleTime.toISOString(),
+    };
+    await storage.upsertTask(stalledTask);
+
+    // Sweep 1: maxTaskRetries = 1 -> re-queues task & logs WATCHDOG_RECOVERY + DEGRADED heartbeat
+    const sweep1 = await runWatchdogSweep(orch, {
+      maxTaskRetries: 1,
+      now: sweepTime1,
+    });
+    assert.equal(sweep1.stalledDetected, 1);
+    assert.deepEqual(sweep1.retriedTaskIds, ['task-stalled-48']);
+    assert.deepEqual(sweep1.dlqEscalatedTaskIds, []);
+    assert.equal(sweep1.auditChainValid, true);
+    assert.equal(sweep1.heartbeat.stalledTasksRecovered, 1);
+    assert.equal(sweep1.heartbeat.status, 'DEGRADED');
+
+    const afterSweep1 = storage.getState().tasks.find((t) => t.id === 'task-stalled-48');
+    assert.equal(afterSweep1?.status, 'QUEUED');
+    assert.match(afterSweep1?.errorMessage ?? '', /\[watchdog-retries=1\]/);
+
+    // Simulate worker picking up task again and stalling a second time
+    await storage.upsertTask({
+      ...afterSweep1,
+      status: 'IN_PROGRESS',
+      updatedAt: '2026-12-10T09:00:00.000Z',
+    });
+
+    // Sweep 2: retries exhausted -> marks ESCALATED + creates deduplicated `dlq-wd-task-stalled-48`
+    const sweep2 = await runWatchdogSweep(orch, {
+      maxTaskRetries: 1,
+      now: new Date('2026-12-10T09:30:00.000Z'),
+    });
+    assert.equal(sweep2.stalledDetected, 1);
+    assert.deepEqual(sweep2.retriedTaskIds, []);
+    assert.deepEqual(sweep2.dlqEscalatedTaskIds, ['task-stalled-48']);
+    assert.deepEqual(sweep2.dlqItemIds, ['dlq-wd-task-stalled-48']);
+    assert.equal(sweep2.heartbeat.dlqEscalated, 1);
+
+    const afterSweep2 = storage.getState().tasks.find((t) => t.id === 'task-stalled-48');
+    assert.equal(afterSweep2?.status, 'ESCALATED');
+
+    const dlqMatches = storage
+      .getState()
+      .deadLetterQueue.filter((d) => d.dlqId === 'dlq-wd-task-stalled-48');
+    assert.equal(dlqMatches.length, 1);
+    assert.equal(dlqMatches[0].status, 'OPEN');
+
+    // Sweep 3: no stalled tasks left -> status returns HEALTHY (once DLQ resolved)
+    await storage.upsertDlqItem({ ...dlqMatches[0], status: 'RESOLVED' });
+    const sweep3 = await runWatchdogSweep(orch, {
+      maxTaskRetries: 1,
+      now: new Date('2026-12-10T10:00:00.000Z'),
+    });
+    assert.equal(sweep3.stalledDetected, 0);
+    assert.equal(sweep3.heartbeat.status, 'HEALTHY');
+
+    // Verify heartbeats survive SQLite reopen
+    storage.close();
+    storage = new SqliteStorageAdapter(dbPath);
+    await storage.init();
+    assert.equal(storage.getState().systemHeartbeats.length, 3);
+    assert.equal(storage.getState().systemHeartbeats[0].status, 'HEALTHY');
+    assert.ok(
+      storage.getState().auditLog.some((e) => e.eventType === 'WATCHDOG_RECOVERY'),
+    );
+    assert.ok(
+      storage.getState().auditLog.some((e) => e.eventType === 'HEARTBEAT_RECORDED'),
+    );
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('49. Cloudflare Workers Free Edge Ingress verifies GitHub HMAC-SHA256 webhooks and buffers events in D1', async () => {
+  const mockDb = createMockD1Binding();
+  const ghSecret = 'corpos-test-gh-webhook-secret-49';
+  const env = {
+    EDGE_DB: mockDb,
+    GITHUB_WEBHOOK_SECRET: ghSecret,
+  };
+
+  // 1. GET /health starts at 0 queued events
+  const h0 = await handleEdgeRequest(new Request('https://edge.corpos.local/health'), env);
+  assert.equal(h0.status, 200);
+  const h0Json = await h0.json();
+  assert.equal(h0Json.ok, true);
+  assert.equal(h0Json.queuedEvents, 0);
+
+  // 2. Missing X-Hub-Signature-256 -> 401 Unauthorized
+  const ciPayload = JSON.stringify({
+    action: 'completed',
+    repository: { full_name: 'corpos/hq' },
+    workflow_run: {
+      id: 4901,
+      name: 'CI Build',
+      head_branch: 'main',
+      conclusion: 'failure',
+      html_url: 'https://github.com/corpos/hq/actions/runs/4901',
+    },
+  });
+  const missingSigResp = await handleEdgeRequest(
+    new Request('https://edge.corpos.local/webhook/github', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-GitHub-Event': 'workflow_run',
+      },
+      body: ciPayload,
+    }),
+    env,
+  );
+  assert.equal(missingSigResp.status, 401);
+  assert.equal(mockDb.rows.length, 0);
+
+  // 3. Tampered signature -> 401 Unauthorized
+  const badSigResp = await handleEdgeRequest(
+    new Request('https://edge.corpos.local/webhook/github', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-GitHub-Event': 'workflow_run',
+        'X-Hub-Signature-256': `sha256=${'0'.repeat(64)}`,
+      },
+      body: ciPayload,
+    }),
+    env,
+  );
+  assert.equal(badSigResp.status, 401);
+  assert.equal(mockDb.rows.length, 0);
+
+  // 4. Valid HMAC-SHA256 failed workflow_run -> 202 Accepted & stored in D1
+  const validCiSig = `sha256=${await computeHmacSha256Hex(ghSecret, ciPayload)}`;
+  const validCiResp = await handleEdgeRequest(
+    new Request('https://edge.corpos.local/webhook/github', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-GitHub-Event': 'workflow_run',
+        'X-Hub-Signature-256': validCiSig,
+      },
+      body: ciPayload,
+    }),
+    env,
+  );
+  assert.equal(validCiResp.status, 202);
+  const validCiJson = await validCiResp.json();
+  assert.equal(validCiJson.ok, true);
+  assert.equal(validCiJson.stored, true);
+
+  // 5. Valid HMAC-SHA256 opened issue -> 202 Accepted & stored in D1
+  const issuePayload = JSON.stringify({
+    action: 'opened',
+    repository: { full_name: 'corpos/hq' },
+    issue: {
+      number: 49,
+      title: 'Edge webhook smoke check',
+      html_url: 'https://github.com/corpos/hq/issues/49',
+      user: { login: 'owner' },
+    },
+  });
+  const validIssueSig = `sha256=${await computeHmacSha256Hex(ghSecret, issuePayload)}`;
+  const validIssueResp = await handleEdgeRequest(
+    new Request('https://edge.corpos.local/webhook/github', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-GitHub-Event': 'issues',
+        'X-Hub-Signature-256': validIssueSig,
+      },
+      body: issuePayload,
+    }),
+    env,
+  );
+  assert.equal(validIssueResp.status, 202);
+  assert.equal(mockDb.rows.length, 2);
+
+  // 6. GET /health now reflects 2 queued events
+  const h2 = await handleEdgeRequest(new Request('https://edge.corpos.local/health'), env);
+  const h2Json = await h2.json();
+  assert.equal(h2Json.queuedEvents, 2);
+});
+
+test('50. Cloudflare Workers Free Edge Ingress enforces Telegram secret token + strict Owner chat_id lock (403 on foreign chat)', async () => {
+  const mockDb = createMockD1Binding();
+  const dispatchCalls = [];
+  const mockFetch = async (url, init) => {
+    dispatchCalls.push({ url: String(url), init });
+    return new Response(null, { status: 204 });
+  };
+
+  const env = {
+    EDGE_DB: mockDb,
+    TELEGRAM_WEBHOOK_SECRET: 'tg-secret-token-50',
+    TELEGRAM_OWNER_CHAT_ID: '777000111',
+    GITHUB_DISPATCH_TOKEN: 'ghp_test_dispatch_token_50',
+    GITHUB_DISPATCH_REPO: 'corpos/hq',
+  };
+
+  // 1. Bad secret token -> 401
+  const badSecret = await handleEdgeRequest(
+    new Request('https://edge.corpos.local/webhook/telegram', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Telegram-Bot-Api-Secret-Token': 'wrong-secret',
+      },
+      body: JSON.stringify({
+        message: { chat: { id: 777000111 }, text: '/status' },
+      }),
+    }),
+    env,
+    mockFetch,
+  );
+  assert.equal(badSecret.status, 401);
+  assert.equal(mockDb.rows.length, 0);
+
+  // 2. Valid secret token, FOREIGN chat_id -> 403 Forbidden (zero D1 writes, zero dispatches)
+  const foreignChat = await handleEdgeRequest(
+    new Request('https://edge.corpos.local/webhook/telegram', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Telegram-Bot-Api-Secret-Token': 'tg-secret-token-50',
+      },
+      body: JSON.stringify({
+        message: { chat: { id: 999888777 }, text: '/kill' },
+      }),
+    }),
+    env,
+    mockFetch,
+  );
+  assert.equal(foreignChat.status, 403);
+  assert.equal(mockDb.rows.length, 0);
+  assert.equal(dispatchCalls.length, 0);
+
+  // 3. Valid secret token + Owner chat_id `/kill` -> 202 stored in D1 + GitHub repository_dispatch
+  const ownerKill = await handleEdgeRequest(
+    new Request('https://edge.corpos.local/webhook/telegram', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Telegram-Bot-Api-Secret-Token': 'tg-secret-token-50',
+      },
+      body: JSON.stringify({
+        update_id: 5001,
+        message: { chat: { id: 777000111 }, text: '/kill Emergency phone lock' },
+      }),
+    }),
+    env,
+    mockFetch,
+  );
+  assert.equal(ownerKill.status, 202);
+  const killJson = await ownerKill.json();
+  assert.equal(killJson.ok, true);
+  assert.equal(killJson.stored, true);
+  assert.equal(killJson.command, '/kill');
+  assert.equal(killJson.dispatched, true);
+  assert.equal(mockDb.rows.length, 1);
+  assert.equal(mockDb.rows[0].source, 'telegram');
+  assert.equal(dispatchCalls.length, 1);
+  assert.equal(
+    dispatchCalls[0].url,
+    'https://api.github.com/repos/corpos/hq/dispatches',
+  );
+
+  // 4. Valid Owner `/status` command -> 202 stored in D1
+  const ownerStatus = await handleEdgeRequest(
+    new Request('https://edge.corpos.local/webhook/telegram', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Telegram-Bot-Api-Secret-Token': 'tg-secret-token-50',
+      },
+      body: JSON.stringify({
+        update_id: 5002,
+        message: { chat: { id: 777000111 }, text: '/status' },
+      }),
+    }),
+    env,
+    mockFetch,
+  );
+  assert.equal(ownerStatus.status, 202);
+  assert.equal(mockDb.rows.length, 2);
+});
+
+test('51. End-to-end CLI (`cli.mjs discover`, `cli.mjs watchdog`) and Stage 4C Local Server endpoints work hermetically', async () => {
+  const { dir, dbPath } = makeTempDbPath('stage4c-cli-api');
+  let server = null;
+  let storage = null;
+  try {
+    const cliEnv = { ...process.env, CORPOS_DB_PATH: dbPath };
+
+    const initCli = spawnSync(process.execPath, ['cli.mjs', 'init'], {
+      cwd: process.cwd(),
+      env: cliEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(initCli.status, 0, initCli.stderr);
+    assert.match(initCli.stdout, /v4\.0\.0-stage4c/);
+
+    const discoverCli = spawnSync(
+      process.execPath,
+      ['cli.mjs', 'discover', '--max-tasks', '3'],
+      { cwd: process.cwd(), env: cliEnv, encoding: 'utf8' },
+    );
+    assert.equal(discoverCli.status, 0, discoverCli.stderr);
+    assert.match(discoverCli.stdout, /Proactive CEO Discovery/);
+    assert.match(discoverCli.stdout, /Observed Facts:/);
+
+    const watchdogCli = spawnSync(process.execPath, ['cli.mjs', 'watchdog'], {
+      cwd: process.cwd(),
+      env: cliEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(watchdogCli.status, 0, watchdogCli.stderr);
+    assert.match(watchdogCli.stdout, /Watchdog Sweep/);
+    assert.match(watchdogCli.stdout, /Heartbeat Status:\s+(HEALTHY|DEGRADED|HALTED)/);
+
+    // Stage 4C Local Control Server routes
+    storage = new SqliteStorageAdapter(dbPath);
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    const meetings = new BlackboardMeetingEngine(orch);
+    server = createLocalControlServer({
+      storage,
+      orchestrator: orch,
+      meetings,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    const { port, ownerToken } = await server.start();
+    const base = `http://127.0.0.1:${port}`;
+    const authHeaders = {
+      Authorization: `Bearer ${ownerToken}`,
+      'Content-Type': 'application/json',
+    };
+
+    const discApi = await fetch(`${base}/api/ceo/discover`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ maxAutoTasks: 4 }),
+    });
+    assert.equal(discApi.status, 200);
+    const discJson = await discApi.json();
+    assert.ok(discJson.report?.cycleId);
+    assert.ok(Array.isArray(discJson.report.observedFacts));
+    assert.ok(Array.isArray(discJson.report.createdTasks));
+    assert.ok(Array.isArray(discJson.report.skippedByPolicy));
+
+    const wdApi = await fetch(`${base}/api/watchdog/sweep`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({}),
+    });
+    assert.equal(wdApi.status, 200);
+    const wdJson = await wdApi.json();
+    assert.ok(wdJson.report?.sweepId);
+    assert.ok(wdJson.report.heartbeat?.heartbeatId);
+    assert.equal(wdJson.report.auditChainValid, true);
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    try {
+      await server?.stop();
+    } catch {
+      // ignore
+    }
+    try {
+      storage?.close();
+    } catch {
+      // ignore
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('52. Idempotent v4.0.0-stage4c SQLite migration preserves existing data, enforces STRICT system_heartbeats, and keeps SHA-256 chain intact', async () => {
+  const { dir, dbPath } = makeTempDbPath('stage4c-migration');
+  let storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.submitAndExecuteObjective({
+      title: 'Pre-Stage4C Persisted Objective',
+      description: 'Must survive Stage 4C schema migration completely intact.',
+    });
+    const beforeTasksCount = storage.getState().tasks.length;
+    const beforeAuditCount = storage.getState().auditLog.length;
+    assert.ok(beforeTasksCount > 0);
+
+    // Simulate a Stage 4B database by dropping system_heartbeats
+    storage.db.exec('DROP TABLE IF EXISTS system_heartbeats;');
+    storage.close();
+
+    // Reopen and run init() -> must create STRICT system_heartbeats while preserving all tasks & audit rows
+    storage = new SqliteStorageAdapter(dbPath);
+    await storage.init();
+    assert.equal(storage.getState().tasks.length, beforeTasksCount);
+    assert.equal(storage.getState().auditLog.length, beforeAuditCount);
+
+    // Verify STRICT enforcement on system_heartbeats
+    assert.throws(() => {
+      storage.db
+        .prepare(
+          `INSERT INTO system_heartbeats
+           (heartbeat_id, status, active_agents, stalled_tasks_recovered, dlq_escalated,
+            audit_chain_valid, active_provider, details, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'hb-bad-type',
+          'HEALTHY',
+          'not-an-integer',
+          0,
+          0,
+          1,
+          'deterministic_offline',
+          'bad type test',
+          new Date().toISOString(),
+        );
+    }, /cannot store TEXT value in INT(EGER)? column|SQLITE_CONSTRAINT/i);
+
+    assert.throws(() => {
+      storage.db
+        .prepare(
+          `INSERT INTO system_heartbeats
+           (heartbeat_id, status, active_agents, stalled_tasks_recovered, dlq_escalated,
+            audit_chain_valid, active_provider, details, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'hb-bad-status',
+          'UNKNOWN_STATUS',
+          29,
+          0,
+          0,
+          1,
+          'deterministic_offline',
+          'bad status test',
+          new Date().toISOString(),
+        );
+    }, /CHECK constraint failed/i);
+
+    // Running init() a second time is 100% idempotent
+    storage.close();
+    storage = new SqliteStorageAdapter(dbPath);
+    await storage.init();
+    assert.equal(storage.getState().tasks.length, beforeTasksCount);
+    assert.equal(storage.getState().agents.length, 29);
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+    assert.equal(chain.checkedEntries, beforeAuditCount);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 
 
 

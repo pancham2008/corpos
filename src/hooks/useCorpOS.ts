@@ -10,6 +10,7 @@ import {
   updatePolicyRule as applyPolicyRuleUpdate,
   type PolicyRulePatch,
 } from '../core/policyEngine.ts';
+import { runProactiveDiscoveryCycle } from '../core/proactiveCeo.ts';
 import {
   runAutonomousTick,
   setScheduledJobEnabled,
@@ -20,11 +21,13 @@ import {
   verifyAuditChain,
 } from '../core/security.ts';
 import { ToolExecutionEngine } from '../core/toolEngine.ts';
+import { runWatchdogSweep } from '../core/watchdog.ts';
 import type {
   AgentStatus,
   AuditChainVerification,
   AutonomousTickResult,
   AutonomyLevel,
+  CeoDiscoveryReport,
   DataQualityReport,
   IntegrationId,
   KernelConnectionConfig,
@@ -38,6 +41,7 @@ import type {
   ResearchBrief,
   ResearchSourceMode,
   SecretScanResult,
+  WatchdogSweepReport,
 } from '../core/types.ts';
 import type { GitHubOpsSnapshot } from '../components/EngineeringResearchView.tsx';
 import {
@@ -77,6 +81,8 @@ export interface CorpOSController {
   kernelError: string | null;
   tamperSimulated: boolean;
   lastTickResult: AutonomousTickResult | null;
+  lastDiscoveryReport: CeoDiscoveryReport | null;
+  lastWatchdogReport: WatchdogSweepReport | null;
   setAutonomyLevel: (level: AutonomyLevel) => Promise<void>;
   toggleKillSwitch: (reason?: string) => Promise<void>;
   setAgentStatus: (agentId: string, status: AgentStatus) => Promise<void>;
@@ -94,6 +100,11 @@ export interface CorpOSController {
   ) => Promise<void>;
   runMeeting: (type: 'DAILY_STANDUP' | 'EXECUTIVE_REVIEW') => Promise<void>;
   runAutonomousTickNow: () => Promise<AutonomousTickResult | null>;
+  runCeoDiscovery: (input?: {
+    repo?: string;
+    maxAutoTasks?: number;
+  }) => Promise<CeoDiscoveryReport | null>;
+  runWatchdogSweepNow: () => Promise<WatchdogSweepReport | null>;
   toggleScheduledJob: (jobId: string, enabled: boolean) => Promise<void>;
   addCrmLead: (input: {
     companyName: string;
@@ -185,6 +196,10 @@ export function useCorpOS(): CorpOSController {
   const [tamperSimulated, setTamperSimulated] = useState(false);
   const [lastTickResult, setLastTickResult] =
     useState<AutonomousTickResult | null>(null);
+  const [lastDiscoveryReport, setLastDiscoveryReport] =
+    useState<CeoDiscoveryReport | null>(null);
+  const [lastWatchdogReport, setLastWatchdogReport] =
+    useState<WatchdogSweepReport | null>(null);
 
   const kernelConfigRef = useRef<KernelConnectionConfig>(kernelConfig);
   kernelConfigRef.current = kernelConfig;
@@ -572,6 +587,58 @@ export function useCorpOS(): CorpOSController {
     });
     if (res) {
       setLastTickResult(res);
+    }
+    return res;
+  }, [withAction, kernelFetchJson]);
+
+  const runCeoDiscovery = useCallback(
+    async (input?: {
+      repo?: string;
+      maxAutoTasks?: number;
+    }): Promise<CeoDiscoveryReport | null> => {
+      const res = await withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          const data = await kernelFetchJson<{ report: CeoDiscoveryReport }>(
+            '/api/ceo/discover',
+            {
+              method: 'POST',
+              body: {
+                repo: input?.repo,
+                maxAutoTasks: input?.maxAutoTasks ?? 5,
+              },
+            },
+          );
+          return data.report;
+        }
+        return runProactiveDiscoveryCycle(orchestratorRef.current!, {
+          repo: input?.repo,
+          maxAutoTasks: input?.maxAutoTasks ?? 5,
+        });
+      });
+      if (res) {
+        setLastDiscoveryReport(res);
+      }
+      return res;
+    },
+    [withAction, kernelFetchJson],
+  );
+
+  const runWatchdogSweepNow = useCallback(async (): Promise<WatchdogSweepReport | null> => {
+    const res = await withAction(async () => {
+      if (kernelConfigRef.current.mode === 'termux_kernel') {
+        const data = await kernelFetchJson<{ report: WatchdogSweepReport }>(
+          '/api/watchdog/sweep',
+          {
+            method: 'POST',
+            body: {},
+          },
+        );
+        return data.report;
+      }
+      return runWatchdogSweep(orchestratorRef.current!);
+    });
+    if (res) {
+      setLastWatchdogReport(res);
     }
     return res;
   }, [withAction, kernelFetchJson]);
@@ -1027,6 +1094,8 @@ export function useCorpOS(): CorpOSController {
     kernelError,
     tamperSimulated,
     lastTickResult,
+    lastDiscoveryReport,
+    lastWatchdogReport,
     setAutonomyLevel,
     toggleKillSwitch,
     setAgentStatus,
@@ -1035,6 +1104,8 @@ export function useCorpOS(): CorpOSController {
     decideApproval,
     runMeeting,
     runAutonomousTickNow,
+    runCeoDiscovery,
+    runWatchdogSweepNow,
     toggleScheduledJob,
     addCrmLead,
     requestCrmOutreachApproval,

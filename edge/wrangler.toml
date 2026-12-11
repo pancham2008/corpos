@@ -1,0 +1,25 @@
+# CorpOS v4.0.0-stage4c Cloudflare Workers Free + D1 Free Edge Ingress
+# Zero-card / ₹0/month configuration (NO paid Workers Queues, NO card-required R2).
+#
+# Quick deploy:
+#   1. npx wrangler d1 create corpos-edge-db
+#   2. Replace database_id below with the ID returned by Wrangler
+#   3. npx wrangler d1 execute corpos-edge-db --remote --file=./edge/d1-schema.sql
+#   4. Configure secrets via Wrangler (NEVER commit real tokens here):
+#        npx wrangler secret put GITHUB_WEBHOOK_SECRET
+#        npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
+#        npx wrangler secret put TELEGRAM_OWNER_CHAT_ID
+#        npx wrangler secret put GITHUB_DISPATCH_TOKEN   # optional
+#   5. npx wrangler deploy --config ./edge/wrangler.toml
+
+name = "corpos-edge-ingress"
+main = "cloudflare-worker.js"
+compatibility_date = "2026-01-15"
+
+[vars]
+GITHUB_DISPATCH_REPO = "owner/corpos-hq"
+
+[[d1_databases]]
+binding = "EDGE_DB"
+database_name = "corpos-edge-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
