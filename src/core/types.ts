@@ -953,6 +953,20 @@ export interface GmailContactRecord {
   optedOut?: boolean;
 }
 
+export interface EmailAttachment {
+  filename: string;
+  contentType: string;
+  content: string;
+}
+
+export interface DeliverableArtifactSet {
+  previewPath: string | null;
+  finalPath: string | null;
+  previewFilename: string;
+  finalFilename: string;
+  writtenToDisk: boolean;
+}
+
 export interface GmailSendResult {
   ok: boolean;
   status:
@@ -1227,6 +1241,8 @@ export interface AgencyActionResult {
   replyMarkup?: TelegramInlineKeyboardMarkup;
   ephemeralPaymentLink?: string | null;
   ephemeralClientMessage?: string | null;
+  ephemeralClientHtml?: string | null;
+  deliverableFiles?: DeliverableArtifactSet | null;
   invoice?: InvoiceRecord | null;
   sampleProject?: SampleProject | null;
   outreachDraft?: HumanOutreachDraft | null;

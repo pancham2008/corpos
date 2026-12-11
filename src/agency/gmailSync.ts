@@ -58,11 +58,85 @@ function resolveEnv(
   return {};
 }
 
+/**
+ * Strips quoted email thread headers & quoted lines (`On ... wrote:`, `> ...`,
+ * `From: ... / Sent: ...`, `-----Original Message-----`) so only the client's
+ * actual new reply message is stored and used for scope/classification.
+ */
+export function stripQuotedEmailReply(rawText: string): string {
+  const normalized = String(rawText || '').replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
+  const kept: string[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    // 1. Standard Gmail / Apple Mail quote opener: "On Tue, Dec 10, 2026 at 10:15 AM ... wrote:"
+    if (/^On\s+.+wrote:\s*$/i.test(trimmed)) {
+      break;
+    }
+
+    // 2. Wrapped 2-3 line Gmail quote opener: "On Tue, Dec 10 ... <email>\nwrote:"
+    if (/^On\s+.{4,240}$/i.test(trimmed)) {
+      const next1 = (lines[i + 1] || '').trim();
+      const next2 = (lines[i + 2] || '').trim();
+      if (/wrote:\s*$/i.test(next1) || /wrote:\s*$/i.test(next2)) {
+        break;
+      }
+    }
+
+    // 3. Outlook / Exchange / Forwarded dividers
+    if (
+      /^-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}$/i.test(trimmed) ||
+      /^_{5,}\s*$/.test(trimmed)
+    ) {
+      break;
+    }
+
+    // 4. Outlook header block: "From: ..." followed closely by "Sent:" / "Date:" / "To:" / "Subject:"
+    if (/^From:\s*.+$/i.test(trimmed)) {
+      const lookahead = lines.slice(i + 1, i + 5).join('\n');
+      if (/^\s*(?:Sent|Date|To|Subject):/im.test(lookahead)) {
+        break;
+      }
+    }
+
+    // 5. Standalone "Sent:" line after a blank or header block
+    if (/^Sent:\s*.+\d{4}.*$/i.test(trimmed) && kept.length > 0) {
+      break;
+    }
+
+    // 6. Standard email signature delimiter "-- " once we already have message text
+    if (/^--\s*$/.test(line) && kept.some((l) => l.trim().length > 0)) {
+      break;
+    }
+
+    // 7. Individual quoted lines starting with ">"
+    if (/^\s*>/.test(line)) {
+      continue;
+    }
+
+    kept.push(line);
+  }
+
+  const cleaned = kept.join('\n').trim();
+  if (cleaned.length > 0) {
+    return cleaned;
+  }
+
+  // Fallback: strip only '>' lines if everything else looked like a header
+  return lines
+    .filter((l) => !/^\s*>/.test(l))
+    .join('\n')
+    .trim();
+}
+
 export function sanitizeUntrustedReplyText(rawText: string): {
   sanitized: string;
   injectionsStripped: number;
 } {
-  let text = String(rawText || '').slice(0, 8000);
+  let text = stripQuotedEmailReply(String(rawText || '').slice(0, 8000));
   let injectionsStripped = 0;
 
   for (const pattern of REPLY_INJECTION_PATTERNS) {

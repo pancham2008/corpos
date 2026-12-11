@@ -17,6 +17,13 @@
  *     and NEVER written to SQLite, audit_log, invoices, or memory_entries.
  */
 
+import {
+  buildFinalDeliveryClientEmail,
+  buildWorkPreviewClientEmail,
+  generateAndPersistDeliverableWebsites,
+  loadOrGenerateDeliverableHtml,
+  renderPlainCopyAsClientHtml,
+} from '../agency/deliverableGenerator.ts';
 import { buildCompanyBrainContext } from '../core/companyBrain.ts';
 import { generateId, nowIso, sha256Hex } from '../core/crypto.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
@@ -96,6 +103,8 @@ export interface AgencyPipelineEnvOptions {
   now?: Date;
   /** Internal flag used by handleTelegramUpdate to avoid duplicate sendMessage calls on callback replies. */
   skipAutoTelegramNotify?: boolean;
+  /** Optional override directory for generated HTML deliverables (defaults to artifacts/deliverables). */
+  deliverablesDir?: string;
 }
 
 export interface DiscoverAgencyLeadInput {
@@ -170,6 +179,32 @@ function isSafeHttpUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+function isPlaceholderDemoUrl(url?: string | null): boolean {
+  const raw = String(url || '').trim();
+  if (!raw) return true;
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'demo.corpos.local' ||
+      host.endsWith('.local') ||
+      host === 'localhost' ||
+      host === '127.0.0.1'
+    );
+  } catch {
+    return true;
+  }
+}
+
+function stripPlaceholderDemoUrls(text: string): string {
+  return String(text || '')
+    .replace(/\s*\(https?:\/\/[^)\s]*\.local(?:\/[^)\s]*)?\)/gi, '')
+    .replace(/:\s*https?:\/\/[^\s)]*\.local(?:\/[^\s)]*)?/gi, '')
+    .replace(/\s*https?:\/\/[^\s)]*\.local(?:\/[^\s)]*)?/gi, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
 }
 
 function firstNameOf(contactName: string): string {
@@ -416,12 +451,15 @@ export function buildShortBumpTemplates(input: {
   const sample = input.sampleProject;
   const clientWord = client.split(/\s+/)[0].toLowerCase();
 
+  const hasRealSampleUrl =
+    Boolean(sample) && !isPlaceholderDemoUrl(sample?.demoUrl);
+
   return [
     {
       kind: 'redirect_bump',
       label: '1-Sentence Redirect Bump',
       subject: normalizeSubjectLength(`re quick note for ${clientWord}`),
-      body: `Hi ${first} — please give me your thoughts on this when you get a minute?`,
+      body: `Hi ${first} - please give me your thoughts on this when you get a minute?`,
     },
     {
       kind: 'case_study_bump',
@@ -432,14 +470,16 @@ export function buildShortBumpTemplates(input: {
           : `quick ${input.niche.split(/\s+/)[0]} preview`,
       ),
       body: sample
-        ? `Hi ${first}, sharing a quick working example we built (${sample.title}: ${sample.demoUrl}) — ${sample.outcomesText} Happy to mock up a 1-page preview for ${client} if helpful?`
-        : `Hi ${first}, happy to put together a quick 1-page working preview for ${client} so you can judge the quality directly—worth sending over?`,
+        ? hasRealSampleUrl
+          ? `Hi ${first}, sharing a quick working example we built (${sample.title}: ${sample.demoUrl}) - ${sample.outcomesText} Happy to mock up a 1-page preview for ${client} if helpful?`
+          : `Hi ${first}, sharing a quick working example we built (${sample.title}) - ${sample.outcomesText} Happy to mock up a 1-page preview for ${client} if helpful?`
+        : `Hi ${first}, happy to put together a quick 1-page working preview for ${client} so you can judge the quality directly - worth sending over?`,
     },
     {
       kind: 'assumptive_breakup',
       label: 'Polite Assumptive Breakup',
       subject: normalizeSubjectLength(`closing the loop for ${clientWord}`),
-      body: `Hi ${first}, looks like timing is not right for ${client} right now, so I will close the loop here and not clutter your inbox—feel free to reply anytime if a fast mobile or WhatsApp booking upgrade comes back on your radar.`,
+      body: `Hi ${first}, looks like timing is not right for ${client} right now, so I will close the loop here and not clutter your inbox - feel free to reply anytime if a fast mobile or WhatsApp booking upgrade comes back on your radar.`,
     },
   ];
 }
@@ -466,14 +506,18 @@ export function draftHumanToneOutreach(input: {
   );
   const companyBrainUsed = brainContext.summary.length > 0;
   const serviceBrain = brainEntries.find((e) => e.category === 'SERVICE');
+  const hasRealSampleUrl =
+    Boolean(input.sampleProject) && !isPlaceholderDemoUrl(input.sampleProject?.demoUrl);
 
   const whatsappMessage = input.sampleProject
-    ? `Hi ${firstName}, noticed ${client} in ${niche} — we build fast mobile websites + WhatsApp booking flows (recent example: ${input.sampleProject.title} ${input.sampleProject.demoUrl}). Want a quick preview idea for ${client}?`
-    : `Hi ${firstName}, noticed ${client} in ${niche} — we build fast mobile websites + WhatsApp booking flows with zero monthly SaaS overhead. Open to a quick preview idea for ${client}?`;
+    ? hasRealSampleUrl
+      ? `Hi ${firstName}, noticed ${client} in ${niche} - we build fast mobile websites + WhatsApp booking flows (recent example: ${input.sampleProject.title} ${input.sampleProject.demoUrl}). Want a quick preview idea for ${client}?`
+      : `Hi ${firstName}, noticed ${client} in ${niche} - we build fast mobile websites + WhatsApp booking flows (like our recent ${input.sampleProject.title} build). Want a quick preview idea for ${client}?`
+    : `Hi ${firstName}, noticed ${client} in ${niche} - we build fast mobile websites + WhatsApp booking flows with zero monthly SaaS overhead. Open to a quick preview idea for ${client}?`;
   const waMeLink = buildWaMeLink(input.contactPhone, whatsappMessage);
-  const linkedinDm = `Hi ${firstName} — saw ${client}'s setup in ${niche}. ${
+  const linkedinDm = `Hi ${firstName} - saw ${client}'s setup in ${niche}. ${
     input.painPoint ? `${input.painPoint.slice(0, 95)} ` : ''
-  }Built a lean workflow for a similar team recently—mind if I share a 1-minute preview idea?`;
+  }Built a lean workflow for a similar team recently - mind if I share a 1-minute preview idea?`;
   const shortBumps = buildShortBumpTemplates({
     firstName,
     clientName: client,
@@ -538,7 +582,9 @@ export function draftHumanToneOutreach(input: {
     String(input.painPoint || '').trim() ||
     `In ${niche}, even small friction in intake or follow-up quietly drops warm inquiries before a conversation ever starts, while manual admin eats into daily delivery hours.`;
   const sampleLine = input.sampleProject
-    ? `We recently built ${input.sampleProject.title} (${input.sampleProject.demoUrl}) to solve a similar bottleneck cleanly without bloated monthly software fees.`
+    ? hasRealSampleUrl
+      ? `We recently built ${input.sampleProject.title} (${input.sampleProject.demoUrl}) to solve a similar bottleneck cleanly without bloated monthly software fees.`
+      : `We recently built ${input.sampleProject.title} to solve a similar bottleneck cleanly without bloated monthly software fees.`
     : serviceBrain
       ? `Our studio focuses on ${serviceBrain.title.toLowerCase()} so ${niche} teams convert mobile inquiries cleanly without recurring software overhead.`
       : `We recently helped a similar ${niche} team replace scattered manual forms with a fast, lightweight local workflow that runs cleanly on mobile and desktop.`;
@@ -1231,12 +1277,14 @@ export async function runDueFollowUp(
   let gmailError: string | null = null;
 
   if (shouldSendLiveGmail(env, options)) {
+    const cleanFollowUpBody = stripPlaceholderDemoUrls(draft.body);
     const sendRes = await sendAuthorizedEmail(
       orchestrator,
       {
         to: deal.contactEmail,
         subject: draft.subject,
-        body: draft.body,
+        body: cleanFollowUpBody,
+        htmlBody: renderPlainCopyAsClientHtml(cleanFollowUpBody),
         actorId: 'sales-followup',
         ownerApproved: true,
         contactRecord: {
@@ -1421,12 +1469,14 @@ export async function handleOwnerDealAction(
       let gmailError: string | null = null;
 
       if (shouldSendLiveGmail(env, options)) {
+        const cleanOutreachBody = stripPlaceholderDemoUrls(finalBody);
         const gmailRes = await sendAuthorizedEmail(
           orchestrator,
           {
             to: deal.contactEmail,
             subject: finalSubject,
-            body: finalBody,
+            body: cleanOutreachBody,
+            htmlBody: renderPlainCopyAsClientHtml(cleanOutreachBody),
             actorId: 'sales-copywriter',
             ownerApproved: true,
             contactRecord: {
@@ -1524,22 +1574,28 @@ export async function handleOwnerDealAction(
         details: `Owner approved build for ${inProgress.clientName}. Rohan (Dev) & Tanvi (Product) entered WORK_IN_PROGRESS.`,
       });
 
-      // Stage 7b: Engineering build + Independent QA verification (Isha) -> WORK_READY_PENDING_OWNER
+      // Stage 7b: Engineering build (Rohan generates real HTML website files) + QA verification (Isha) -> WORK_READY_PENDING_OWNER
       const rohanBrain = buildCompanyBrainContext(
         orchestrator.getState().companyBrain || [],
         'rohan',
       );
+      const generated = await generateAndPersistDeliverableWebsites(inProgress, {
+        outputDir: options?.deliverablesDir,
+      });
+
       const deliverablePreview = [
-        `Deliverable Preview for ${deal.clientName} (${deal.niche})`,
-        `Scope: ${deal.requirementsText || 'Custom web & workflow automation build'}`,
-        `Built by: Rohan (Dev) & Tanvi (Product) | Independently QA-Verified by: Isha (QA)`,
+        `Website Preview for ${deal.clientName} (${deal.niche})`,
+        `Scope: ${deal.requirementsText || 'Custom mobile-first website with WhatsApp booking'}`,
+        `Built by: Rohan (Dev) & Tanvi (Product) | Verified by: Isha (QA)`,
         rohanBrain.summary.length > 0 ? `Company Brain SLA & Service Alignment: Verified` : '',
-        `Status: Watermarked preview ready for Owner sign-off before payment request.`,
+        generated.artifacts.previewPath
+          ? `Files Ready: ${generated.artifacts.previewFilename} & ${generated.artifacts.finalFilename}`
+          : `Attachment Ready: ${generated.artifacts.previewFilename}`,
       ]
         .filter(Boolean)
         .join('\n');
       const deliverableSha256 = await sha256Hex(
-        `${deal.dealId}|${deal.clientName}|${deliverablePreview}|${ts}`,
+        `${deal.dealId}|${deal.clientName}|${generated.previewHtml}|${ts}`,
       );
 
       const ready: AgencyDeal = {
@@ -1555,16 +1611,15 @@ export async function handleOwnerDealAction(
         eventType: 'DEAL_WORK_READY',
         targetId: ready.dealId,
         outcome: 'PAUSED',
-        details: `Isha (QA) independently verified deliverable (${deliverableSha256.slice(0, 12)}) for ${ready.clientName}. Awaiting Owner 1-Click [Approve & Send UPI/QR].`,
+        details: `Rohan generated HTML deliverables (${generated.artifacts.previewFilename}, ${generated.artifacts.finalFilename}, disk=${generated.artifacts.writtenToDisk}) and Isha verified build (${deliverableSha256.slice(0, 12)}) for ${ready.clientName}. Awaiting Owner 1-Click [Approve Preview & Send UPI].`,
       });
 
       const replyMarkup = buildWorkReadyKeyboard(ready.dealId);
       const ownerPrompt = [
         `Work Ready Preview (${ready.dealId})`,
         deliverablePreview,
-        `QA SHA-256: ${deliverableSha256.slice(0, 16)}...`,
         `Invoice Amount: INR ${ready.amountInr}`,
-        `Tap [📤 Approve Preview & Send UPI] to send watermarked preview + invoice + UPI link to client.`,
+        `Tap [📤 Approve Preview & Send UPI] to send the preview HTML attachment + invoice + UPI link to client.`,
       ].join('\n');
 
       const telegramNotified = await maybeNotifyOwnerTelegram(
@@ -1580,9 +1635,10 @@ export async function handleOwnerDealAction(
         ok: true,
         deal: ready,
         action,
-        message: `Build completed & QA-verified (${ready.dealId}: WORK_IN_PROGRESS -> WORK_READY_PENDING_OWNER).`,
+        message: `Build completed & verified (${ready.dealId}: WORK_IN_PROGRESS -> WORK_READY_PENDING_OWNER).`,
         ownerPrompt,
         replyMarkup,
+        deliverableFiles: generated.artifacts,
         telegramNotified,
       };
     }
@@ -1601,31 +1657,36 @@ export async function handleOwnerDealAction(
         leadId: deal.leadId,
         clientName: deal.clientName,
         amountInr: deal.amountInr,
-        description: `Agency Deliverable — ${deal.clientName} (${deal.niche})`,
+        description: `Website Project - ${deal.clientName} (${deal.niche})`,
         now: nowDate,
       });
 
       // STRICT SECRET ISOLATION: Read CORPOS_UPI_ID & CORPOS_PAYEE_NAME strictly from env ONLY.
       // NEVER persist raw UPI ID or payee name into SQLite, invoices, agency_deals, or audit_log!
       const upiId = String(env.CORPOS_UPI_ID || '').trim();
-      const payeeName = String(env.CORPOS_PAYEE_NAME || '').trim() || 'CorpOS Studio';
+      const payeeName = String(env.CORPOS_PAYEE_NAME || '').trim() || 'Praduman';
       const upiConfigured = upiId.length > 0;
       const ephemeralPaymentLink = upiConfigured
         ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(payeeName)}&am=${invoice.amountInr}&cu=INR&tn=${encodeURIComponent(invoice.invoiceId)}`
         : null;
 
-      const ephemeralClientMessage = [
-        `Hi ${firstNameOf(deal.contactName)},`,
-        '',
-        `Your watermarked deliverable preview for ${deal.clientName} is ready and QA-verified (checksum ${String(deal.deliverableSha256 || '').slice(0, 12)}).`,
-        `Preview Summary: ${deal.deliverablePreview.replace(/\n/g, ' | ').slice(0, 260)}`,
-        `Invoice: ${invoice.invoiceId} | Amount: INR ${invoice.amountInr} | Due: ${invoice.dueDate}`,
-        ephemeralPaymentLink
-          ? `UPI Payment Link (${payeeName}): ${ephemeralPaymentLink}`
-          : `Payment Details: Owner will share direct bank/UPI transfer instructions upon reply.`,
-        '',
-        `Once payment is confirmed by the owner, we will immediately release the final unwatermarked files.`,
-      ].join('\n');
+      const previewAsset = await loadOrGenerateDeliverableHtml(deal, 'preview', {
+        outputDir: options?.deliverablesDir,
+      });
+      const previewEmail = buildWorkPreviewClientEmail({
+        firstName: firstNameOf(deal.contactName),
+        clientName: deal.clientName,
+        niche: deal.niche,
+        scopeSummary:
+          deal.requirementsText ||
+          `Custom responsive website with WhatsApp booking for ${deal.clientName}`,
+        invoice,
+        previewFilename: previewAsset.filename,
+        upiId,
+        payeeName,
+        paymentLink: ephemeralPaymentLink,
+      });
+      const ephemeralClientMessage = previewEmail.textBody;
 
       let gmailSent = false;
       let gmailMessageId: string | null = null;
@@ -1635,8 +1696,16 @@ export async function handleOwnerDealAction(
           orchestrator,
           {
             to: deal.contactEmail,
-            subject: `Watermarked Preview & Invoice ${invoice.invoiceId} — ${deal.clientName}`,
-            body: ephemeralClientMessage,
+            subject: previewEmail.subject,
+            body: previewEmail.textBody,
+            htmlBody: previewEmail.htmlBody,
+            attachments: [
+              {
+                filename: previewAsset.filename,
+                contentType: 'text/html; charset="UTF-8"',
+                content: previewAsset.content,
+              },
+            ],
             actorId: 'fin-cfo',
             ownerApproved: true,
             contactRecord: {
@@ -1679,14 +1748,14 @@ export async function handleOwnerDealAction(
         eventType: 'DEAL_PAYMENT_REQUESTED',
         targetId: pendingPayment.dealId,
         outcome: 'PAUSED',
-        details: `Sent Work-Ready Preview + DRAFT invoice ${invoice.invoiceId} (INR ${invoice.amountInr}, upi_env_configured=${upiConfigured}, gmailSent=${gmailSent}, messageId=${gmailMessageId ?? 'local'}) to ${pendingPayment.clientName}. Final delivery locked until Owner confirms payment.`,
+        details: `Sent Website Preview (${previewAsset.filename}) + DRAFT invoice ${invoice.invoiceId} (INR ${invoice.amountInr}, upi_env_configured=${upiConfigured}, gmailSent=${gmailSent}, messageId=${gmailMessageId ?? 'local'}) to ${pendingPayment.clientName}. Final delivery locked until Owner confirms payment.`,
       });
 
       const replyMarkup = buildPaymentConfirmKeyboard(pendingPayment.dealId);
       const ownerPrompt = [
         `Paise aalet ka? (${pendingPayment.dealId})`,
         `Client: ${pendingPayment.clientName} | Invoice: ${invoice.invoiceId} (INR ${invoice.amountInr})`,
-        `Work-Ready Preview + Invoice sent${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}. Final files are LOCKED until you tap [💰 Payment Received -> Deliver].`,
+        `Preview HTML (${previewAsset.filename}) + Invoice sent${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}. Final files are LOCKED until you tap [💰 Payment Received -> Deliver].`,
       ].join('\n');
 
       const telegramNotified = await maybeNotifyOwnerTelegram(
@@ -1702,11 +1771,19 @@ export async function handleOwnerDealAction(
         ok: true,
         deal: pendingPayment,
         action,
-        message: `Work preview & invoice ${invoice.invoiceId} sent${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}. Deal ${pendingPayment.dealId} -> PAYMENT_PENDING_OWNER_CONFIRM. Paise aalet ka?`,
+        message: `Website preview (${previewAsset.filename}) & invoice ${invoice.invoiceId} sent${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}. Deal ${pendingPayment.dealId} -> PAYMENT_PENDING_OWNER_CONFIRM. Paise aalet ka?`,
         ownerPrompt,
         replyMarkup,
         ephemeralPaymentLink,
         ephemeralClientMessage,
+        ephemeralClientHtml: previewEmail.htmlBody,
+        deliverableFiles: {
+          previewPath: previewAsset.diskPath,
+          finalPath: null,
+          previewFilename: previewAsset.filename,
+          finalFilename: previewAsset.filename.replace(/-Preview\.html$/, '-Final.html'),
+          writtenToDisk: Boolean(previewAsset.diskPath),
+        },
         invoice,
         gmailSent,
         gmailMessageId,
@@ -1754,20 +1831,22 @@ export async function handleOwnerDealAction(
         };
       }
 
-      const finalDeliveryBody = [
-        `Hi ${firstNameOf(deal.contactName)},`,
-        '',
-        `Thank you — payment for Invoice ${deal.invoiceId || deal.dealId} (INR ${deal.amountInr}) has been confirmed by our team.`,
-        '',
-        `Your final unwatermarked deliverable for ${deal.clientName} (${deal.niche}) is now released and ready for production use.`,
-        `QA Verification Checksum (SHA-256): ${String(deal.deliverableSha256 || 'verified').slice(0, 32)}`,
-        `Scope Delivered: ${deal.requirementsText || deal.niche}`,
-        '',
-        `Reply directly to this email anytime if you need handover walkthrough support.`,
-        '',
-        `Warm regards,`,
-        `CorpOS Delivery Team`,
-      ].join('\n');
+      const payeeName = String(env.CORPOS_PAYEE_NAME || '').trim() || 'Praduman';
+      const finalAsset = await loadOrGenerateDeliverableHtml(deal, 'final', {
+        outputDir: options?.deliverablesDir,
+      });
+      const finalEmail = buildFinalDeliveryClientEmail({
+        firstName: firstNameOf(deal.contactName),
+        clientName: deal.clientName,
+        niche: deal.niche,
+        scopeSummary:
+          deal.requirementsText ||
+          `Custom responsive website with WhatsApp booking for ${deal.clientName}`,
+        invoiceRef: deal.invoiceId || deal.dealId,
+        amountInr: deal.amountInr,
+        finalFilename: finalAsset.filename,
+        payeeName,
+      });
 
       let gmailSent = false;
       let gmailMessageId: string | null = null;
@@ -1777,8 +1856,16 @@ export async function handleOwnerDealAction(
           orchestrator,
           {
             to: deal.contactEmail,
-            subject: `Final Deliverable Released (Paid) — ${deal.clientName}`,
-            body: finalDeliveryBody,
+            subject: finalEmail.subject,
+            body: finalEmail.textBody,
+            htmlBody: finalEmail.htmlBody,
+            attachments: [
+              {
+                filename: finalAsset.filename,
+                contentType: 'text/html; charset="UTF-8"',
+                content: finalAsset.content,
+              },
+            ],
             actorId: 'eng-dev',
             ownerApproved: true,
             contactRecord: {
@@ -1848,14 +1935,23 @@ export async function handleOwnerDealAction(
         eventType: 'DEAL_DELIVERED_PAID',
         targetId: delivered.dealId,
         outcome: 'ALLOW',
-        details: `Owner confirmed payment for ${delivered.clientName} (invoice ${delivered.invoiceId || 'n/a'} marked PAID, INR ${delivered.amountInr}, gmailSent=${gmailSent}, messageId=${gmailMessageId ?? 'local'}). Final QA-verified work (${String(delivered.deliverableSha256 || '').slice(0, 12)}) delivered.`,
+        details: `Owner confirmed payment for ${delivered.clientName} (invoice ${delivered.invoiceId || 'n/a'} marked PAID, INR ${delivered.amountInr}, attachment=${finalAsset.filename}, gmailSent=${gmailSent}, messageId=${gmailMessageId ?? 'local'}). Final work delivered.`,
       });
 
       return {
         ok: true,
         deal: delivered,
         action,
-        message: `Payment confirmed! Invoice ${delivered.invoiceId || 'n/a'} marked PAID and final work delivered (${delivered.dealId} -> DELIVERED_AND_PAID)${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}.`,
+        message: `Payment confirmed! Invoice ${delivered.invoiceId || 'n/a'} marked PAID and final website (${finalAsset.filename}) delivered (${delivered.dealId} -> DELIVERED_AND_PAID)${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}.`,
+        ephemeralClientMessage: finalEmail.textBody,
+        ephemeralClientHtml: finalEmail.htmlBody,
+        deliverableFiles: {
+          previewPath: null,
+          finalPath: finalAsset.diskPath,
+          previewFilename: finalAsset.filename.replace(/-Final\.html$/, '-Preview.html'),
+          finalFilename: finalAsset.filename,
+          writtenToDisk: Boolean(finalAsset.diskPath),
+        },
         invoice: paidInvoice,
         gmailSent,
         gmailMessageId,

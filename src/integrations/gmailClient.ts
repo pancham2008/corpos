@@ -20,6 +20,7 @@ import { evaluateActionPolicy } from '../core/policyEngine.ts';
 import { scanForSecrets } from '../core/security.ts';
 import type {
   ApprovalTicket,
+  EmailAttachment,
   GmailContactRecord,
   GmailReplyFetchResult,
   GmailReplyMessage,
@@ -35,6 +36,10 @@ export interface SendAuthorizedEmailInput {
   to: string;
   subject: string;
   body: string;
+  /** Optional UTF-8 HTML email body. When provided, sends Content-Type: text/html; charset="UTF-8". */
+  htmlBody?: string;
+  /** Optional file attachments (encoded via multipart/mixed + RFC 2045 base64). */
+  attachments?: EmailAttachment[];
   actorId?: string;
   taskId?: string | null;
   contactRecord?: GmailContactRecord | null;
@@ -68,21 +73,28 @@ function hasCrlf(value: string): boolean {
 }
 
 /**
+ * Isomorphic UTF-8 -> standard RFC 4648 base64 encoder (works in Node.js 24 and browsers).
+ */
+export function encodeBase64Utf8(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+/**
  * Isomorphic UTF-8 -> RFC 4648 base64url encoder (works in Node.js 24 and browsers).
  */
 export function encodeBase64Url(input: string): string {
-  const bytes = new TextEncoder().encode(input);
-  let base64: string;
-  if (typeof Buffer !== 'undefined') {
-    base64 = Buffer.from(bytes).toString('base64');
-  } else {
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 1) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    base64 = btoa(binary);
-  }
-  return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  return encodeBase64Utf8(input)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
 }
 
 /**
@@ -104,18 +116,103 @@ export function decodeBase64Url(input: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+/**
+ * Encodes an email Subject header per RFC 2047 (`=?UTF-8?B?...?=`) whenever
+ * non-ASCII characters appear so Gmail never displays UTF-8 mojibake (e.g. `â€”`).
+ * Pure 7-bit printable ASCII subjects remain plain ASCII.
+ */
+export function encodeRfc2047Subject(subject: string): string {
+  const clean = String(subject || '').replace(/[\r\n]+/g, ' ').trim();
+  if (/^[\x20-\x7E]*$/.test(clean)) {
+    return clean;
+  }
+  return `=?UTF-8?B?${encodeBase64Utf8(clean)}?=`;
+}
+
+function sanitizeAttachmentFilename(filename: string): string {
+  const cleaned = String(filename || 'attachment.html')
+    .replace(/[\r\n\t\x00-\x1F\x7F"'\\/;]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .trim();
+  return cleaned || 'attachment.html';
+}
+
+function wrapBase64Lines(base64: string, lineLength = 76): string {
+  const chunks: string[] = [];
+  for (let i = 0; i < base64.length; i += lineLength) {
+    chunks.push(base64.slice(i, i + lineLength));
+  }
+  return chunks.join('\r\n');
+}
+
 export function buildRfc2822Base64Url(params: {
   to: string;
   subject: string;
   body: string;
+  htmlBody?: string;
+  attachments?: EmailAttachment[];
 }): string {
+  const encodedSubject = encodeRfc2047Subject(params.subject);
+  const hasHtml = Boolean(params.htmlBody && params.htmlBody.trim().length > 0);
+  const attachments = (params.attachments || []).filter(
+    (a) => a && typeof a.content === 'string' && a.filename,
+  );
+
+  if (attachments.length > 0) {
+    const boundary = `----=_CorpOS_MIME_${generateId('b').replace(/[^a-zA-Z0-9]/g, '')}`;
+    const bodyContentType = hasHtml
+      ? 'text/html; charset="UTF-8"'
+      : 'text/plain; charset="UTF-8"';
+    const primaryBody = hasHtml ? String(params.htmlBody) : String(params.body || '');
+
+    const parts: string[] = [
+      `To: ${params.to}`,
+      `Subject: ${encodedSubject}`,
+      'MIME-Version: 1.0',
+      `Content-Type: multipart/mixed; boundary="${boundary}"`,
+      '',
+      `--${boundary}`,
+      `Content-Type: ${bodyContentType}`,
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      primaryBody,
+    ];
+
+    for (const att of attachments) {
+      const safeName = sanitizeAttachmentFilename(att.filename);
+      const safeContentType =
+        String(att.contentType || 'text/html; charset="UTF-8"')
+          .replace(/[\r\n]+/g, ' ')
+          .trim() || 'text/html; charset="UTF-8"';
+      const b64 = wrapBase64Lines(encodeBase64Utf8(att.content));
+      parts.push(
+        `--${boundary}`,
+        `Content-Type: ${safeContentType}; name="${safeName}"`,
+        `Content-Disposition: attachment; filename="${safeName}"`,
+        'Content-Transfer-Encoding: base64',
+        '',
+        b64,
+      );
+    }
+
+    parts.push(`--${boundary}--`, '');
+    return encodeBase64Url(parts.join('\r\n'));
+  }
+
+  const contentType = hasHtml
+    ? 'text/html; charset="UTF-8"'
+    : 'text/plain; charset="UTF-8"';
+  const finalBody = hasHtml ? String(params.htmlBody) : String(params.body || '');
+
   const rfc2822 = [
     `To: ${params.to}`,
-    `Subject: ${params.subject}`,
+    `Subject: ${encodedSubject}`,
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset="UTF-8"',
+    `Content-Type: ${contentType}`,
+    'Content-Transfer-Encoding: 8bit',
     '',
-    params.body,
+    finalBody,
   ].join('\r\n');
   return encodeBase64Url(rfc2822);
 }
@@ -154,6 +251,8 @@ export async function sendAuthorizedEmail(
   const to = String(input.to || '').trim();
   const subject = String(input.subject || '').trim();
   const body = String(input.body || '');
+  const htmlBody = typeof input.htmlBody === 'string' ? input.htmlBody : undefined;
+  const attachments = Array.isArray(input.attachments) ? input.attachments : [];
   const ownerApproved = Boolean(input.ownerApproved);
   const nowDate = options.now ?? new Date();
   const ts = nowDate.toISOString();
@@ -188,9 +287,23 @@ export async function sendAuthorizedEmail(
       reason: 'Email subject is required and must not contain newline characters.',
     };
   }
+  for (const att of attachments) {
+    if (!att.filename || hasCrlf(att.filename) || hasCrlf(att.contentType || '')) {
+      return {
+        ok: false,
+        status: 'ERROR',
+        reason: 'Invalid email attachment header (CRLF in filename or contentType is rejected).',
+      };
+    }
+  }
 
-  // 1. Pre-Model / Outbound Secret Scanner (ASI01 / ASI06) — ALWAYS enforced
-  const scan = scanForSecrets(`${to}\n${subject}\n${body}`);
+  // 1. Pre-Model / Outbound Secret Scanner (ASI01 / ASI06) — ALWAYS enforced across body, HTML & attachments
+  const attachmentTextForScan = attachments
+    .map((a) => `${a.filename}\n${a.content}`)
+    .join('\n');
+  const scan = scanForSecrets(
+    `${to}\n${subject}\n${body}\n${htmlBody || ''}\n${attachmentTextForScan}`,
+  );
   if (!scan.clean) {
     const labels = scan.findings.map((f) => f.label).join(', ');
     await orchestrator.appendAudit({
@@ -349,7 +462,13 @@ export async function sendAuthorizedEmail(
   }
 
   const fetchImpl = options.fetchImpl ?? fetch;
-  const raw = buildRfc2822Base64Url({ to, subject, body });
+  const raw = buildRfc2822Base64Url({
+    to,
+    subject,
+    body,
+    htmlBody,
+    attachments,
+  });
   const startedAt = Date.now();
 
   try {

@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.3.0 Automated Security & Architecture Test Suite (79 Tests)
+ * CorpOS v4.3.1 Automated Security & Architecture Test Suite (80 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -102,7 +102,10 @@ import {
   auditProspectWebsite,
 } from '../src/agency/websiteAuditor.ts';
 import { generateMondayDigest } from '../src/agency/mondayDigest.ts';
-import { syncGmailReplies } from '../src/agency/gmailSync.ts';
+import {
+  stripQuotedEmailReply,
+  syncGmailReplies,
+} from '../src/agency/gmailSync.ts';
 import {
   buildWaMeLink,
   sendWhatsAppCloudMessage,
@@ -155,7 +158,9 @@ import {
   resetLeadIntakeRateLimiter,
 } from '../edge/cloudflare-worker.js';
 import {
+  buildRfc2822Base64Url,
   decodeBase64Url,
+  encodeRfc2047Subject,
   sendAuthorizedEmail,
 } from '../src/integrations/gmailClient.ts';
 import {
@@ -6614,7 +6619,7 @@ test('78. Owner-approved lead_approve, followup_due, work_approve, pay_confirm &
     assert.equal(earlyPay.securityDenied, true);
     assert.equal(sentGmailRequests.length, 2);
 
-    // 4. work_approve sends watermarked preview + ephemeral UPI link via Gmail (NEVER saved in SQLite!)
+    // 4. work_approve sends clean HTML preview + ephemeral UPI link + Preview.html attachment via Gmail (NEVER saved in SQLite!)
     const workRes = await handleOwnerDealAction(orch, dealId, 'work_approve', {
       env: liveEnv,
       fetchImpl: mockGmailFetch,
@@ -6625,9 +6630,10 @@ test('78. Owner-approved lead_approve, followup_due, work_approve, pay_confirm &
     assert.equal(workRes.gmailMessageId, 'gmail-live-msg-3');
     assert.equal(sentGmailRequests.length, 3);
     assert.match(sentGmailRequests[2].decoded, /upi:\/\/pay\?pa=owner-private-78%40okicici/);
-    assert.match(sentGmailRequests[2].decoded, /WATERMARKED/i);
+    assert.match(sentGmailRequests[2].decoded, /Content-Type: multipart\/mixed;/);
+    assert.match(sentGmailRequests[2].decoded, /Radiant-Smile-Clinic-Preview\.html/);
 
-    // 5. pay_confirm sends final unwatermarked deliverable release email via Gmail
+    // 5. pay_confirm sends clean HTML final delivery + Final.html attachment via Gmail
     const payRes = await handleOwnerDealAction(orch, dealId, 'pay_confirm', {
       env: liveEnv,
       fetchImpl: mockGmailFetch,
@@ -6637,8 +6643,8 @@ test('78. Owner-approved lead_approve, followup_due, work_approve, pay_confirm &
     assert.equal(payRes.gmailSent, true);
     assert.equal(payRes.gmailMessageId, 'gmail-live-msg-4');
     assert.equal(sentGmailRequests.length, 4);
-    assert.match(sentGmailRequests[3].decoded, /payment for Invoice .* confirmed/i);
-    assert.match(sentGmailRequests[3].decoded, /unwatermarked/i);
+    assert.match(sentGmailRequests[3].decoded, /Payment for Invoice .* confirmed/i);
+    assert.match(sentGmailRequests[3].decoded, /Radiant-Smile-Clinic-Final\.html/);
 
     // 6. Verify ZERO secrets (UPI ID, Payee Name, Gmail token) persisted anywhere in SQLite
     const serializedState = JSON.stringify(storage.getState());
@@ -7017,6 +7023,248 @@ test('79. syncGmailReplies reads mocked Gmail client reply, strips prompt inject
     storage.close();
   }
 });
+
+test('80. UTF-8 RFC 2047 Subject & clean client HTML emails (zero mojibake/jargon/demo.corpos.local), quoted reply thread stripping, and real HTML website generation + multipart/mixed Gmail attachments', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  const fakeGmailToken = 'ya29.fake-test-token-80';
+  const fakeUpiId = 'pradumansup@ptyes';
+  const fakePayeeName = 'Praduman Supanekar';
+  let createdPreviewPath = null;
+  let createdFinalPath = null;
+
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+
+    // (a1) Verify RFC 2047 UTF-8 Subject encoding prevents â€” mojibake
+    const encodedUnicodeSubj = encodeRfc2047Subject('Website Preview — Live Smile Clinic ₹15,000');
+    assert.match(encodedUnicodeSubj, /^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/);
+    const decodedUnicodeSubj = Buffer.from(
+      encodedUnicodeSubj.replace(/^=\?UTF-8\?B\?/, '').replace(/\?=$/, ''),
+      'base64',
+    ).toString('utf8');
+    assert.equal(decodedUnicodeSubj, 'Website Preview — Live Smile Clinic ₹15,000');
+    assert.equal(encodeRfc2047Subject('Website Preview - Live Smile Clinic'), 'Website Preview - Live Smile Clinic');
+
+    const rawUnicodeMime = decodeBase64Url(
+      buildRfc2822Base64Url({
+        to: 'client@livesmile.example',
+        subject: 'Invoice — ₹15,000',
+        body: 'Fallback text',
+        htmlBody: '<p>Hello &#8377;15,000</p>',
+      }),
+    );
+    assert.match(rawUnicodeMime, /^Subject: =\?UTF-8\?B\?/m);
+    assert.match(rawUnicodeMime, /Content-Type: text\/html; charset="UTF-8"/);
+    assert.doesNotMatch(rawUnicodeMime, /â€”/);
+
+    // (b1) Verify stripQuotedEmailReply cleans Gmail On...wrote:, > lines, and Outlook From/Sent blocks
+    const quotedGmail = [
+      'Yes, please build a clean clinic website with WhatsApp appointment booking!',
+      '',
+      'On Tue, Dec 10, 2026 at 11:20 AM Praduman <owner@example.com> wrote:',
+      '> Hi Dr. Sneha,',
+      '> I noticed Live Smile Clinic could convert more mobile visitors.',
+      '> Warm regards, Meera',
+    ].join('\n');
+    const strippedGmail = stripQuotedEmailReply(quotedGmail);
+    assert.equal(
+      strippedGmail,
+      'Yes, please build a clean clinic website with WhatsApp appointment booking!',
+    );
+
+    const quotedOutlook = [
+      'Sounds great, let us proceed with the landing page.',
+      '',
+      'From: Praduman Supanekar <owner@example.com>',
+      'Sent: Wednesday, December 11, 2026 9:00 AM',
+      'To: client@livesmile.example',
+      'Subject: Quick idea for Live Smile Clinic',
+      '',
+      'Previous outreach email body here.',
+    ].join('\n');
+    assert.equal(
+      stripQuotedEmailReply(quotedOutlook),
+      'Sounds great, let us proceed with the landing page.',
+    );
+
+    // (a2 + b2 + c) Run full hermetic pipeline with mocked Gmail send & reply sync
+    const sentEmails = [];
+    const replyBase64Url = Buffer.from(quotedGmail, 'utf8')
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+
+    const mockFetch = async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        const decoded = decodeBase64Url(String(body.raw || ''));
+        const id = `gm-80-${sentEmails.length + 1}`;
+        sentEmails.push({ id, decoded });
+        return new Response(JSON.stringify({ id }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (urlStr.startsWith('https://gmail.googleapis.com/gmail/v1/users/me/messages?')) {
+        return new Response(
+          JSON.stringify({ messages: [{ id: 'gm-reply-8001', threadId: 'th-8001' }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (urlStr.startsWith('https://gmail.googleapis.com/gmail/v1/users/me/messages/gm-reply-8001')) {
+        return new Response(
+          JSON.stringify({
+            id: 'gm-reply-8001',
+            threadId: 'th-8001',
+            payload: {
+              headers: [
+                { name: 'From', value: 'Dr. Sneha <sneha@livesmile.example>' },
+                { name: 'Subject', value: 'Re: quick idea for live dental' },
+                { name: 'Date', value: 'Wed, 11 Dec 2026 10:00:00 +0530' },
+              ],
+              mimeType: 'text/plain',
+              body: { data: replyBase64Url },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      throw new Error(`Unexpected fetch URL in Test 80: ${urlStr}`);
+    };
+
+    const env = {
+      CORPOS_GMAIL_TOKEN: fakeGmailToken,
+      CORPOS_UPI_ID: fakeUpiId,
+      CORPOS_PAYEE_NAME: fakePayeeName,
+    };
+
+    // 1. Discover lead -> default outreach copy must NOT contain fake https://demo.corpos.local/... URLs
+    const disc = await discoverAgencyLead(orch, {
+      niche: 'Dental Clinic Website',
+      clientName: 'Live Smile Clinic',
+      contactName: 'Dr. Sneha',
+      contactEmail: 'sneha@livesmile.example',
+      amountInr: 15000,
+    });
+    const dealId = disc.deal.dealId;
+    assert.doesNotMatch(disc.deal.outreachBody, /demo\.corpos\.local/i);
+    assert.doesNotMatch(String(disc.outreachDraft?.whatsappMessage || ''), /demo\.corpos\.local/i);
+
+    // 2. Owner approves outreach -> sends UTF-8 HTML email with zero demo.corpos.local URLs
+    const leadRes = await handleOwnerDealAction(orch, dealId, 'lead_approve', {
+      env,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(leadRes.ok, true);
+    assert.equal(leadRes.gmailSent, true);
+    assert.match(sentEmails[0].decoded, /Content-Type: text\/html; charset="UTF-8"/);
+    assert.doesNotMatch(sentEmails[0].decoded, /demo\.corpos\.local/i);
+
+    // 3. syncGmailReplies strips quoted "On ... wrote:" and "> ..." lines before storing requirementsText
+    const syncRes = await syncGmailReplies(orch, { env, fetchImpl: mockFetch });
+    assert.equal(syncRes.ok, true);
+    assert.equal(syncRes.processed.length, 1);
+    const dealAfterReply = storage.getState().agencyDeals.find((d) => d.dealId === dealId);
+    assert.ok(dealAfterReply);
+    assert.equal(dealAfterReply.status, 'INTERESTED_PENDING_BUILD');
+    assert.equal(
+      dealAfterReply.requirementsText,
+      'Yes, please build a clean clinic website with WhatsApp appointment booking!',
+    );
+    assert.doesNotMatch(dealAfterReply.requirementsText, /On Tue, Dec 10/i);
+    assert.doesNotMatch(dealAfterReply.requirementsText, /Warm regards, Meera/i);
+
+    // 4. build_approve generates real responsive HTML website files under artifacts/deliverables/
+    const buildRes = await handleOwnerDealAction(orch, dealId, 'build_approve', {
+      env,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(buildRes.ok, true);
+    assert.ok(buildRes.deliverableFiles);
+    assert.equal(buildRes.deliverableFiles.writtenToDisk, true);
+    assert.equal(buildRes.deliverableFiles.previewFilename, 'Live-Smile-Clinic-Preview.html');
+    assert.equal(buildRes.deliverableFiles.finalFilename, 'Live-Smile-Clinic-Final.html');
+
+    createdPreviewPath = buildRes.deliverableFiles.previewPath;
+    createdFinalPath = buildRes.deliverableFiles.finalPath;
+    assert.ok(createdPreviewPath && createdPreviewPath.includes(path.join('artifacts', 'deliverables')));
+    assert.ok(createdFinalPath && createdFinalPath.includes(path.join('artifacts', 'deliverables')));
+    assert.equal(fs.existsSync(createdPreviewPath), true);
+    assert.equal(fs.existsSync(createdFinalPath), true);
+
+    const previewHtmlDisk = fs.readFileSync(createdPreviewPath, 'utf8');
+    const finalHtmlDisk = fs.readFileSync(createdFinalPath, 'utf8');
+    assert.match(previewHtmlDisk, /<!DOCTYPE html>/i);
+    assert.match(previewHtmlDisk, /Live Smile Clinic/);
+    assert.match(previewHtmlDisk, /https:\/\/wa\.me\//);
+    assert.match(previewHtmlDisk, /PREVIEW/);
+    assert.match(finalHtmlDisk, /<!DOCTYPE html>/i);
+    assert.match(finalHtmlDisk, /Live Smile Clinic/);
+    assert.doesNotMatch(finalHtmlDisk, /class="preview-banner"/);
+
+    // 5. work_approve sends clean client HTML email + Payment Box + multipart/mixed Live-Smile-Clinic-Preview.html attachment
+    const workRes = await handleOwnerDealAction(orch, dealId, 'work_approve', {
+      env,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(workRes.ok, true);
+    assert.equal(workRes.gmailSent, true);
+    const workMime = sentEmails[1].decoded;
+    assert.match(workMime, /^MIME-Version: 1\.0$/m);
+    assert.match(workMime, /^Content-Type: multipart\/mixed; boundary="/m);
+    assert.match(workMime, /Content-Type: text\/html; charset="UTF-8"/);
+    assert.match(workMime, /Content-Disposition: attachment; filename="Live-Smile-Clinic-Preview\.html"/);
+    assert.match(workMime, /Hi Dr\.,/);
+    assert.match(workMime, /15,000 INR/);
+    assert.match(workMime, /Praduman Supanekar/);
+    assert.match(workMime, /pradumansup@ptyes/);
+    assert.match(workMime, /upi:\/\/pay\?pa=pradumansup%40ptyes/);
+    assert.match(workMime, /Pay via UPI/);
+    assert.match(workMime, /Best regards,/);
+    // Zero mojibake & zero internal developer jargon
+    assert.doesNotMatch(workMime, /â€”/);
+    assert.doesNotMatch(workMime, /watermarked/i);
+    assert.doesNotMatch(workMime, /checksum/i);
+    assert.doesNotMatch(workMime, /QA-verified/i);
+    assert.doesNotMatch(workMime, /demo\.corpos\.local/i);
+
+    // 6. pay_confirm sends clean client HTML email + multipart/mixed Live-Smile-Clinic-Final.html attachment
+    const payRes = await handleOwnerDealAction(orch, dealId, 'pay_confirm', {
+      env,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(payRes.ok, true);
+    assert.equal(payRes.gmailSent, true);
+    const payMime = sentEmails[2].decoded;
+    assert.match(payMime, /^Content-Type: multipart\/mixed; boundary="/m);
+    assert.match(payMime, /Content-Type: text\/html; charset="UTF-8"/);
+    assert.match(payMime, /Content-Disposition: attachment; filename="Live-Smile-Clinic-Final\.html"/);
+    assert.match(payMime, /Praduman Supanekar/);
+    assert.doesNotMatch(payMime, /â€”/);
+    assert.doesNotMatch(payMime, /unwatermarked/i);
+    assert.doesNotMatch(payMime, /watermarked/i);
+    assert.doesNotMatch(payMime, /checksum/i);
+    assert.doesNotMatch(payMime, /SHA-256/i);
+
+    // Verify UPI ID & Payee Name STILL NEVER persisted in SQLite
+    const stateDump = JSON.stringify(storage.getState());
+    assert.equal(stateDump.includes(fakeUpiId), false);
+    assert.equal(stateDump.includes(fakePayeeName), false);
+    assert.equal(stateDump.includes(fakeGmailToken), false);
+  } finally {
+    storage.close();
+    if (createdPreviewPath && fs.existsSync(createdPreviewPath)) {
+      fs.rmSync(createdPreviewPath, { force: true });
+    }
+    if (createdFinalPath && fs.existsSync(createdFinalPath)) {
+      fs.rmSync(createdFinalPath, { force: true });
+    }
+  }
+});
+
 
 
 
