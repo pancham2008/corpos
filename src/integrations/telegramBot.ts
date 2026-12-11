@@ -9,10 +9,30 @@
  * - Intelligent Alert Helper: sendOwnerAlert(severity, title, body)
  */
 
+import {
+  buildBuildApprovalKeyboard,
+  buildLeadApprovalKeyboard,
+  buildPaymentConfirmKeyboard,
+  buildWorkReadyKeyboard,
+  handleOwnerDealAction,
+} from '../business/agencyPipeline.ts';
 import type { BlackboardMeetingEngine } from '../core/meetings.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import { runAutonomousTick } from '../core/scheduler.ts';
 import { verifyAuditChain } from '../core/security.ts';
+import type {
+  AgencyActionName,
+  AgencyDealStatus,
+  TelegramCallbackQuery,
+  TelegramInlineKeyboardMarkup,
+} from '../core/types.ts';
+
+export {
+  buildBuildApprovalKeyboard,
+  buildLeadApprovalKeyboard,
+  buildPaymentConfirmKeyboard,
+  buildWorkReadyKeyboard,
+};
 
 export type TelegramAlertSeverity = 'INFO' | 'WARNING' | 'CRITICAL';
 
@@ -31,6 +51,7 @@ export interface TelegramUpdate {
       username?: string;
     };
   };
+  callback_query?: TelegramCallbackQuery;
 }
 
 export interface TelegramRuntimeOptions {
@@ -39,6 +60,7 @@ export interface TelegramRuntimeOptions {
   fetchImpl?: typeof fetch;
   orchestrator?: CorpOSOrchestrator;
   env?: Record<string, string | undefined>;
+  replyMarkup?: TelegramInlineKeyboardMarkup;
 }
 
 export interface TelegramCommandOutcome {
@@ -48,6 +70,10 @@ export interface TelegramCommandOutcome {
   sentToTelegram: boolean;
   securityDenied: boolean;
   updateId: number;
+  callbackData?: string;
+  dealId?: string;
+  dealStatus?: AgencyDealStatus;
+  replyMarkup?: TelegramInlineKeyboardMarkup;
 }
 
 function readEnv(
@@ -138,14 +164,19 @@ export async function sendOwnerAlert(
   const text = `${prefix} CorpOS — ${title}\n\n${body}`;
 
   try {
+    const payload: Record<string, unknown> = {
+      chat_id: ownerChatId,
+      text,
+      disable_web_page_preview: true,
+    };
+    if (options.replyMarkup) {
+      payload.reply_markup = options.replyMarkup;
+    }
+
     const resp = await telegramApiCall(
       botToken,
       'sendMessage',
-      {
-        chat_id: ownerChatId,
-        text,
-        disable_web_page_preview: true,
-      },
+      payload,
       fetchImpl,
     );
 
@@ -166,6 +197,21 @@ export async function sendOwnerAlert(
     const msg = err instanceof Error ? err.message : String(err);
     return { sent: false, error: msg };
   }
+}
+
+/**
+ * Sends a 1-Click Inline Keyboard Action Card strictly to CORPOS_TELEGRAM_CHAT_ID.
+ */
+export async function sendOwnerActionCard(
+  title: string,
+  body: string,
+  replyMarkup: TelegramInlineKeyboardMarkup,
+  options: TelegramRuntimeOptions = {},
+): Promise<{ sent: boolean; status?: number; error?: string }> {
+  return sendOwnerAlert('INFO', title, body, {
+    ...options,
+    replyMarkup,
+  });
 }
 
 /**
@@ -233,9 +279,6 @@ export async function handleTelegramUpdate(
   options: TelegramRuntimeOptions = {},
 ): Promise<TelegramCommandOutcome> {
   const { botToken, ownerChatId, fetchImpl } = resolveTelegramConfig(options);
-  const message = update.message;
-  const rawText = (message?.text ?? '').trim();
-  const incomingChatId = message?.chat?.id;
 
   if (!ownerChatId) {
     await orchestrator.appendAudit({
@@ -247,13 +290,146 @@ export async function handleTelegramUpdate(
     });
     return {
       accepted: false,
-      command: rawText || '(empty)',
+      command:
+        update.callback_query?.data ||
+        (update.message?.text ?? '').trim() ||
+        '(empty)',
       replyText: 'Owner chat lock not configured.',
       sentToTelegram: false,
       securityDenied: true,
       updateId: update.update_id,
     };
   }
+
+  // Handle native Telegram 1-Click Inline Keyboard callback_query
+  if (update.callback_query) {
+    const cb = update.callback_query;
+    const cbChatId = cb.message?.chat?.id ?? cb.from?.id;
+    const cbFromId = cb.from?.id;
+    const callbackData = String(cb.data ?? '').trim();
+
+    // STRICT OWNER CHAT-ID LOCK on callback_query (both chat.id and from.id)
+    if (
+      cbChatId === undefined ||
+      String(cbChatId) !== String(ownerChatId) ||
+      (cbFromId !== undefined && String(cbFromId) !== String(ownerChatId))
+    ) {
+      const foreignId = String(cbChatId ?? cbFromId ?? 'unknown');
+      await orchestrator.appendAudit({
+        actorId: `telegram-foreign:${foreignId}`,
+        eventType: 'SECURITY_DENY',
+        targetId: 'telegram_callback_query',
+        outcome: 'DENY',
+        details: `Rejected unauthorized Telegram callback_query "${callbackData}" from foreign chat/user "${foreignId}" (expected owner chat_id).`,
+      });
+      return {
+        accepted: false,
+        command: callbackData || '(empty-callback)',
+        callbackData,
+        replyText: 'Unauthorized callback_query rejected.',
+        sentToTelegram: false,
+        securityDenied: true,
+        updateId: update.update_id,
+      };
+    }
+
+    const match = callbackData.match(
+      /^cb:(lead_approve|lead_reject|build_approve|work_approve|pay_confirm|pay_wait):([a-zA-Z0-9_-]+)$/,
+    );
+    if (!match) {
+      const replyText = `Unsupported callback payload: ${callbackData || '(empty)'}`;
+      return {
+        accepted: false,
+        command: callbackData || '(invalid-callback)',
+        callbackData,
+        replyText,
+        sentToTelegram: false,
+        securityDenied: false,
+        updateId: update.update_id,
+      };
+    }
+
+    const action = match[1] as AgencyActionName;
+    const dealId = match[2];
+    let actionRes;
+    try {
+      actionRes = await handleOwnerDealAction(orchestrator, dealId, action, {
+        env: options.env,
+        fetchImpl,
+      });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      return {
+        accepted: false,
+        command: callbackData,
+        callbackData,
+        dealId,
+        replyText: errMsg,
+        sentToTelegram: false,
+        securityDenied: false,
+        updateId: update.update_id,
+      };
+    }
+
+    const replyText = actionRes.ownerPrompt || actionRes.message;
+
+    await orchestrator.appendAudit({
+      actorId: `owner:telegram:${ownerChatId}`,
+      eventType: 'TELEGRAM_CALLBACK',
+      targetId: dealId,
+      outcome: actionRes.ok ? 'ALLOW' : 'DENY',
+      details: `Processed 1-click Telegram callback ${callbackData} -> deal status ${actionRes.deal.status}.`,
+    });
+
+    let sentToTelegram = false;
+    if (botToken) {
+      try {
+        await telegramApiCall(
+          botToken,
+          'answerCallbackQuery',
+          {
+            callback_query_id: cb.id,
+            text: actionRes.message.slice(0, 180),
+          },
+          fetchImpl,
+        );
+        const msgPayload: Record<string, unknown> = {
+          chat_id: ownerChatId,
+          text: replyText,
+          disable_web_page_preview: true,
+        };
+        if (actionRes.replyMarkup) {
+          msgPayload.reply_markup = actionRes.replyMarkup;
+        }
+        const sent = await telegramApiCall(
+          botToken,
+          'sendMessage',
+          msgPayload,
+          fetchImpl,
+        );
+        sentToTelegram = sent.ok;
+      } catch {
+        sentToTelegram = false;
+      }
+    }
+
+    return {
+      accepted: actionRes.ok,
+      command: callbackData,
+      callbackData,
+      dealId,
+      dealStatus: actionRes.deal.status,
+      replyText,
+      replyMarkup: actionRes.replyMarkup,
+      sentToTelegram,
+      securityDenied: Boolean(actionRes.securityDenied),
+      updateId: update.update_id,
+    };
+  }
+
+  const message = update.message;
+  const rawText = (message?.text ?? '').trim();
+  const incomingChatId = message?.chat?.id;
 
   // STRICT OWNER CHAT-ID LOCK (ASI03 / ASI09)
   if (

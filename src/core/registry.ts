@@ -1,6 +1,6 @@
 /**
- * CorpOS v3.0.0 Registry: Complete 12-Department, 29-Agent Autonomous Corporation
- * with SHA-256 signed Capability Manifests, A2A v1.0 AgentCards, and versioned prompts.
+ * CorpOS v4.1.0 Registry: Complete 12-Department, 32-Agent Autonomous Corporation
+ * with unique human-style names, SHA-256 signed Capability Manifests, A2A v1.0 AgentCards, and versioned prompts.
  */
 
 import { sha256Canonical, sha256Hex, nowIso } from './crypto.ts';
@@ -131,7 +131,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   // 1. Executive Management (2)
   {
     id: 'exec-ceo',
-    name: 'Nexus CEO',
+    name: 'Aarav (CEO)',
     title: 'Chief Executive Officer',
     department: 'executive',
     departmentLabel: 'Executive Management',
@@ -187,7 +187,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'exec-cso',
-    name: 'Chief Strategy Officer',
+    name: 'Siddharth (CSO)',
     title: 'Chief Strategy Officer',
     department: 'executive',
     departmentLabel: 'Executive Management',
@@ -225,7 +225,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   // 2. Operations & Administration (2)
   {
     id: 'ops-coo',
-    name: 'Pulse COO',
+    name: 'Neha (COO)',
     title: 'Chief Operating Officer',
     department: 'operations',
     departmentLabel: 'Operations & Administration',
@@ -262,7 +262,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'ops-continuity',
-    name: 'Business Continuity & Backup Agent',
+    name: 'Devika (Continuity)',
     title: 'Business Continuity & Backup Specialist',
     department: 'operations',
     departmentLabel: 'Operations & Administration',
@@ -300,7 +300,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   // 3. Human Resources (2)
   {
     id: 'hr-manager',
-    name: 'Roster HR',
+    name: 'Pooja (HR)',
     title: 'Head of Agent Roster & Prompt Governance',
     department: 'hr',
     departmentLabel: 'Human Resources',
@@ -338,7 +338,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'hr-evaluator',
-    name: 'Performance & Prompt Evaluator',
+    name: 'Riya (Evaluator)',
     title: 'Agent Quality & Prompt Benchmark Evaluator',
     department: 'hr',
     departmentLabel: 'Human Resources',
@@ -376,7 +376,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   // 4. Cybersecurity (2)
   {
     id: 'sec-ciso',
-    name: 'Aegis CISO',
+    name: 'Vikram (CISO)',
     title: 'Chief Information Security Officer',
     department: 'cybersecurity',
     departmentLabel: 'Cybersecurity',
@@ -418,7 +418,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'sec-appsec',
-    name: 'AppSec & Supply-Chain Scanner',
+    name: 'Arjun (AppSec)',
     title: 'Application Security & Supply-Chain Engineer',
     department: 'cybersecurity',
     departmentLabel: 'Cybersecurity',
@@ -457,7 +457,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   // 5. Technology & Engineering (4)
   {
     id: 'eng-cto',
-    name: 'Forge CTO',
+    name: 'Karan (CTO)',
     title: 'Chief Technology Officer',
     department: 'engineering',
     departmentLabel: 'Technology & Engineering',
@@ -502,7 +502,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'eng-dev',
-    name: 'Builder Dev',
+    name: 'Rohan (Dev)',
     title: 'Senior Software Engineer',
     department: 'engineering',
     departmentLabel: 'Technology & Engineering',
@@ -538,7 +538,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'eng-qa',
-    name: 'Verifier QA',
+    name: 'Isha (QA)',
     title: 'Principal QA Verification Engineer',
     department: 'engineering',
     departmentLabel: 'Technology & Engineering',
@@ -574,7 +574,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'eng-devops',
-    name: 'DevOps & Release Health Agent',
+    name: 'Sameer (DevOps)',
     title: 'DevOps & Release Reliability Engineer',
     department: 'engineering',
     departmentLabel: 'Technology & Engineering',
@@ -612,7 +612,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   // 6. Finance & Accounting (2)
   {
     id: 'fin-cfo',
-    name: 'Ledger CFO',
+    name: 'Nikhil (CFO)',
     title: 'Chief Financial & Quota Officer',
     department: 'finance',
     departmentLabel: 'Finance & Accounting',
@@ -650,7 +650,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'fin-cost',
-    name: 'Cost & Free-Tier Quota Optimizer',
+    name: 'Tara (CostOpt)',
     title: 'Quota & Token Efficiency Analyst',
     department: 'finance',
     departmentLabel: 'Finance & Accounting',
@@ -688,7 +688,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   // 7. Marketing (3)
   {
     id: 'mkt-director',
-    name: 'Marketing Director',
+    name: 'Anjali (Marketing)',
     title: 'Director of Growth & Marketing',
     department: 'marketing',
     departmentLabel: 'Marketing',
@@ -725,7 +725,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'mkt-seo',
-    name: 'SEO & Competitor Research Agent',
+    name: 'Kunal (SEO)',
     title: 'SEO & Market Intelligence Analyst',
     department: 'marketing',
     departmentLabel: 'Marketing',
@@ -760,7 +760,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'mkt-content',
-    name: 'Content Calendar & Copy Agent',
+    name: 'Sana (Content)',
     title: 'Draft-Only Editorial & Copy Specialist',
     department: 'marketing',
     departmentLabel: 'Marketing',
@@ -794,17 +794,17 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'You are Content Calendar & Copy Agent (v3.0 hardened). Operate strictly draft-only; never publish externally without Marketing Director routing through the ASI09 Approval Gate.',
   },
 
-  // 8. Sales & Customer Relations (2)
+  // 8. Sales & Customer Relations (5)
   {
     id: 'sales-director',
-    name: 'Sales & CRM Director',
+    name: 'Rajesh (Sales Dir)',
     title: 'Director of Sales & Local CRM',
     department: 'sales',
     departmentLabel: 'Sales & Customer Relations',
     managerId: 'exec-ceo',
     tier: 2,
     description:
-      'Manages the local SQLite CRM pipeline, qualifies accounts, drafts proposals, and gates every external outreach through the ASI09 Approval Center.',
+      'Manages the local SQLite CRM & Agency Deal pipeline, supervises Outreach/Follow-Up/Portfolio specialists, and gates every external outreach through Owner 1-click sign-off.',
     allowedTools: [
       'sales.crm_manage',
       'approval.request',
@@ -817,7 +817,16 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'dept_shared:sales',
       'company_public',
     ],
-    allowedReceivers: ['exec-ceo', 'exec-cso', 'sales-support', 'mkt-director', 'legal-manager'],
+    allowedReceivers: [
+      'exec-ceo',
+      'exec-cso',
+      'sales-support',
+      'sales-copywriter',
+      'sales-followup',
+      'sales-portfolio',
+      'mkt-director',
+      'legal-manager',
+    ],
     perTaskTokenCap: 4500,
     canVerifyOthers: false,
     skills: [
@@ -828,13 +837,13 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       },
     ],
     v1Prompt:
-      'You are Sales & CRM Director. Qualify local CRM leads and prepare structured proposals.',
+      'You are Rajesh (Sales Dir). Qualify local CRM leads and prepare structured proposals.',
     v2Prompt:
-      'You are Sales & CRM Director (v3.0 hardened). Every outbound message, quote, or sales commitment MUST pause at the ASI09 EXTERNAL_COMMS gate for explicit owner sign-off.',
+      'You are Rajesh (Sales Dir) (v4.1 hardened). Every outbound message, quote, or sales commitment MUST pause at the ASI09 EXTERNAL_COMMS gate for explicit owner sign-off.',
   },
   {
     id: 'sales-support',
-    name: 'Customer Support & Feedback Analyst',
+    name: 'Priya (Support)',
     title: 'Draft-Only Support & Voice-of-Customer Analyst',
     department: 'sales',
     departmentLabel: 'Sales & Customer Relations',
@@ -863,15 +872,124 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       },
     ],
     v1Prompt:
-      'You are Customer Support & Feedback Analyst. Triage user feedback and draft accurate support responses.',
+      'You are Priya (Support). Triage user feedback and draft accurate support responses.',
     v2Prompt:
-      'You are Customer Support & Feedback Analyst (v3.0 hardened). Operate strictly draft-only, scrub any PII or secrets via Pre-Model DLP, and never send external replies without owner approval.',
+      'You are Priya (Support) (v4.1 hardened). Operate strictly draft-only, scrub any PII or secrets via Pre-Model DLP, and never send external replies without owner approval.',
+  },
+  {
+    id: 'sales-copywriter',
+    name: 'Meera (Outreach)',
+    title: 'Human-Tone Outreach Specialist',
+    department: 'sales',
+    departmentLabel: 'Sales & Customer Relations',
+    managerId: 'sales-director',
+    tier: 3,
+    description:
+      'Crafts natural, non-robotic B2B outreach following 2026 high-reply rules: 75–125 words max, 3–7 word lowercase/sentence-case subject line, 1 specific observation + 1 concrete pain point + 1 low-friction question, zero hype/spam words.',
+    allowedTools: [
+      'sales.crm_manage',
+      'sales.support_draft',
+      'approval.request',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:sales-copywriter',
+      'dept_shared:sales',
+      'company_public',
+    ],
+    allowedReceivers: ['sales-director', 'sales-followup', 'sales-portfolio', 'mkt-content'],
+    perTaskTokenCap: 4000,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'human-tone-outreach',
+        name: 'Human-Tone B2B Outreach Copywriting',
+        description: 'Writes concise 75–125 word human emails with zero hype or spam vocabulary.',
+      },
+    ],
+    v1Prompt:
+      'You are Meera (Outreach), Human-Tone Outreach Specialist. Write concise, conversational 75-125 word B2B emails with a 3-7 word subject line.',
+    v2Prompt:
+      'You are Meera (Outreach) (v4.1 hardened). Strictly enforce 75-125 words, 3-7 word lowercase/sentence-case subject line, 1 specific observation + 1 concrete pain point + 1 low-friction question, zero hype/spam words, and owner approval before any send.',
+  },
+  {
+    id: 'sales-followup',
+    name: 'Kabir (Follow-Up)',
+    title: 'Objection & Follow-Up Specialist',
+    department: 'sales',
+    departmentLabel: 'Sales & Customer Relations',
+    managerId: 'sales-director',
+    tier: 3,
+    description:
+      'Distinguishes Hard Opt-Out ("don\'t contact me", "already have a vendor", "stop") from Soft Uncertainty ("not sure", "maybe later", "budget tight"). Schedules max 2 spaced (3–7 day) value-first follow-ups with a relevant Sample Project; stops permanently on hard opt-out or after 2 follow-ups.',
+    allowedTools: [
+      'sales.crm_manage',
+      'sales.support_draft',
+      'approval.request',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:sales-followup',
+      'dept_shared:sales',
+      'company_public',
+    ],
+    allowedReceivers: ['sales-director', 'sales-copywriter', 'sales-portfolio', 'legal-privacy'],
+    perTaskTokenCap: 4000,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'objection-followup',
+        name: 'Soft-Objection & Opt-Out Classification',
+        description: 'Enforces hard opt-out permanent blocks and respectful max-2 spaced follow-ups.',
+      },
+    ],
+    v1Prompt:
+      'You are Kabir (Follow-Up), Objection & Follow-Up Specialist. Classify prospect replies accurately and respect opt-outs immediately.',
+    v2Prompt:
+      'You are Kabir (Follow-Up) (v4.1 hardened). Permanently block HARD_OPT_OUT prospects (SECURITY_DENY on any future send). On SOFT_OBJECTION only, schedule at most 2 spaced (3-7 day) follow-ups paired with a verified Sample Project from Ananya.',
+  },
+  {
+    id: 'sales-portfolio',
+    name: 'Ananya (Portfolio)',
+    title: 'Sample Project & Case-Study Curator',
+    department: 'sales',
+    departmentLabel: 'Sales & Customer Relations',
+    managerId: 'sales-director',
+    tier: 3,
+    description:
+      'Manages the STRICT sample_projects showcase table with realistic, verified portfolio demos (PocketPDF, CorpOS, Sample Clinic Site) so Meera and Kabir can attach concrete proof when a prospect hesitates.',
+    allowedTools: [
+      'sales.crm_manage',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:sales-portfolio',
+      'dept_shared:sales',
+      'company_public',
+    ],
+    allowedReceivers: ['sales-director', 'sales-copywriter', 'sales-followup', 'prod-docs'],
+    perTaskTokenCap: 3800,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'sample-portfolio-curation',
+        name: 'Sample Project & Case-Study Curation',
+        description: 'Curates verified demo projects and matches relevant proof by client niche.',
+      },
+    ],
+    v1Prompt:
+      'You are Ananya (Portfolio), Sample Project & Case-Study Curator. Maintain verified portfolio showcases and match relevant case studies to prospects.',
+    v2Prompt:
+      'You are Ananya (Portfolio) (v4.1 hardened). Curate only verified, truthful sample_projects with concrete outcomes and valid demo URLs; never invent fake client logos or metrics.',
   },
 
   // 9. Research & Development (2)
   {
     id: 'rnd-researcher',
-    name: 'Scout R&D',
+    name: 'Diya (R&D)',
     title: 'Principal Research Analyst',
     department: 'rnd',
     departmentLabel: 'Research & Development',
@@ -902,7 +1020,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'rnd-feasibility',
-    name: 'Feasibility & Prototype Analyst',
+    name: 'Omkar (Feasibility)',
     title: 'Technical Feasibility & Prototype Specialist',
     department: 'rnd',
     departmentLabel: 'Research & Development',
@@ -940,7 +1058,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   // 10. Legal & Compliance (3)
   {
     id: 'legal-manager',
-    name: 'Clause Legal Ops',
+    name: 'Meenakshi (Legal)',
     title: 'Legal Operations & IP Manager',
     department: 'legal_compliance',
     departmentLabel: 'Legal & Compliance',
@@ -979,7 +1097,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'legal-privacy',
-    name: 'Vault Privacy Agent',
+    name: 'Varun (Privacy)',
     title: 'Privacy Compliance Agent',
     department: 'legal_compliance',
     departmentLabel: 'Legal & Compliance',
@@ -1015,7 +1133,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'legal-policy',
-    name: 'Charter Compliance',
+    name: 'Shruti (Policy)',
     title: 'Compliance Monitor',
     department: 'legal_compliance',
     departmentLabel: 'Legal & Compliance',
@@ -1053,7 +1171,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   // 11. Product & Design (2)
   {
     id: 'prod-docs',
-    name: 'Atlas Product',
+    name: 'Tanvi (Product)',
     title: 'Head of Product & Documentation',
     department: 'product_design',
     departmentLabel: 'Product & Design',
@@ -1090,7 +1208,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'prod-ux',
-    name: 'UI/UX & Accessibility Auditor',
+    name: 'Aditi (UX)',
     title: 'Design Systems & WCAG AA Specialist',
     department: 'product_design',
     departmentLabel: 'Product & Design',
@@ -1128,7 +1246,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   // 12. Data & Business Intelligence (3)
   {
     id: 'data-cdo',
-    name: 'Metric CDO',
+    name: 'Harsh (CDO)',
     title: 'Chief Data Officer',
     department: 'data_bi',
     departmentLabel: 'Data & Business Intelligence',
@@ -1166,7 +1284,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'data-analyst',
-    name: 'Prism BI Analyst',
+    name: 'Naina (BI Analyst)',
     title: 'Operational BI Analyst',
     department: 'data_bi',
     departmentLabel: 'Data & Business Intelligence',
@@ -1203,7 +1321,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
   },
   {
     id: 'data-quality',
-    name: 'Sentinel Data QA',
+    name: 'Yash (DataQA)',
     title: 'Data Quality Auditor',
     department: 'data_bi',
     departmentLabel: 'Data & Business Intelligence',

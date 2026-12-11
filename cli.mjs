@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CorpOS v4.0.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 29 Agents, L0–L5 Policy Engine).
+ * CorpOS v4.1.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 32 Agents, L0–L5 Policy Engine).
  * Commands:
  *   corpos init
  *   corpos status
@@ -62,6 +62,14 @@ import {
   parseRepoSlug,
 } from './src/integrations/githubClient.ts';
 import {
+  addSampleProject,
+  discoverAgencyLead,
+  handleOwnerDealAction,
+  listAgencyDeals,
+  listSampleProjects,
+  processClientReply,
+} from './src/business/agencyPipeline.ts';
+import {
   createInvoiceDraft,
   runAgencyWorkflow,
   runMediaWorkflow,
@@ -84,7 +92,7 @@ function resolveDbPath(override) {
 }
 
 function printHelp() {
-  console.log(`CorpOS v4.0.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 29 Agents, L0–L5 Policy Engine)
+  console.log(`CorpOS v4.1.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 32 Agents, L0–L5 Policy Engine)
 Usage:
   node cli.mjs init
   node cli.mjs status
@@ -110,6 +118,12 @@ Usage:
   node cli.mjs github runs <owner/repo>
   node cli.mjs agency lead "<company>" "<contact>" [--consent]
   node cli.mjs agency invoice <lead_id> <amount_inr> "<description>"
+  node cli.mjs pipeline list
+  node cli.mjs pipeline discover "<niche>" [--company "<name>"] [--contact "<name>"] [--email "<email>"] [--amount <inr>]
+  node cli.mjs pipeline reply <deal_id> "<text>"
+  node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|build_approve|work_approve|pay_confirm|pay_wait|followup_due>
+  node cli.mjs samples list
+  node cli.mjs samples add "<title>" "<niche>" "<demo_url>" [--summary "<text>"] [--outcomes "<text>"]
   node cli.mjs media plan "<topic>"
   node cli.mjs gmail test <to_email>
   node cli.mjs youtube stats
@@ -948,6 +962,178 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
 
       throw new Error(
         'Usage: node cli.mjs agency [lead "<company>" "<contact>" [--consent] | invoice <lead_id> <amount_inr> "<description>"]',
+      );
+    }
+
+    if (cmd === 'pipeline') {
+      const sub = (positionalArgs[0] || 'list').toLowerCase();
+      if (sub === 'list') {
+        const deals = listAgencyDeals(orchestrator);
+        console.log(`=== CorpOS Agency Client Pipeline (${deals.length} deals) ===`);
+        if (deals.length === 0) {
+          console.log('No agency deals yet. Run: node cli.mjs pipeline discover "<niche>"');
+        }
+        for (const d of deals) {
+          console.log(
+            `  - ${d.dealId} | ${d.status} | ${d.clientName} (${d.niche}) | ₹${d.amountInr} | followups=${d.followupCount}/${d.maxFollowups} | opted_out=${d.optedOut ? 1 : 0}`,
+          );
+        }
+        return;
+      }
+
+      if (sub === 'discover') {
+        const rest = positionalArgs.slice(1);
+        let clientName;
+        let contactName;
+        let contactEmail;
+        let amountInr;
+        const nicheTokens = [];
+        for (let i = 0; i < rest.length; i += 1) {
+          if (rest[i] === '--company' && rest[i + 1]) {
+            clientName = rest[++i];
+          } else if (rest[i] === '--contact' && rest[i + 1]) {
+            contactName = rest[++i];
+          } else if (rest[i] === '--email' && rest[i + 1]) {
+            contactEmail = rest[++i];
+          } else if (rest[i] === '--amount' && rest[i + 1]) {
+            amountInr = Number(rest[++i]);
+          } else {
+            nicheTokens.push(rest[i]);
+          }
+        }
+        const niche = nicheTokens.join(' ').trim();
+        if (!niche) {
+          throw new Error('Usage: node cli.mjs pipeline discover "<niche>"');
+        }
+        const res = await discoverAgencyLead(orchestrator, {
+          niche,
+          clientName,
+          contactName,
+          contactEmail,
+          amountInr,
+        });
+        console.log(`=== CorpOS Agency Pipeline Discovery ===`);
+        console.log(`Deal ID:      ${res.deal.dealId}`);
+        console.log(`Client:       ${res.deal.clientName} (${res.deal.contactName} <${res.deal.contactEmail}>)`);
+        console.log(`Status:       ${res.deal.status}`);
+        console.log(`Subject:      ${res.deal.outreachSubject}`);
+        console.log(`Draft Words:  ${res.outreachDraft?.validation.wordCount ?? 0}`);
+        console.log(`Sample Match: ${res.sampleProject?.title ?? 'none'}`);
+        return;
+      }
+
+      if (sub === 'reply') {
+        const dealId = positionalArgs[1];
+        const replyText = positionalArgs.slice(2).join(' ').trim();
+        if (!dealId || !replyText) {
+          throw new Error('Usage: node cli.mjs pipeline reply <deal_id> "<text>"');
+        }
+        const res = await processClientReply(orchestrator, dealId, replyText, {
+          env,
+          fetchImpl,
+        });
+        console.log(`=== CorpOS Agency Reply Processed ===`);
+        console.log(`Deal ID:         ${res.deal.dealId}`);
+        console.log(`Intent:          ${res.classification?.intent ?? 'BLOCKED'}`);
+        console.log(`Status:          ${res.deal.status}`);
+        console.log(`Opted Out:       ${res.deal.optedOut ? 'YES (PERMANENT)' : 'NO'}`);
+        if (res.deal.nextFollowupAt) {
+          console.log(`Next Follow-Up:  ${res.deal.nextFollowupAt}`);
+        }
+        if (res.sampleProject) {
+          console.log(`Sample Attached: ${res.sampleProject.title} (${res.sampleProject.demoUrl})`);
+        }
+        console.log(`Message:         ${res.message}`);
+        return;
+      }
+
+      if (sub === 'action') {
+        const dealId = positionalArgs[1];
+        const actionName = (positionalArgs[2] || '').toLowerCase();
+        const validActions = new Set([
+          'lead_approve',
+          'lead_reject',
+          'build_approve',
+          'work_approve',
+          'pay_confirm',
+          'pay_wait',
+          'followup_due',
+        ]);
+        if (!dealId || !validActions.has(actionName)) {
+          throw new Error(
+            'Usage: node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|build_approve|work_approve|pay_confirm|pay_wait|followup_due>',
+          );
+        }
+        const res = await handleOwnerDealAction(orchestrator, dealId, actionName, {
+          env,
+          fetchImpl,
+        });
+        console.log(`=== CorpOS Agency Pipeline Action ===`);
+        console.log(`Deal ID:      ${res.deal.dealId}`);
+        console.log(`Action:       ${actionName} (ok=${res.ok})`);
+        console.log(`Status:       ${res.deal.status}`);
+        if (res.invoice) {
+          console.log(`Invoice:      ${res.invoice.invoiceId} (${res.invoice.status}, ₹${res.invoice.amountInr})`);
+        }
+        console.log(`Message:      ${res.message}`);
+        return;
+      }
+
+      throw new Error(
+        'Usage: node cli.mjs pipeline [list | discover "<niche>" | reply <deal_id> "<text>" | action <deal_id> <action>]',
+      );
+    }
+
+    if (cmd === 'samples') {
+      const sub = (positionalArgs[0] || 'list').toLowerCase();
+      if (sub === 'list') {
+        const samples = listSampleProjects(orchestrator);
+        console.log(`=== CorpOS Verified Sample Projects (${samples.length}) ===`);
+        for (const s of samples) {
+          console.log(
+            `  - ${s.sampleId} | ${s.title} | ${s.niche} | ${s.demoUrl}`,
+          );
+        }
+        return;
+      }
+
+      if (sub === 'add') {
+        const rest = positionalArgs.slice(1);
+        let summary;
+        let outcomesText;
+        const pos = [];
+        for (let i = 0; i < rest.length; i += 1) {
+          if (rest[i] === '--summary' && rest[i + 1]) {
+            summary = rest[++i];
+          } else if (rest[i] === '--outcomes' && rest[i + 1]) {
+            outcomesText = rest[++i];
+          } else {
+            pos.push(rest[i]);
+          }
+        }
+        const [title, niche, demoUrl] = pos;
+        if (!title || !niche || !demoUrl) {
+          throw new Error(
+            'Usage: node cli.mjs samples add "<title>" "<niche>" "<demo_url>"',
+          );
+        }
+        const created = await addSampleProject(orchestrator, {
+          title,
+          niche,
+          demoUrl,
+          summary,
+          outcomesText,
+        });
+        console.log(`=== CorpOS Sample Project Added ===`);
+        console.log(`Sample ID: ${created.sampleId}`);
+        console.log(`Title:     ${created.title}`);
+        console.log(`Niche:     ${created.niche}`);
+        console.log(`Demo URL:  ${created.demoUrl}`);
+        return;
+      }
+
+      throw new Error(
+        'Usage: node cli.mjs samples [list | add "<title>" "<niche>" "<demo_url>"]',
       );
     }
 

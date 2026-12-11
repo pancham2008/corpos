@@ -145,7 +145,7 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
 
   return (
     <div className="space-y-8">
-      {/* Visual 3-Tier Org Chart (12 Departments / 29 Agents) */}
+      {/* Visual 3-Tier Org Chart (12 Departments / 32 Agents) */}
       <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
@@ -541,7 +541,7 @@ export const OrgAgentsView: React.FC<OrgAgentsViewProps> = ({
         </section>
       )}
 
-      {/* 29-Agent Directory Table */}
+      {/* 32-Agent Directory Table */}
       <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">

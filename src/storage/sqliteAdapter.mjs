@@ -17,6 +17,7 @@ import {
   createBootstrapState,
   createDefaultIntegrations,
   createDefaultPolicyRules,
+  createDefaultSampleProjects,
   createDefaultScheduledJobs,
 } from './adapter.ts';
 
@@ -344,6 +345,54 @@ CREATE TABLE IF NOT EXISTS system_heartbeats (
   created_at TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS sample_projects (
+  sample_id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  niche TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  demo_url TEXT NOT NULL,
+  outcomes_text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS agency_deals (
+  deal_id TEXT PRIMARY KEY,
+  lead_id TEXT,
+  client_name TEXT NOT NULL,
+  contact_name TEXT NOT NULL,
+  contact_email TEXT NOT NULL,
+  niche TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN (
+    'LEAD_PENDING_OWNER',
+    'REJECTED_BY_OWNER',
+    'OUTREACH_SENT',
+    'HARD_OPT_OUT',
+    'SOFT_OBJECTION_FOLLOWUP',
+    'FOLLOW_UP_LATER',
+    'INTERESTED_PENDING_BUILD',
+    'WORK_IN_PROGRESS',
+    'WORK_READY_PENDING_OWNER',
+    'PAYMENT_PENDING_OWNER_CONFIRM',
+    'DELIVERED_AND_PAID'
+  )),
+  opted_out INTEGER NOT NULL DEFAULT 0 CHECK(opted_out IN (0, 1)),
+  requirements_text TEXT NOT NULL,
+  outreach_subject TEXT NOT NULL,
+  outreach_body TEXT NOT NULL,
+  followup_count INTEGER NOT NULL DEFAULT 0,
+  max_followups INTEGER NOT NULL DEFAULT 2,
+  next_followup_at TEXT,
+  attached_sample_id TEXT,
+  deliverable_preview TEXT NOT NULL,
+  deliverable_sha256 TEXT,
+  invoice_id TEXT,
+  amount_inr INTEGER NOT NULL DEFAULT 0,
+  payment_confirmed_at TEXT,
+  delivered_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
 CREATE INDEX IF NOT EXISTS idx_tasks_queue_status ON tasks(status, department, updated_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_objective ON tasks(objective_id);
 CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status, created_at);
@@ -359,6 +408,9 @@ CREATE INDEX IF NOT EXISTS idx_dlq_status ON dead_letter_queue(status, created_a
 CREATE INDEX IF NOT EXISTS idx_tool_exec_created ON tool_executions(action_category, created_at);
 CREATE INDEX IF NOT EXISTS idx_heartbeats_created ON system_heartbeats(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sample_projects_niche ON sample_projects(niche, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agency_deals_status ON agency_deals(status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agency_deals_followup ON agency_deals(opted_out, next_followup_at);
 `;
 
 export class SqliteStorageAdapter {
@@ -508,7 +560,11 @@ export class SqliteStorageAdapter {
         const deptChanged =
           current.department !== seedAgent.department ||
           current.departmentLabel !== seedAgent.departmentLabel;
-        if (missingReceivers || missingTools || deptChanged) {
+        const identityChanged =
+          current.name !== seedAgent.name ||
+          current.title !== seedAgent.title ||
+          current.agentCard?.name !== seedAgent.agentCard?.name;
+        if (missingReceivers || missingTools || deptChanged || identityChanged) {
           await this.upsertAgent({
             ...seedAgent,
             status: current.status,
@@ -561,6 +617,13 @@ export class SqliteStorageAdapter {
     for (const integration of seedIntegrations) {
       if (!existingIntegrationIds.has(integration.integrationId)) {
         await this.upsertIntegration(integration);
+        mutated = true;
+      }
+    }
+
+    if ((this._cache.sampleProjects || []).length === 0) {
+      for (const sample of createDefaultSampleProjects()) {
+        await this.upsertSampleProject(sample);
         mutated = true;
       }
     }
@@ -913,6 +976,48 @@ export class SqliteStorageAdapter {
         createdAt: r.created_at,
       }));
 
+    const sampleProjects = this.db
+      .prepare('SELECT * FROM sample_projects ORDER BY created_at DESC')
+      .all()
+      .map((r) => ({
+        sampleId: r.sample_id,
+        title: r.title,
+        niche: r.niche,
+        summary: r.summary,
+        demoUrl: r.demo_url,
+        outcomesText: r.outcomes_text,
+        createdAt: r.created_at,
+      }));
+
+    const agencyDeals = this.db
+      .prepare('SELECT * FROM agency_deals ORDER BY updated_at DESC')
+      .all()
+      .map((r) => ({
+        dealId: r.deal_id,
+        leadId: r.lead_id,
+        clientName: r.client_name,
+        contactName: r.contact_name,
+        contactEmail: r.contact_email,
+        niche: r.niche,
+        status: r.status,
+        optedOut: Boolean(r.opted_out),
+        requirementsText: r.requirements_text,
+        outreachSubject: r.outreach_subject,
+        outreachBody: r.outreach_body,
+        followupCount: r.followup_count,
+        maxFollowups: r.max_followups,
+        nextFollowupAt: r.next_followup_at,
+        attachedSampleId: r.attached_sample_id,
+        deliverablePreview: r.deliverable_preview,
+        deliverableSha256: r.deliverable_sha256,
+        invoiceId: r.invoice_id,
+        amountInr: r.amount_inr,
+        paymentConfirmedAt: r.payment_confirmed_at,
+        deliveredAt: r.delivered_at,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+
     const auditLog = this.db
       .prepare('SELECT * FROM audit_log ORDER BY seq ASC')
       .all()
@@ -950,6 +1055,8 @@ export class SqliteStorageAdapter {
       deadLetterQueue,
       toolExecutions,
       systemHeartbeats,
+      sampleProjects,
+      agencyDeals,
       auditLog,
     };
   }
@@ -983,6 +1090,8 @@ export class SqliteStorageAdapter {
     for (const dlq of next.deadLetterQueue || []) await this.upsertDlqItem(dlq);
     for (const exec of next.toolExecutions || []) await this.appendToolExecution(exec);
     for (const hb of next.systemHeartbeats || []) await this.appendHeartbeat(hb);
+    for (const sp of next.sampleProjects || []) await this.upsertSampleProject(sp);
+    for (const deal of next.agencyDeals || []) await this.upsertAgencyDeal(deal);
     for (const aud of next.auditLog) await this.appendAudit(aud);
     this._cache = this._loadAllFromDb();
   }
@@ -1742,6 +1851,104 @@ export class SqliteStorageAdapter {
     }
   }
 
+  async upsertSampleProject(sample) {
+    this.db
+      .prepare(
+        `INSERT INTO sample_projects (
+          sample_id, title, niche, summary, demo_url, outcomes_text, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(sample_id) DO UPDATE SET
+          title = excluded.title,
+          niche = excluded.niche,
+          summary = excluded.summary,
+          demo_url = excluded.demo_url,
+          outcomes_text = excluded.outcomes_text`,
+      )
+      .run(
+        sample.sampleId,
+        sample.title,
+        sample.niche,
+        sample.summary,
+        sample.demoUrl,
+        sample.outcomesText,
+        sample.createdAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.sampleProjects.findIndex(
+        (p) => p.sampleId === sample.sampleId,
+      );
+      if (idx >= 0) this._cache.sampleProjects[idx] = sample;
+      else this._cache.sampleProjects.unshift(sample);
+    }
+  }
+
+  async upsertAgencyDeal(deal) {
+    this.db
+      .prepare(
+        `INSERT INTO agency_deals (
+          deal_id, lead_id, client_name, contact_name, contact_email, niche,
+          status, opted_out, requirements_text, outreach_subject, outreach_body,
+          followup_count, max_followups, next_followup_at, attached_sample_id,
+          deliverable_preview, deliverable_sha256, invoice_id, amount_inr,
+          payment_confirmed_at, delivered_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(deal_id) DO UPDATE SET
+          lead_id = excluded.lead_id,
+          client_name = excluded.client_name,
+          contact_name = excluded.contact_name,
+          contact_email = excluded.contact_email,
+          niche = excluded.niche,
+          status = excluded.status,
+          opted_out = excluded.opted_out,
+          requirements_text = excluded.requirements_text,
+          outreach_subject = excluded.outreach_subject,
+          outreach_body = excluded.outreach_body,
+          followup_count = excluded.followup_count,
+          max_followups = excluded.max_followups,
+          next_followup_at = excluded.next_followup_at,
+          attached_sample_id = excluded.attached_sample_id,
+          deliverable_preview = excluded.deliverable_preview,
+          deliverable_sha256 = excluded.deliverable_sha256,
+          invoice_id = excluded.invoice_id,
+          amount_inr = excluded.amount_inr,
+          payment_confirmed_at = excluded.payment_confirmed_at,
+          delivered_at = excluded.delivered_at,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        deal.dealId,
+        deal.leadId ?? null,
+        deal.clientName,
+        deal.contactName,
+        deal.contactEmail,
+        deal.niche,
+        deal.status,
+        deal.optedOut ? 1 : 0,
+        deal.requirementsText,
+        deal.outreachSubject,
+        deal.outreachBody,
+        deal.followupCount,
+        deal.maxFollowups,
+        deal.nextFollowupAt ?? null,
+        deal.attachedSampleId ?? null,
+        deal.deliverablePreview,
+        deal.deliverableSha256 ?? null,
+        deal.invoiceId ?? null,
+        deal.amountInr,
+        deal.paymentConfirmedAt ?? null,
+        deal.deliveredAt ?? null,
+        deal.createdAt,
+        deal.updatedAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.agencyDeals.findIndex(
+        (d) => d.dealId === deal.dealId,
+      );
+      if (idx >= 0) this._cache.agencyDeals[idx] = deal;
+      else this._cache.agencyDeals.unshift(deal);
+    }
+  }
+
   /**
    * Reloads fresh audit_log rows directly from SQLite (used for tamper verification).
    */
@@ -1828,6 +2035,8 @@ export class SqliteStorageAdapter {
       DELETE FROM dead_letter_queue;
       DELETE FROM tool_executions;
       DELETE FROM system_heartbeats;
+      DELETE FROM agency_deals;
+      DELETE FROM sample_projects;
       DELETE FROM audit_log;
       DELETE FROM agent_prompt_versions;
       DELETE FROM agents;

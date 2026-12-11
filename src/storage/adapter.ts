@@ -9,6 +9,7 @@ import { createDefaultRegistry } from '../core/registry.ts';
 import { createAuditEntry, createDefaultMcpTools } from '../core/security.ts';
 import { nowIso } from '../core/crypto.ts';
 import type {
+  AgencyDeal,
   Agent,
   AgentMessage,
   ApprovalTicket,
@@ -28,6 +29,7 @@ import type {
   PromptVersion,
   ProviderId,
   QuotaRecord,
+  SampleProject,
   ScheduledJob,
   SystemHeartbeat,
   Task,
@@ -662,13 +664,15 @@ export async function createBootstrapState(
     updatedAt: timestamp,
   };
 
+  const sampleProjects = createDefaultSampleProjects(timestamp);
+
   const initAudit = await createAuditEntry({
     prevEntry: undefined,
     actorId: 'system',
     eventType: 'SYSTEM_INIT',
     targetId: 'corpos-v4.0.0',
     outcome: 'INFO',
-    details: `Initialized CorpOS v4.0.0 with 12 departments, ${agents.length} signed agents, ${mcpTools.length} signed MCP tools, ${policyRules.length} L0–L5 policy rules, ${integrations.length} integrations, and zero-cost Deterministic Offline Mode.`,
+    details: `Initialized CorpOS v4.1.0 with 12 departments, ${agents.length} signed agents, ${mcpTools.length} signed MCP tools, ${policyRules.length} L0–L5 policy rules, ${integrations.length} integrations, ${sampleProjects.length} sample projects, and zero-cost Deterministic Offline Mode.`,
     timestamp,
   });
 
@@ -735,8 +739,48 @@ export async function createBootstrapState(
     deadLetterQueue: [],
     toolExecutions: [],
     systemHeartbeats: [],
+    sampleProjects,
+    agencyDeals: [],
     auditLog: [initAudit],
   };
+}
+
+export function createDefaultSampleProjects(timestamp = nowIso()): SampleProject[] {
+  return [
+    {
+      sampleId: 'sample-pocketpdf',
+      title: 'PocketPDF',
+      niche: 'productivity / pdf tools / document workflows',
+      summary:
+        'Offline-first mobile & web PDF merger, compressor, and signer with zero backend fees.',
+      demoUrl: 'https://demo.corpos.local/pocketpdf',
+      outcomesText:
+        'Cut client document processing latency under 400ms locally with ₹0/month hosting cost.',
+      createdAt: timestamp,
+    },
+    {
+      sampleId: 'sample-corpos',
+      title: 'CorpOS Autonomous HQ',
+      niche: 'ai automation / b2b saas / agency ops',
+      summary:
+        '32-agent local-first autonomous operations cockpit with OWASP ASI01-ASI10 guardrails and Telegram 1-click approvals.',
+      demoUrl: 'https://demo.corpos.local/corpos',
+      outcomesText:
+        'Automated lead intake, QA verification, and invoice drafting under 120 MB RAM at ₹0/month runtime.',
+      createdAt: timestamp,
+    },
+    {
+      sampleId: 'sample-clinic-site',
+      title: 'Sample Clinic Site',
+      niche: 'healthcare / local clinics / dental / booking',
+      summary:
+        'Fast mobile-first clinic website with instant slot booking, service pricing cards, and reminder flows.',
+      demoUrl: 'https://demo.corpos.local/clinic-site',
+      outcomesText:
+        'Reduced appointment no-shows by 38% and doubled direct mobile patient bookings within 30 days.',
+      createdAt: timestamp,
+    },
+  ];
 }
 
 export interface StorageAdapter {
@@ -764,6 +808,8 @@ export interface StorageAdapter {
   upsertDlqItem(item: DeadLetterItem): Promise<void>;
   appendToolExecution(exec: ToolExecutionRecord): Promise<void>;
   appendHeartbeat(hb: SystemHeartbeat): Promise<void>;
+  upsertSampleProject(sample: SampleProject): Promise<void>;
+  upsertAgencyDeal(deal: AgencyDeal): Promise<void>;
   appendAudit(entry: AuditEntry): Promise<void>;
   reset(): Promise<PersistedCorpState>;
 }
@@ -923,6 +969,20 @@ export class InMemoryStorageAdapter implements StorageAdapter {
 
   async appendHeartbeat(hb: SystemHeartbeat): Promise<void> {
     this.getState().systemHeartbeats.unshift(hb);
+  }
+
+  async upsertSampleProject(sample: SampleProject): Promise<void> {
+    const s = this.getState();
+    const idx = s.sampleProjects.findIndex((p) => p.sampleId === sample.sampleId);
+    if (idx >= 0) s.sampleProjects[idx] = sample;
+    else s.sampleProjects.unshift(sample);
+  }
+
+  async upsertAgencyDeal(deal: AgencyDeal): Promise<void> {
+    const s = this.getState();
+    const idx = s.agencyDeals.findIndex((d) => d.dealId === deal.dealId);
+    if (idx >= 0) s.agencyDeals[idx] = deal;
+    else s.agencyDeals.unshift(deal);
   }
 
   async appendAudit(entry: AuditEntry): Promise<void> {

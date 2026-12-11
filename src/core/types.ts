@@ -444,7 +444,17 @@ export type AuditEventType =
   | 'YOUTUBE_STATS_FETCHED'
   | 'YOUTUBE_DRAFT_PREPARED'
   | 'INVOICE_DRAFTED'
-  | 'STUDIO_WORKFLOW_RUN';
+  | 'STUDIO_WORKFLOW_RUN'
+  | 'DEAL_CREATED'
+  | 'DEAL_OUTREACH_SENT'
+  | 'DEAL_OPT_OUT'
+  | 'DEAL_FOLLOWUP_SCHEDULED'
+  | 'DEAL_BUILD_APPROVED'
+  | 'DEAL_WORK_READY'
+  | 'DEAL_PAYMENT_REQUESTED'
+  | 'DEAL_DELIVERED_PAID'
+  | 'SAMPLE_PROJECT_ADDED'
+  | 'TELEGRAM_CALLBACK';
 
 export interface AuditEntry {
   seq: number;
@@ -729,6 +739,8 @@ export interface PersistedCorpState {
   deadLetterQueue: DeadLetterItem[];
   toolExecutions: ToolExecutionRecord[];
   systemHeartbeats: SystemHeartbeat[];
+  sampleProjects: SampleProject[];
+  agencyDeals: AgencyDeal[];
   auditLog: AuditEntry[];
 }
 
@@ -1018,6 +1030,147 @@ export interface MediaWorkflowReport {
   youtubeMetadata: YouTubeVideoDraftMetadata;
   ranAt: string;
 }
+
+// ============================================================================
+// Part 1: Sample Project Showcase, 9-State Agency Pipeline & Telegram Keyboards
+// ============================================================================
+
+export interface SampleProject {
+  sampleId: string;
+  title: string;
+  niche: string;
+  summary: string;
+  demoUrl: string;
+  outcomesText: string;
+  createdAt: string;
+}
+
+export type AgencyDealStatus =
+  | 'LEAD_PENDING_OWNER'
+  | 'REJECTED_BY_OWNER'
+  | 'OUTREACH_SENT'
+  | 'HARD_OPT_OUT'
+  | 'SOFT_OBJECTION_FOLLOWUP'
+  | 'FOLLOW_UP_LATER'
+  | 'INTERESTED_PENDING_BUILD'
+  | 'WORK_IN_PROGRESS'
+  | 'WORK_READY_PENDING_OWNER'
+  | 'PAYMENT_PENDING_OWNER_CONFIRM'
+  | 'DELIVERED_AND_PAID';
+
+export type AgencyActionName =
+  | 'lead_approve'
+  | 'lead_reject'
+  | 'build_approve'
+  | 'work_approve'
+  | 'pay_confirm'
+  | 'pay_wait'
+  | 'followup_due';
+
+export interface AgencyDeal {
+  dealId: string;
+  leadId: string | null;
+  clientName: string;
+  contactName: string;
+  contactEmail: string;
+  niche: string;
+  status: AgencyDealStatus;
+  optedOut: boolean;
+  requirementsText: string;
+  outreachSubject: string;
+  outreachBody: string;
+  followupCount: number;
+  maxFollowups: number;
+  nextFollowupAt: string | null;
+  attachedSampleId: string | null;
+  deliverablePreview: string;
+  deliverableSha256: string | null;
+  invoiceId: string | null;
+  amountInr: number;
+  paymentConfirmedAt: string | null;
+  deliveredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HumanOutreachValidation {
+  valid: boolean;
+  wordCount: number;
+  subjectWordCount: number;
+  hypeMatches: string[];
+  hasQuestion: boolean;
+  dlpClean: boolean;
+  errors: string[];
+}
+
+export interface HumanOutreachDraft {
+  authorAgentId: 'sales-copywriter' | 'sales-followup';
+  subject: string;
+  body: string;
+  observation: string;
+  painPoint: string;
+  question: string;
+  attachedSampleId: string | null;
+  validation: HumanOutreachValidation;
+}
+
+export type ReplyIntent =
+  | 'HARD_OPT_OUT'
+  | 'INTERESTED'
+  | 'FOLLOW_UP_LATER'
+  | 'SOFT_OBJECTION';
+
+export interface ReplyClassification {
+  intent: ReplyIntent;
+  matchedSignals: string[];
+  delayDays: number | null;
+  extractedRequirements: string | null;
+  recommendedAction: string;
+}
+
+export interface TelegramInlineButton {
+  text: string;
+  callback_data: string;
+}
+
+export interface TelegramInlineKeyboardMarkup {
+  inline_keyboard: TelegramInlineButton[][];
+}
+
+export interface TelegramCallbackQuery {
+  id: string;
+  from: {
+    id: number | string;
+    username?: string;
+    first_name?: string;
+  };
+  message?: {
+    message_id: number;
+    chat: {
+      id: number | string;
+      type?: string;
+    };
+    text?: string;
+  };
+  data?: string;
+}
+
+export interface AgencyActionResult {
+  ok: boolean;
+  deal: AgencyDeal;
+  action: AgencyActionName | 'discover' | 'reply';
+  message: string;
+  securityDenied?: boolean;
+  ownerPrompt?: string;
+  replyMarkup?: TelegramInlineKeyboardMarkup;
+  ephemeralPaymentLink?: string | null;
+  ephemeralClientMessage?: string | null;
+  invoice?: InvoiceRecord | null;
+  sampleProject?: SampleProject | null;
+  outreachDraft?: HumanOutreachDraft | null;
+  classification?: ReplyClassification | null;
+}
+
 
 
 

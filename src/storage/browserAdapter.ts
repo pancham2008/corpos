@@ -3,13 +3,16 @@
  * 100% browser-safe (zero Node imports) so Vite builds cleanly for GitHub Pages.
  */
 
+import { createDefaultRegistry } from '../core/registry.ts';
 import {
   createBootstrapState,
   createDefaultIntegrations,
   createDefaultPolicyRules,
+  createDefaultSampleProjects,
   type StorageAdapter,
 } from './adapter.ts';
 import type {
+  AgencyDeal,
   Agent,
   AgentMessage,
   ApprovalTicket,
@@ -29,6 +32,7 @@ import type {
   PromptVersion,
   ProviderByokConfig,
   QuotaRecord,
+  SampleProject,
   ScheduledJob,
   SystemHeartbeat,
   Task,
@@ -172,13 +176,36 @@ export class BrowserStorageAdapter implements StorageAdapter {
       Boolean(
         candidate &&
           Array.isArray(candidate.agents) &&
-          candidate.agents.length === 29 &&
+          candidate.agents.length >= 29 &&
           Array.isArray(candidate.crmLeads) &&
           Array.isArray(candidate.contentCalendar) &&
           Array.isArray(candidate.scheduledJobs),
       );
 
-    const upgradeToV4 = (candidate: PersistedCorpState): PersistedCorpState => {
+    const upgradeToV4 = async (
+      candidate: PersistedCorpState,
+    ): Promise<PersistedCorpState> => {
+      const { agents: seedAgents, promptVersions: seedPrompts } =
+        await createDefaultRegistry();
+      const existingAgentsById = new Map(candidate.agents.map((a) => [a.id, a]));
+      const mergedAgents = seedAgents.map((seedAgent) => {
+        const current = existingAgentsById.get(seedAgent.id);
+        if (!current) return seedAgent;
+        return {
+          ...seedAgent,
+          status: current.status,
+          activePromptVersion: current.activePromptVersion,
+          createdAt: current.createdAt,
+        };
+      });
+      const existingPromptIds = new Set(
+        (candidate.promptVersions || []).map((p) => p.id),
+      );
+      const mergedPrompts = [
+        ...(candidate.promptVersions || []),
+        ...seedPrompts.filter((p) => !existingPromptIds.has(p.id)),
+      ];
+
       const defaultRules = createDefaultPolicyRules();
       const existingRules = Array.isArray(candidate.policyRules)
         ? candidate.policyRules
@@ -201,8 +228,15 @@ export class BrowserStorageAdapter implements StorageAdapter {
         ...defaultIntegrations.filter((i) => !existingIntIds.has(i.integrationId)),
       ];
 
+      const sampleProjects =
+        Array.isArray(candidate.sampleProjects) && candidate.sampleProjects.length > 0
+          ? candidate.sampleProjects
+          : createDefaultSampleProjects();
+
       return {
         ...candidate,
+        agents: mergedAgents,
+        promptVersions: mergedPrompts,
         crmLeads: (candidate.crmLeads || []).map((l) => ({
           ...l,
           consentGranted: Boolean(l.consentGranted),
@@ -220,13 +254,17 @@ export class BrowserStorageAdapter implements StorageAdapter {
         systemHeartbeats: Array.isArray(candidate.systemHeartbeats)
           ? candidate.systemHeartbeats
           : [],
+        sampleProjects,
+        agencyDeals: Array.isArray(candidate.agencyDeals)
+          ? candidate.agencyDeals
+          : [],
       };
     };
 
-    // 1. Try IndexedDB first (migrates v3 -> v4 in-place without losing user data)
+    // 1. Try IndexedDB first (migrates v3/v4 29-agent -> v4.1 32-agent in-place without losing user data)
     const idbState = await readFromIdb();
     if (isV3OrV4State(idbState)) {
-      this.state = upgradeToV4(idbState!);
+      this.state = await upgradeToV4(idbState!);
       await this.persist();
       return this.state;
     }
@@ -238,7 +276,7 @@ export class BrowserStorageAdapter implements StorageAdapter {
         if (raw) {
           const parsed = JSON.parse(raw) as PersistedCorpState;
           if (isV3OrV4State(parsed)) {
-            this.state = upgradeToV4(parsed);
+            this.state = await upgradeToV4(parsed);
             await this.persist();
             return this.state;
           }
@@ -421,6 +459,22 @@ export class BrowserStorageAdapter implements StorageAdapter {
 
   async appendHeartbeat(hb: SystemHeartbeat): Promise<void> {
     this.getState().systemHeartbeats.unshift(hb);
+    await this.persist();
+  }
+
+  async upsertSampleProject(sample: SampleProject): Promise<void> {
+    const s = this.getState();
+    const idx = s.sampleProjects.findIndex((p) => p.sampleId === sample.sampleId);
+    if (idx >= 0) s.sampleProjects[idx] = sample;
+    else s.sampleProjects.unshift(sample);
+    await this.persist();
+  }
+
+  async upsertAgencyDeal(deal: AgencyDeal): Promise<void> {
+    const s = this.getState();
+    const idx = s.agencyDeals.findIndex((d) => d.dealId === deal.dealId);
+    if (idx >= 0) s.agencyDeals[idx] = deal;
+    else s.agencyDeals.unshift(deal);
     await this.persist();
   }
 

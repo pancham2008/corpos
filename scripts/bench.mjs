@@ -2,9 +2,9 @@
 /**
  * CorpOS v4.0.0 Performance & Termux ARM64 Memory Benchmark (`npm run bench`).
  * Targets:
- *   - Peak RSS < 120 MB across all 12 departments & 29 agents
+ *   - Peak RSS < 120 MB across all 12 departments & 32 agents
  *   - Sub-millisecond SQLite indexed query latency
- *   - Fast deterministic 29-agent objective pipeline & autonomous tick
+ *   - Fast deterministic 32-agent objective pipeline & autonomous tick
  */
 
 import fs from 'node:fs';
@@ -41,7 +41,7 @@ async function main() {
     const orchestrator = new CorpOSOrchestrator(storage, gateway);
     const meetings = new BlackboardMeetingEngine(orchestrator);
 
-    // 1. Full 29-agent Objective Pipeline latency
+    // 1. Full 32-agent Objective Pipeline latency
     const tPipe0 = performance.now();
     const objRes = await orchestrator.submitAndExecuteObjective({
       title: 'Audit PocketPDF Security & Prepare Release',

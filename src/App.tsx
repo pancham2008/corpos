@@ -118,7 +118,7 @@ export default function App() {
             Initializing CorpOS v4.0.0
           </div>
           <p className="mt-2 text-xs text-slate-400">
-            Verifying 29 signed agent manifests across 12 departments, 45 MCP
+            Verifying 32 signed agent manifests across 12 departments, 45 MCP
             tool hashes, 19 L0–L5 policy rules, and SHA-256 audit chain...
           </p>
         </div>

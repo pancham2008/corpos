@@ -1,12 +1,12 @@
 /**
- * CorpOS v4.0.0 Automated Security & Architecture Test Suite (60 Tests)
+ * CorpOS v4.1.0 Automated Security & Architecture Test Suite (68 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
 // Hermetic test isolation: strip any developer-exported live provider keys,
-// model overrides, integration tokens, and external worker URLs before running
-// the suite so zero accidental live network calls occur even when keys are
-// exported in the shell.
+// model overrides, integration tokens, UPI credentials, and external worker URLs
+// before running the suite so zero accidental live network calls occur even when
+// keys are exported in the shell.
 for (const envKey of [
   'CORPOS_GEMINI_KEY',
   'CORPOS_GROQ_KEY',
@@ -26,6 +26,8 @@ for (const envKey of [
   'CORPOS_TAVILY_KEY',
   'CORPOS_GMAIL_TOKEN',
   'CORPOS_YOUTUBE_TOKEN',
+  'CORPOS_UPI_ID',
+  'CORPOS_PAYEE_NAME',
   'CORPOS_OFFLINE_ONLY',
 ]) {
   delete process.env[envKey];
@@ -60,9 +62,25 @@ import {
 } from '../src/core/policyEngine.ts';
 import { ToolExecutionEngine } from '../src/core/toolEngine.ts';
 import {
+  buildBuildApprovalKeyboard,
+  buildLeadApprovalKeyboard,
+  buildPaymentConfirmKeyboard,
+  buildWorkReadyKeyboard,
   handleTelegramUpdate,
+  sendOwnerActionCard,
   sendOwnerAlert,
 } from '../src/integrations/telegramBot.ts';
+import {
+  addSampleProject,
+  classifyClientReply,
+  discoverAgencyLead,
+  draftHumanToneOutreach,
+  handleOwnerDealAction,
+  listSampleProjects,
+  processClientReply,
+  runDueFollowUp,
+  validateHumanToneEmail,
+} from '../src/business/agencyPipeline.ts';
 import {
   getConnectionSnapshots,
   syncConnectionsToStorage,
@@ -135,7 +153,7 @@ test('1. node:sqlite STRICT schema, WAL mode, foreign keys, and FTS5 sync trigge
     assert.equal(pragmas.journal_mode.toLowerCase(), 'wal');
     assert.equal(pragmas.foreign_keys, 1);
     assert.equal(pragmas.busy_timeout, 5000);
-    assert.equal(state.agents.length, 29);
+    assert.equal(state.agents.length, 32);
     assert.equal(state.mcpTools.length, 45);
     assert.equal(state.scheduledJobs.length, 5);
 
@@ -681,12 +699,12 @@ test('14. Agent Quarantine & Prompt Version History 1-Click Rollback', async () 
   }
 });
 
-test('15. Full 12-Department, 29-Agent Organization with signed manifests & A2A v1.0 AgentCards', async () => {
+test('15. Full 12-Department, 32-Agent Organization with signed manifests & A2A v1.0 AgentCards', async () => {
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     const state = await storage.init();
     assert.equal(CORE_DEPARTMENTS.length, 12);
-    assert.equal(state.agents.length, 29);
+    assert.equal(state.agents.length, 32);
 
     const expectedV3Ids = [
       'exec-cso',
@@ -980,7 +998,7 @@ test('19. Termux Local Control Server (127.0.0.1): Bearer auth, CORS allowlist, 
       'https://praduman-supanekar.github.io',
     );
     const overview = await ghOrigin.json();
-    assert.equal(overview.state.agents.length, 29);
+    assert.equal(overview.state.agents.length, 32);
     assert.equal(overview.departments.length, 12);
 
     // 4. Open SSE stream and verify live state_updated event on mutation
@@ -1098,7 +1116,7 @@ test('21. CLI v3.0.0 approvals, approve, reject, and scan licenses commands work
   try {
     const initRes = runCli(['init']);
     assert.equal(initRes.status, 0, initRes.stderr);
-    assert.match(initRes.stdout, /12 departments, 29 agents, 45 signed MCP tools/);
+    assert.match(initRes.stdout, /12 departments, 32 agents, 45 signed MCP tools/);
 
     const objRes = runCli(['objective', 'Audit PocketPDF Security & Prepare Release']);
     assert.equal(objRes.status, 0, objRes.stderr);
@@ -1179,14 +1197,14 @@ test('22. Idempotent v1.0.0 -> v3.0.0 SQLite DB migration upgrades 10-agent DB t
     // Reopen and run init() twice to verify migration + idempotency
     storage = new SqliteStorageAdapter(dbPath);
     const migratedState = await storage.init();
-    assert.equal(migratedState.agents.length, 29);
+    assert.equal(migratedState.agents.length, 32);
     assert.equal(migratedState.mcpTools.length, 45);
     assert.equal(migratedState.scheduledJobs.length, 5);
     assert.equal(migratedState.tasks.length, preTasksCount);
     assert.equal(migratedState.auditLog.length, preAuditCount);
 
     const secondInitState = await storage.init();
-    assert.equal(secondInitState.agents.length, 29);
+    assert.equal(secondInitState.agents.length, 32);
     assert.equal(secondInitState.mcpTools.length, 45);
     assert.equal(secondInitState.tasks.length, preTasksCount);
 
@@ -1592,7 +1610,7 @@ test('26. Idempotent v2.0.0 -> v3.0.0 SQLite migration upgrades 16-agent DB to 2
     // Reopen and migrate
     storage = new SqliteStorageAdapter(dbPath);
     const upgraded = await storage.init();
-    assert.equal(upgraded.agents.length, 29);
+    assert.equal(upgraded.agents.length, 32);
     assert.equal(upgraded.mcpTools.length, 45);
     assert.equal(upgraded.scheduledJobs.length, 5);
     assert.equal(upgraded.tasks.length, preTasksCount);
@@ -1924,7 +1942,7 @@ test('32. Idempotent v3.0.0 -> v4.0.0 SQLite migration preserves all rows, widen
     const preAgents = storage.getState().agents.length;
     const preTasks = storage.getState().tasks.length;
     const preAudit = storage.getState().auditLog.length;
-    assert.equal(preAgents, 29);
+    assert.equal(preAgents, 32);
 
     // Simulate a legacy v3.0.0 SQLite schema:
     // - Drop Stage 4A tables
@@ -2283,7 +2301,7 @@ test('36. Telegram Owner Bot rejects foreign chat_id and executes Owner /status,
     );
     assert.equal(statusRes.accepted, true);
     assert.match(statusRes.replyText, /CorpOS Status \(CorpOS Autonomous HQ\)/);
-    assert.match(statusRes.replyText, /Agents: 29\/29 ACTIVE/);
+    assert.match(statusRes.replyText, /Agents: 32\/32 ACTIVE/);
     assert.equal(sentPayloads.length, 1);
 
     // 3. Owner /approvals lists pending ticket
@@ -4097,7 +4115,7 @@ test('52. Idempotent v4.0.0-stage4c SQLite migration preserves existing data, en
     storage = new SqliteStorageAdapter(dbPath);
     await storage.init();
     assert.equal(storage.getState().tasks.length, beforeTasksCount);
-    assert.equal(storage.getState().agents.length, 29);
+    assert.equal(storage.getState().agents.length, 32);
 
     const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
     assert.equal(chain.valid, true);
@@ -4604,7 +4622,7 @@ test('58. Full Disaster Recovery E2E: AES-256-GCM encrypted VACUUM INTO backup -
     // 4. Reopen restored DB and verify 100% state + intact SHA-256 audit chain
     storage = new SqliteStorageAdapter(dbPath);
     const restored = await storage.init();
-    assert.equal(restored.agents.length, 29);
+    assert.equal(restored.agents.length, 32);
     assert.equal(restored.tasks.length, expectedTasks);
     assert.equal(restored.invoices.length, expectedInvoices);
     assert.equal(restored.invoices[0].invoiceId, agencyRes.invoice.invoiceId);
@@ -4816,10 +4834,10 @@ test('60. Idempotent v4.0.0-stage4c -> v4.0.0 SQLite migration adds crm_leads co
     `);
     storage.close();
 
-    // Reopen and run v4.0.0 migration
+    // Reopen and run v4.1.0 migration
     storage = new SqliteStorageAdapter(dbPath);
     const migrated = await storage.init();
-    assert.equal(migrated.agents.length, 29);
+    assert.equal(migrated.agents.length, 32);
     assert.equal(migrated.tasks.length, beforeTasks);
     assert.equal(migrated.crmLeads.length, beforeLeads);
     assert.equal(migrated.auditLog.length, beforeAudit);
@@ -4866,6 +4884,722 @@ test('60. Idempotent v4.0.0-stage4c -> v4.0.0 SQLite migration adds crm_leads co
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// Part 1 of 2 Tests (61–68): Unique 32-Agent Roster, Human-Tone Copywriter,
+// Sample Showcase, 9-State Payment-Gated Agency Pipeline & Telegram Keyboards
+// ============================================================================
+
+async function createTestEnv() {
+  const storage = new SqliteStorageAdapter(':memory:');
+  await storage.init();
+  const gateway = new ModelGateway(storage, {
+    preferredOrder: ['deterministic_offline'],
+  });
+  const orchestrator = new CorpOSOrchestrator(storage, gateway);
+  const meetings = new BlackboardMeetingEngine(orchestrator);
+  return { storage, gateway, orchestrator, meetings };
+}
+
+test('61. 32 unique-named agents migration upgrades legacy 29-agent DB cleanly without losing tasks or audit rows', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-mig32-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  let storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const gateway = new ModelGateway(storage, {
+      preferredOrder: ['deterministic_offline'],
+    });
+    const orchestrator = new CorpOSOrchestrator(storage, gateway);
+    await orchestrator.submitAndExecuteObjective({
+      title: 'Preserve legacy tasks during 32-agent rename migration',
+      description: 'Verify tasks and audit history survive 29->32 unique-name upgrade.',
+    });
+
+    const beforeTasks = storage.getState().tasks.length;
+    const beforeAudit = storage.getState().auditLog.length;
+
+    // Simulate a legacy v4.0.0 29-agent DB with old generic names & without the 3 new sales specialists
+    storage.db.exec(`
+      DELETE FROM agents WHERE id IN ('sales-copywriter', 'sales-followup', 'sales-portfolio');
+      UPDATE agents SET name = 'Nexus CEO' WHERE id = 'exec-ceo';
+      UPDATE agents SET name = 'Sales & CRM Director' WHERE id = 'sales-director';
+    `);
+    const legacyCount = storage.db.prepare('SELECT COUNT(*) AS cnt FROM agents').get().cnt;
+    assert.equal(legacyCount, 29);
+    storage.close();
+
+    // Reopen -> idempotent migration upgrades to 32 unique human-named agents
+    storage = new SqliteStorageAdapter(dbPath);
+    const upgraded = await storage.init();
+    assert.equal(upgraded.agents.length, 32);
+    assert.equal(upgraded.tasks.length, beforeTasks);
+    assert.equal(upgraded.auditLog.length, beforeAudit);
+
+    // Every single one of the 32 agents must have a unique, non-empty name
+    const uniqueNames = new Set(upgraded.agents.map((a) => a.name));
+    assert.equal(uniqueNames.size, 32);
+
+    const byId = new Map(upgraded.agents.map((a) => [a.id, a]));
+    assert.equal(byId.get('exec-ceo')?.name, 'Aarav (CEO)');
+    assert.equal(byId.get('sales-director')?.name, 'Rajesh (Sales Dir)');
+    assert.equal(byId.get('sales-copywriter')?.name, 'Meera (Outreach)');
+    assert.equal(byId.get('sales-followup')?.name, 'Kabir (Follow-Up)');
+    assert.equal(byId.get('sales-portfolio')?.name, 'Ananya (Portfolio)');
+    assert.equal(byId.get('sales-copywriter')?.managerId, 'sales-director');
+    assert.equal(byId.get('sales-followup')?.managerId, 'sales-director');
+    assert.equal(byId.get('sales-portfolio')?.managerId, 'sales-director');
+
+    // Every one of the 32 agents has a valid cryptographic Capability Manifest signature
+    for (const agent of upgraded.agents) {
+      const valid = await verifyCapabilityManifest(agent.manifest);
+      assert.equal(valid, true, `Manifest invalid for ${agent.id}`);
+    }
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('62. Meera (sales-copywriter) enforces 2026 human-tone B2B email rules (75-125 words, 3-7 word subject, zero hype)', async () => {
+  const { storage } = await createTestEnv();
+  try {
+    const samples = storage.getState().sampleProjects;
+    assert.ok(samples.length >= 3);
+
+    const draft = draftHumanToneOutreach({
+      clientName: 'Apex Dental Care',
+      contactName: 'Dr. Kavita Rao',
+      niche: 'healthcare clinic booking',
+      sampleProject: samples.find((s) => s.sampleId === 'sample-clinic-site') || samples[0],
+    });
+
+    assert.equal(draft.authorAgentId, 'sales-copywriter');
+    assert.equal(draft.validation.valid, true, `Validation errors: ${draft.validation.errors.join('; ')}`);
+    assert.ok(draft.validation.wordCount >= 75 && draft.validation.wordCount <= 125);
+    assert.ok(draft.validation.subjectWordCount >= 3 && draft.validation.subjectWordCount <= 7);
+    assert.equal(draft.validation.hypeMatches.length, 0);
+    assert.equal(draft.validation.hasQuestion, true);
+    assert.equal(draft.validation.dlpClean, true);
+    assert.ok(draft.observation.length > 10);
+    assert.ok(draft.painPoint.length > 10);
+    assert.ok(draft.question.includes('?'));
+
+    // Reject robotic hype/spam, ALL CAPS subject, and out-of-range word count
+    const spamCheck = validateHumanToneEmail(
+      'URGENT LIMITED TIME OFFER NOW!!!',
+      'Act now to skyrocket your guaranteed 10x revolutionary synergy today.',
+    );
+    assert.equal(spamCheck.valid, false);
+    assert.ok(spamCheck.hypeMatches.length >= 3);
+    assert.equal(spamCheck.hasQuestion, false);
+    assert.ok(spamCheck.errors.some((e) => /75–125 words/.test(e)));
+  } finally {
+    storage.close();
+  }
+});
+
+test('63. Kabir (sales-followup) & Ananya (sales-portfolio): soft-objection max-2 spaced follow-up with sample vs. FOLLOW_UP_LATER vs. HARD_OPT_OUT permanent block', async () => {
+  const { storage, orchestrator } = await createTestEnv();
+  try {
+    const t0 = new Date('2026-06-01T10:00:00.000Z');
+
+    // A) Soft Objection path: max 2 spaced follow-ups (3d, 7d) with Sample Clinic Site attached
+    const discovered = await discoverAgencyLead(orchestrator, {
+      niche: 'local dental clinic booking',
+      clientName: 'SmileCare Clinic',
+      contactName: 'Dr. Rohan Mehta',
+      contactEmail: 'rohan@smilecare.example.com',
+      amountInr: 18000,
+      now: t0,
+    });
+    assert.equal(discovered.deal.status, 'LEAD_PENDING_OWNER');
+
+    const approved = await handleOwnerDealAction(
+      orchestrator,
+      discovered.deal.dealId,
+      'lead_approve',
+      { now: t0 },
+    );
+    assert.equal(approved.deal.status, 'OUTREACH_SENT');
+
+    const softReply = await processClientReply(
+      orchestrator,
+      discovered.deal.dealId,
+      'Not sure right now, budget is tight — could you send an example first?',
+      { now: t0 },
+    );
+    assert.equal(softReply.deal.status, 'SOFT_OBJECTION_FOLLOWUP');
+    assert.equal(softReply.classification?.intent, 'SOFT_OBJECTION');
+    assert.equal(softReply.sampleProject?.sampleId, 'sample-clinic-site');
+    assert.ok(softReply.deal.nextFollowupAt);
+
+    // Attempting to send before next_followup_at (+1 day) MUST be blocked (zero spam!)
+    const tooEarly = await runDueFollowUp(orchestrator, discovered.deal.dealId, {
+      now: new Date(t0.getTime() + 1 * 24 * 60 * 60 * 1000),
+    });
+    assert.equal(tooEarly.ok, false);
+    assert.match(tooEarly.message, /Too early|silent until/i);
+
+    // Follow-up #1 at +3 days succeeds and attaches sample demo
+    const tPlus3 = new Date(t0.getTime() + 3 * 24 * 60 * 60 * 1000 + 1000);
+    const fu1 = await runDueFollowUp(orchestrator, discovered.deal.dealId, { now: tPlus3 });
+    assert.equal(fu1.ok, true);
+    assert.equal(fu1.deal.followupCount, 1);
+    assert.equal(fu1.sampleProject?.sampleId, 'sample-clinic-site');
+    assert.ok(fu1.outreachDraft?.body.includes('https://demo.corpos.local/clinic-site'));
+    assert.ok(fu1.deal.nextFollowupAt);
+
+    // Follow-up #2 at +7 days after #1 succeeds and stops permanently (nextFollowupAt = null)
+    const tPlus10 = new Date(tPlus3.getTime() + 7 * 24 * 60 * 60 * 1000 + 1000);
+    const fu2 = await runDueFollowUp(orchestrator, discovered.deal.dealId, { now: tPlus10 });
+    assert.equal(fu2.ok, true);
+    assert.equal(fu2.deal.followupCount, 2);
+    assert.equal(fu2.deal.nextFollowupAt, null);
+
+    // Follow-up #3 is permanently blocked by max 2 cap (SECURITY_DENY)
+    const fu3 = await runDueFollowUp(orchestrator, discovered.deal.dealId, {
+      now: new Date(tPlus10.getTime() + 10 * 24 * 60 * 60 * 1000),
+    });
+    assert.equal(fu3.ok, false);
+    assert.equal(fu3.securityDenied, true);
+
+    // B) FOLLOW_UP_LATER path ("after 5 days")
+    const laterDeal = await discoverAgencyLead(orchestrator, {
+      niche: 'pdf productivity tool',
+      clientName: 'DocFlow Ops',
+      contactName: 'Sneha',
+      contactEmail: 'sneha@docflow.example.com',
+      now: t0,
+    });
+    await handleOwnerDealAction(orchestrator, laterDeal.deal.dealId, 'lead_approve', { now: t0 });
+    const laterReply = await processClientReply(
+      orchestrator,
+      laterDeal.deal.dealId,
+      'Please check back after 5 days, traveling this week.',
+      { now: t0 },
+    );
+    assert.equal(laterReply.deal.status, 'FOLLOW_UP_LATER');
+    assert.equal(laterReply.classification?.delayDays, 5);
+    assert.ok(laterReply.deal.nextFollowupAt);
+
+    // C) HARD_OPT_OUT permanent block
+    const optOutDeal = await discoverAgencyLead(orchestrator, {
+      niche: 'b2b saas automation',
+      clientName: 'ClosedVendor Co',
+      contactName: 'Amit',
+      contactEmail: 'amit@closedvendor.example.com',
+      now: t0,
+    });
+    await handleOwnerDealAction(orchestrator, optOutDeal.deal.dealId, 'lead_approve', { now: t0 });
+    const hardReply = await processClientReply(
+      orchestrator,
+      optOutDeal.deal.dealId,
+      "Please stop contacting me, we already have a vendor.",
+      { now: t0 },
+    );
+    assert.equal(hardReply.deal.status, 'HARD_OPT_OUT');
+    assert.equal(hardReply.deal.optedOut, true);
+    const linkedLead = storage
+      .getState()
+      .crmLeads.find((l) => l.leadId === optOutDeal.deal.leadId);
+    assert.equal(linkedLead?.optedOut, true);
+
+    // Any subsequent follow-up or outreach attempt triggers SECURITY_DENY
+    const blockedRetry = await runDueFollowUp(orchestrator, optOutDeal.deal.dealId, {
+      now: new Date(t0.getTime() + 30 * 24 * 60 * 60 * 1000),
+    });
+    assert.equal(blockedRetry.ok, false);
+    assert.equal(blockedRetry.securityDenied, true);
+
+    const denyEvents = storage
+      .getState()
+      .auditLog.filter(
+        (e) => e.eventType === 'SECURITY_DENY' && e.targetId === optOutDeal.deal.dealId,
+      );
+    assert.ok(denyEvents.length >= 1);
+  } finally {
+    storage.close();
+  }
+});
+
+test('64. Full 9-state deal progression enforces payment-gated final delivery and logs DEAL_DELIVERED_PAID', async () => {
+  const { storage, orchestrator } = await createTestEnv();
+  try {
+    // 1. LEAD_PENDING_OWNER
+    const discovered = await discoverAgencyLead(orchestrator, {
+      niche: 'healthcare clinic booking',
+      clientName: 'Lotus Care Clinic',
+      contactName: 'Dr. Priya Nair',
+      contactEmail: 'priya@lotuscare.example.com',
+      amountInr: 25000,
+    });
+    const dealId = discovered.deal.dealId;
+    assert.equal(discovered.deal.status, 'LEAD_PENDING_OWNER');
+
+    // Premature pay_confirm before payment request MUST be blocked with SECURITY_DENY
+    const premature = await handleOwnerDealAction(orchestrator, dealId, 'pay_confirm');
+    assert.equal(premature.ok, false);
+    assert.equal(premature.securityDenied, true);
+
+    // 2. OUTREACH_SENT
+    const sent = await handleOwnerDealAction(orchestrator, dealId, 'lead_approve');
+    assert.equal(sent.ok, true);
+    assert.equal(sent.deal.status, 'OUTREACH_SENT');
+
+    // 6. INTERESTED_PENDING_BUILD
+    const interested = await processClientReply(
+      orchestrator,
+      dealId,
+      "Yes, let's do it! We need a mobile clinic site with WhatsApp slot booking and doctor profiles.",
+    );
+    assert.equal(interested.deal.status, 'INTERESTED_PENDING_BUILD');
+    assert.match(interested.deal.requirementsText, /WhatsApp slot booking/i);
+    assert.equal(
+      interested.replyMarkup?.inline_keyboard[0][0].callback_data,
+      `cb:build_approve:${dealId}`,
+    );
+
+    // 7. WORK_IN_PROGRESS -> WORK_READY_PENDING_OWNER
+    const built = await handleOwnerDealAction(orchestrator, dealId, 'build_approve');
+    assert.equal(built.ok, true);
+    assert.equal(built.deal.status, 'WORK_READY_PENDING_OWNER');
+    assert.ok(built.deal.deliverableSha256 && built.deal.deliverableSha256.length === 64);
+    assert.equal(
+      built.replyMarkup?.inline_keyboard[0][0].callback_data,
+      `cb:work_approve:${dealId}`,
+    );
+
+    // Verify WORK_IN_PROGRESS transition was audited before WORK_READY
+    const buildAudits = storage
+      .getState()
+      .auditLog.filter((e) => e.targetId === dealId)
+      .map((e) => e.eventType);
+    assert.ok(buildAudits.includes('DEAL_BUILD_APPROVED'));
+    assert.ok(buildAudits.includes('DEAL_WORK_READY'));
+
+    // 8. PAYMENT_PENDING_OWNER_CONFIRM
+    const paymentReq = await handleOwnerDealAction(orchestrator, dealId, 'work_approve', {
+      env: {
+        CORPOS_UPI_ID: 'owner-test@upi',
+        CORPOS_PAYEE_NAME: 'Aarav Studio',
+      },
+    });
+    assert.equal(paymentReq.ok, true);
+    assert.equal(paymentReq.deal.status, 'PAYMENT_PENDING_OWNER_CONFIRM');
+    assert.ok(paymentReq.invoice && paymentReq.invoice.status === 'DRAFT');
+    assert.match(paymentReq.ownerPrompt || '', /Paise aalet ka\?/i);
+    assert.ok(paymentReq.ephemeralPaymentLink?.startsWith('upi://pay?'));
+
+    // pay_wait keeps final work locked
+    const waitRes = await handleOwnerDealAction(orchestrator, dealId, 'pay_wait');
+    assert.equal(waitRes.ok, true);
+    assert.equal(waitRes.deal.status, 'PAYMENT_PENDING_OWNER_CONFIRM');
+    assert.equal(waitRes.deal.deliveredAt, null);
+
+    // 9. DELIVERED_AND_PAID (ONLY after Owner clicks Payment Received)
+    const paidRes = await handleOwnerDealAction(orchestrator, dealId, 'pay_confirm');
+    assert.equal(paidRes.ok, true);
+    assert.equal(paidRes.deal.status, 'DELIVERED_AND_PAID');
+    assert.ok(paidRes.deal.paymentConfirmedAt);
+    assert.ok(paidRes.deal.deliveredAt);
+    assert.equal(paidRes.invoice?.status, 'PAID');
+
+    const deliveredAudit = storage
+      .getState()
+      .auditLog.find(
+        (e) => e.eventType === 'DEAL_DELIVERED_PAID' && e.targetId === dealId,
+      );
+    assert.ok(deliveredAudit);
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    storage.close();
+  }
+});
+
+test('65. Telegram 1-click inline_keyboard & callback_query locked strictly to CORPOS_TELEGRAM_CHAT_ID', async () => {
+  const { storage, orchestrator, meetings } = await createTestEnv();
+  try {
+    const ownerChatId = '77889900';
+    const telegramCalls = [];
+    const mockFetch = async (url, init) => {
+      telegramCalls.push({
+        url: String(url),
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 101 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const discovered = await discoverAgencyLead(orchestrator, {
+      niche: 'pdf tools',
+      clientName: 'Paperless Labs',
+      contactName: 'Vikramaditya',
+      contactEmail: 'v@paperless.example.com',
+      amountInr: 12000,
+    });
+    const dealId = discovered.deal.dealId;
+
+    // Send 1-click lead approval card with native inline_keyboard
+    const cardRes = await sendOwnerActionCard(
+      'New Lead Approval',
+      discovered.ownerPrompt || '',
+      buildLeadApprovalKeyboard(dealId),
+      {
+        botToken: '123456:fake-tg-token',
+        ownerChatId,
+        fetchImpl: mockFetch,
+        orchestrator,
+      },
+    );
+    assert.equal(cardRes.sent, true);
+    assert.equal(
+      telegramCalls[0].body.reply_markup.inline_keyboard[0][0].callback_data,
+      `cb:lead_approve:${dealId}`,
+    );
+    assert.equal(
+      telegramCalls[0].body.reply_markup.inline_keyboard[0][1].callback_data,
+      `cb:lead_reject:${dealId}`,
+    );
+
+    // Foreign callback_query MUST be rejected with SECURITY_DENY
+    const foreignCb = await handleTelegramUpdate(
+      orchestrator,
+      meetings,
+      {
+        update_id: 5001,
+        callback_query: {
+          id: 'cbq-foreign-1',
+          from: { id: '99999999', username: 'attacker' },
+          message: { message_id: 101, chat: { id: '99999999' } },
+          data: `cb:lead_approve:${dealId}`,
+        },
+      },
+      {
+        botToken: '123456:fake-tg-token',
+        ownerChatId,
+        fetchImpl: mockFetch,
+      },
+    );
+    assert.equal(foreignCb.accepted, false);
+    assert.equal(foreignCb.securityDenied, true);
+    assert.equal(
+      storage.getState().agencyDeals.find((d) => d.dealId === dealId)?.status,
+      'LEAD_PENDING_OWNER',
+    );
+
+    // Authorized Owner 1-click callbacks drive the entire pipeline
+    const opts = {
+      botToken: '123456:fake-tg-token',
+      ownerChatId,
+      fetchImpl: mockFetch,
+      env: { CORPOS_UPI_ID: 'studio@upi', CORPOS_PAYEE_NAME: 'Owner Studio' },
+    };
+
+    const cbLead = await handleTelegramUpdate(
+      orchestrator,
+      meetings,
+      {
+        update_id: 5002,
+        callback_query: {
+          id: 'cbq-1',
+          from: { id: ownerChatId },
+          message: { message_id: 101, chat: { id: ownerChatId } },
+          data: `cb:lead_approve:${dealId}`,
+        },
+      },
+      opts,
+    );
+    assert.equal(cbLead.accepted, true);
+    assert.equal(cbLead.dealStatus, 'OUTREACH_SENT');
+    assert.equal(cbLead.sentToTelegram, true);
+
+    await processClientReply(orchestrator, dealId, 'Yes, sounds good! Build our PDF portal.');
+
+    const cbBuild = await handleTelegramUpdate(
+      orchestrator,
+      meetings,
+      {
+        update_id: 5003,
+        callback_query: {
+          id: 'cbq-2',
+          from: { id: ownerChatId },
+          message: { message_id: 102, chat: { id: ownerChatId } },
+          data: `cb:build_approve:${dealId}`,
+        },
+      },
+      opts,
+    );
+    assert.equal(cbBuild.accepted, true);
+    assert.equal(cbBuild.dealStatus, 'WORK_READY_PENDING_OWNER');
+    assert.deepEqual(cbBuild.replyMarkup, buildWorkReadyKeyboard(dealId));
+
+    const cbWork = await handleTelegramUpdate(
+      orchestrator,
+      meetings,
+      {
+        update_id: 5004,
+        callback_query: {
+          id: 'cbq-3',
+          from: { id: ownerChatId },
+          message: { message_id: 103, chat: { id: ownerChatId } },
+          data: `cb:work_approve:${dealId}`,
+        },
+      },
+      opts,
+    );
+    assert.equal(cbWork.accepted, true);
+    assert.equal(cbWork.dealStatus, 'PAYMENT_PENDING_OWNER_CONFIRM');
+    assert.deepEqual(cbWork.replyMarkup, buildPaymentConfirmKeyboard(dealId));
+
+    const cbWait = await handleTelegramUpdate(
+      orchestrator,
+      meetings,
+      {
+        update_id: 5005,
+        callback_query: {
+          id: 'cbq-4',
+          from: { id: ownerChatId },
+          message: { message_id: 104, chat: { id: ownerChatId } },
+          data: `cb:pay_wait:${dealId}`,
+        },
+      },
+      opts,
+    );
+    assert.equal(cbWait.accepted, true);
+    assert.equal(cbWait.dealStatus, 'PAYMENT_PENDING_OWNER_CONFIRM');
+
+    const cbPay = await handleTelegramUpdate(
+      orchestrator,
+      meetings,
+      {
+        update_id: 5006,
+        callback_query: {
+          id: 'cbq-5',
+          from: { id: ownerChatId },
+          message: { message_id: 105, chat: { id: ownerChatId } },
+          data: `cb:pay_confirm:${dealId}`,
+        },
+      },
+      opts,
+    );
+    assert.equal(cbPay.accepted, true);
+    assert.equal(cbPay.dealStatus, 'DELIVERED_AND_PAID');
+
+    // Verify answerCallbackQuery was invoked and buildBuildApprovalKeyboard structure
+    assert.ok(telegramCalls.some((c) => c.url.includes('/answerCallbackQuery')));
+    assert.equal(
+      buildBuildApprovalKeyboard(dealId).inline_keyboard[0][0].callback_data,
+      `cb:build_approve:${dealId}`,
+    );
+  } finally {
+    storage.close();
+  }
+});
+
+test('66. Zero UPI / secret leakage: CORPOS_UPI_ID & CORPOS_PAYEE_NAME stay strictly in process.env and never appear in SQLite', async () => {
+  const { storage, orchestrator } = await createTestEnv();
+  try {
+    const secretUpi = 'super-private-owner-9988@okhdfcbank';
+    const secretPayee = 'Private Proprietor 9988';
+
+    const discovered = await discoverAgencyLead(orchestrator, {
+      niche: 'agency ops',
+      clientName: 'ZeroLeak Corp',
+      contactName: 'Ritu',
+      contactEmail: 'ritu@zeroleak.example.com',
+      amountInr: 22000,
+    });
+    const dealId = discovered.deal.dealId;
+    await handleOwnerDealAction(orchestrator, dealId, 'lead_approve');
+    await processClientReply(orchestrator, dealId, "Yes, let's proceed with the build!");
+    await handleOwnerDealAction(orchestrator, dealId, 'build_approve');
+
+    const workApproved = await handleOwnerDealAction(orchestrator, dealId, 'work_approve', {
+      env: {
+        CORPOS_UPI_ID: secretUpi,
+        CORPOS_PAYEE_NAME: secretPayee,
+      },
+    });
+    assert.equal(workApproved.ok, true);
+    assert.ok(workApproved.ephemeralPaymentLink?.includes(encodeURIComponent(secretUpi)));
+    assert.ok(workApproved.ephemeralClientMessage?.includes(secretPayee));
+
+    await handleOwnerDealAction(orchestrator, dealId, 'pay_confirm');
+
+    // Inspect EVERY relevant SQLite table on disk/memory to guarantee ZERO UPI secret persistence
+    const tables = ['agency_deals', 'invoices', 'audit_log', 'memory_entries', 'crm_leads'];
+    for (const table of tables) {
+      const dump = JSON.stringify(storage.db.prepare(`SELECT * FROM ${table}`).all());
+      assert.equal(dump.includes(secretUpi), false, `UPI ID leaked into ${table}`);
+      assert.equal(dump.includes(secretPayee), false, `Payee name leaked into ${table}`);
+    }
+  } finally {
+    storage.close();
+  }
+});
+
+test('67. CLI pipeline & samples commands work end-to-end hermetically against SQLite', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-cli-pipe-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  const cliEnv = { ...process.env, CORPOS_DB_PATH: dbPath };
+  const runCliCmd = (args) =>
+    spawnSync(process.execPath, ['cli.mjs', ...args], {
+      cwd: process.cwd(),
+      env: cliEnv,
+      encoding: 'utf8',
+    });
+
+  try {
+    const samplesList = runCliCmd(['samples', 'list']);
+    assert.equal(samplesList.status, 0, samplesList.stderr);
+    assert.match(samplesList.stdout, /PocketPDF/);
+    assert.match(samplesList.stdout, /Sample Clinic Site/);
+
+    const samplesAdd = runCliCmd([
+      'samples',
+      'add',
+      'GymFit Scheduler',
+      'fitness / gyms',
+      'https://demo.corpos.local/gymfit',
+    ]);
+    assert.equal(samplesAdd.status, 0, samplesAdd.stderr);
+    assert.match(samplesAdd.stdout, /GymFit Scheduler/);
+
+    const discover = runCliCmd([
+      'pipeline',
+      'discover',
+      'fitness studio booking',
+      '--company',
+      'IronPulse Gym',
+      '--contact',
+      'Karanvir',
+      '--amount',
+      '14000',
+    ]);
+    assert.equal(discover.status, 0, discover.stderr);
+    const idMatch = discover.stdout.match(/Deal ID:\s+(deal-[a-zA-Z0-9-]+)/);
+    assert.ok(idMatch, `Expected Deal ID in output:\n${discover.stdout}`);
+    const dealId = idMatch[1];
+
+    const list1 = runCliCmd(['pipeline', 'list']);
+    assert.equal(list1.status, 0, list1.stderr);
+    assert.match(list1.stdout, new RegExp(`${dealId}.*LEAD_PENDING_OWNER`));
+
+    const approveOutreach = runCliCmd(['pipeline', 'action', dealId, 'lead_approve']);
+    assert.equal(approveOutreach.status, 0, approveOutreach.stderr);
+    assert.match(approveOutreach.stdout, /OUTREACH_SENT/);
+
+    const replyYes = runCliCmd([
+      'pipeline',
+      'reply',
+      dealId,
+      "Yes, let's do it! Need member booking and class reminders.",
+    ]);
+    assert.equal(replyYes.status, 0, replyYes.stderr);
+    assert.match(replyYes.stdout, /INTERESTED_PENDING_BUILD/);
+
+    const buildRes = runCliCmd(['pipeline', 'action', dealId, 'build_approve']);
+    assert.equal(buildRes.status, 0, buildRes.stderr);
+    assert.match(buildRes.stdout, /WORK_READY_PENDING_OWNER/);
+
+    const workRes = runCliCmd(['pipeline', 'action', dealId, 'work_approve']);
+    assert.equal(workRes.status, 0, workRes.stderr);
+    assert.match(workRes.stdout, /PAYMENT_PENDING_OWNER_CONFIRM/);
+
+    const payRes = runCliCmd(['pipeline', 'action', dealId, 'pay_confirm']);
+    assert.equal(payRes.status, 0, payRes.stderr);
+    assert.match(payRes.stdout, /DELIVERED_AND_PAID/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('68. Idempotent SQLite STRICT migration for sample_projects and agency_deals enforces CHECK constraints and preserves audit chain', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-strict-p1-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  let storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const gateway = new ModelGateway(storage, {
+      preferredOrder: ['deterministic_offline'],
+    });
+    const orchestrator = new CorpOSOrchestrator(storage, gateway);
+    await addSampleProject(orchestrator, {
+      title: 'QuickInvoice Lite',
+      niche: 'accounting / invoicing',
+      demoUrl: 'https://demo.corpos.local/quickinvoice',
+    });
+
+    // Simulate pre-Part-1 DB without sample_projects or agency_deals
+    storage.db.exec(`
+      DROP TABLE IF EXISTS agency_deals;
+      DROP TABLE IF EXISTS sample_projects;
+    `);
+    storage.close();
+
+    // Reopen -> tables recreated STRICT and default sample_projects seeded
+    storage = new SqliteStorageAdapter(dbPath);
+    const migrated = await storage.init();
+    assert.ok(migrated.sampleProjects.length >= 3);
+    assert.equal(listSampleProjects(new CorpOSOrchestrator(storage, gateway)).length >= 3, true);
+
+    // STRICT type check on agency_deals.amount_inr
+    assert.throws(() => {
+      storage.db
+        .prepare(
+          `INSERT INTO agency_deals (
+            deal_id, lead_id, client_name, contact_name, contact_email, niche, status,
+            opted_out, requirements_text, outreach_subject, outreach_body, followup_count,
+            max_followups, next_followup_at, attached_sample_id, deliverable_preview,
+            deliverable_sha256, invoice_id, amount_inr, payment_confirmed_at, delivered_at,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'deal-bad-type', null, 'Bad', 'Bob', 'b@e.co', 'saas', 'LEAD_PENDING_OWNER',
+          0, '', 'sub', 'body', 0, 2, null, null, '', null, null, 'not-an-int', null, null,
+          new Date().toISOString(), new Date().toISOString(),
+        );
+    }, /cannot store TEXT value in INT(EGER)? column|SQLITE_CONSTRAINT/i);
+
+    // CHECK constraint on agency_deals.status
+    assert.throws(() => {
+      storage.db
+        .prepare(
+          `INSERT INTO agency_deals (
+            deal_id, lead_id, client_name, contact_name, contact_email, niche, status,
+            opted_out, requirements_text, outreach_subject, outreach_body, followup_count,
+            max_followups, next_followup_at, attached_sample_id, deliverable_preview,
+            deliverable_sha256, invoice_id, amount_inr, payment_confirmed_at, delivered_at,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'deal-bad-status', null, 'Bad', 'Bob', 'b@e.co', 'saas', 'AUTO_DELIVERED_UNPAID',
+          0, '', 'sub', 'body', 0, 2, null, null, '', null, null, 1000, null, null,
+          new Date().toISOString(), new Date().toISOString(),
+        );
+    }, /CHECK constraint failed/i);
+
+    // Second init() is 100% idempotent and audit chain stays intact
+    storage.close();
+    storage = new SqliteStorageAdapter(dbPath);
+    const second = await storage.init();
+    assert.equal(second.agents.length, 32);
+    assert.ok(second.sampleProjects.length >= 3);
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 
 
 
