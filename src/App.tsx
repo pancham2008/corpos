@@ -115,7 +115,7 @@ export default function App() {
       <div className="flex min-h-screen items-center justify-center bg-[#090D16] p-6 text-slate-300">
         <div className="w-full max-w-sm rounded-xl border border-slate-800 bg-[#0F1624] p-6">
           <div className="text-base font-semibold text-slate-100">
-            Initializing CorpOS v4.0.0-stage4c
+            Initializing CorpOS v4.0.0
           </div>
           <p className="mt-2 text-xs text-slate-400">
             Verifying 29 signed agent manifests across 12 departments, 45 MCP
@@ -380,7 +380,11 @@ export default function App() {
                 onRequestLeadApproval={corp.requestCrmOutreachApproval}
                 onAddContentDraft={corp.addContentDraft}
                 onRequestContentApproval={corp.requestContentPublishApproval}
+                onRunAgencyWorkflow={corp.runAgencyWorkflowAction}
+                onCreateInvoiceDraft={corp.createInvoiceDraftAction}
+                onRunMediaWorkflow={corp.runMediaWorkflowAction}
                 onGoToApprovals={() => setActiveTab('approvals')}
+                onGoToObjectives={() => setActiveTab('objectives')}
               />
             )}
 

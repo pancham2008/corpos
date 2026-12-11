@@ -1260,6 +1260,8 @@ export class CorpOSOrchestrator {
     notes?: string;
     score?: number;
     draftOutreach?: string;
+    consentGranted?: boolean;
+    optedOut?: boolean;
   }): Promise<CrmLead> {
     this.assertNotEmergencyStopped('addCrmLead');
     const companyName = input.companyName.trim();
@@ -1292,6 +1294,8 @@ export class CorpOSOrchestrator {
       notes,
       draftOutreach,
       approvalId: null,
+      consentGranted: Boolean(input.consentGranted),
+      optedOut: Boolean(input.optedOut),
       createdAt: ts,
       updatedAt: ts,
     };

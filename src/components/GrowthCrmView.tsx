@@ -7,7 +7,13 @@ import {
   Send,
   ShieldCheck,
 } from 'lucide-react';
-import type { PersistedCorpState } from '../core/types.ts';
+import type {
+  AgencyWorkflowReport,
+  InvoiceRecord,
+  MediaWorkflowReport,
+  PersistedCorpState,
+} from '../core/types.ts';
+import { BusinessStudiosPanel } from './BusinessStudiosPanel.tsx';
 
 interface GrowthCrmViewProps {
   state: PersistedCorpState;
@@ -17,6 +23,8 @@ interface GrowthCrmViewProps {
     contactName?: string;
     notes?: string;
     score?: number;
+    consentGranted?: boolean;
+    optedOut?: boolean;
   }) => Promise<void>;
   onRequestLeadApproval: (leadId: string) => Promise<string | null>;
   onAddContentDraft: (input: {
@@ -26,7 +34,25 @@ interface GrowthCrmViewProps {
     seoKeywords?: string[];
   }) => Promise<void>;
   onRequestContentApproval: (itemId: string) => Promise<string | null>;
+  onRunAgencyWorkflow: (input: {
+    companyName: string;
+    contactName?: string;
+    contactEmail?: string;
+    projectDescription?: string;
+    amountInr?: number;
+    consentGranted?: boolean;
+  }) => Promise<AgencyWorkflowReport | null>;
+  onCreateInvoiceDraft: (input: {
+    leadId: string;
+    amountInr: number;
+    description: string;
+  }) => Promise<InvoiceRecord | null>;
+  onRunMediaWorkflow: (input: {
+    topic: string;
+    campaign?: string;
+  }) => Promise<MediaWorkflowReport | null>;
   onGoToApprovals: () => void;
+  onGoToObjectives: () => void;
 }
 
 const LEAD_STAGE_COLOR: Record<string, string> = {
@@ -51,12 +77,17 @@ export const GrowthCrmView: React.FC<GrowthCrmViewProps> = ({
   onRequestLeadApproval,
   onAddContentDraft,
   onRequestContentApproval,
+  onRunAgencyWorkflow,
+  onCreateInvoiceDraft,
+  onRunMediaWorkflow,
   onGoToApprovals,
+  onGoToObjectives,
 }) => {
   const [companyName, setCompanyName] = useState('');
   const [contactName, setContactName] = useState('');
   const [leadNotes, setLeadNotes] = useState('');
   const [leadScore, setLeadScore] = useState('80');
+  const [leadConsent, setLeadConsent] = useState(false);
 
   const [campaign, setCampaign] = useState('');
   const [contentTitle, setContentTitle] = useState('');
@@ -83,13 +114,15 @@ export const GrowthCrmView: React.FC<GrowthCrmViewProps> = ({
       contactName: contactName.trim() || undefined,
       notes: leadNotes.trim() || undefined,
       score: Number(leadScore) || 75,
+      consentGranted: leadConsent,
     });
     setNotice(
-      `Added "${companyName.trim()}" to Local CRM Pipeline. External outreach requires owner approval.`,
+      `Added "${companyName.trim()}" to Local CRM Pipeline. External outreach requires explicit consent and owner approval.`,
     );
     setCompanyName('');
     setContactName('');
     setLeadNotes('');
+    setLeadConsent(false);
   };
 
   const handleCreateDraft = async (e: React.FormEvent) => {
@@ -237,6 +270,17 @@ export const GrowthCrmView: React.FC<GrowthCrmViewProps> = ({
         </div>
       )}
 
+      {/* Business Studios: Agency / Indie / Media */}
+      <BusinessStudiosPanel
+        state={state}
+        busy={busy}
+        onRunAgencyWorkflow={onRunAgencyWorkflow}
+        onCreateInvoiceDraft={onCreateInvoiceDraft}
+        onRunMediaWorkflow={onRunMediaWorkflow}
+        onGoToObjectives={onGoToObjectives}
+        onNotice={setNotice}
+      />
+
       {/* Local CRM Pipeline (Sales Department) */}
       <section className="rounded-xl border border-slate-800 bg-[#0F1624] p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -331,14 +375,29 @@ export const GrowthCrmView: React.FC<GrowthCrmViewProps> = ({
               <span>Add Lead</span>
             </button>
           </div>
+          <div className="sm:col-span-12">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={leadConsent}
+                onChange={(e) => setLeadConsent(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-600 bg-[#0F1624] accent-sky-500"
+              />
+              <span>
+                Explicit outreach consent granted (unconsented or opted-out
+                contacts are hard-blocked by Gmail DLP gate)
+              </span>
+            </label>
+          </div>
         </form>
 
         <div className="mt-5 overflow-x-auto">
-          <table className="w-full min-w-[740px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[780px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-800 text-slate-400">
                 <th className="py-2.5 pr-4 font-medium">Company / Contact</th>
                 <th className="py-2.5 pr-4 font-medium">Stage</th>
+                <th className="py-2.5 pr-4 font-medium">Consent</th>
                 <th className="py-2.5 pr-4 text-right font-medium">Score</th>
                 <th className="py-2.5 pr-4 font-medium">Draft Outreach</th>
                 <th className="py-2.5 text-right font-medium">ASI09 Gate</th>
@@ -372,6 +431,15 @@ export const GrowthCrmView: React.FC<GrowthCrmViewProps> = ({
                       >
                         {lead.stage}
                       </span>
+                    </td>
+                    <td className="py-3.5 pr-4 whitespace-nowrap font-mono text-[11px]">
+                      {lead.optedOut ? (
+                        <span className="text-rose-400">Opted Out</span>
+                      ) : lead.consentGranted ? (
+                        <span className="text-emerald-400">Consent Granted</span>
+                      ) : (
+                        <span className="text-amber-400">No Consent</span>
+                      )}
                     </td>
                     <td className="py-3.5 pr-4 text-right font-mono tabular-nums text-slate-200">
                       {lead.score}/100

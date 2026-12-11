@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CorpOS v4.0.0-stage4c Termux ARM64 & Node.js 24 CLI (12 Departments, 29 Agents, L0–L5 Policy Engine).
+ * CorpOS v4.0.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 29 Agents, L0–L5 Policy Engine).
  * Commands:
  *   corpos init
  *   corpos status
@@ -19,6 +19,10 @@
  *   corpos telegram [test | poll]
  *   corpos research "<query>" [--source auto|tavily|github|rss] [--url <feedUrl>]
  *   corpos github [issues <owner/repo> | runs <owner/repo>]
+ *   corpos agency [lead "<company>" "<contact>" [--consent] | invoice <lead_id> <amount_inr> "<description>"]
+ *   corpos media plan "<topic>"
+ *   corpos gmail test <to_email>
+ *   corpos youtube stats
  *   corpos crm [list | add "<company>" "<notes>"]
  *   corpos marketing [list | draft "<campaign>" "<title>"]
  *   corpos audit verify
@@ -57,11 +61,18 @@ import {
   listRepoIssues,
   parseRepoSlug,
 } from './src/integrations/githubClient.ts';
+import {
+  createInvoiceDraft,
+  runAgencyWorkflow,
+  runMediaWorkflow,
+} from './src/business/studioOps.ts';
+import { sendAuthorizedEmail } from './src/integrations/gmailClient.ts';
 import { runLiveCitedResearch } from './src/integrations/researchEngine.ts';
 import {
   pollTelegramUpdates,
   testTelegramBot,
 } from './src/integrations/telegramBot.ts';
+import { fetchChannelStats } from './src/integrations/youtubeClient.ts';
 import { createLocalControlServer } from './src/server/localServer.mjs';
 import {
   scanWorkspaceLicenses,
@@ -73,7 +84,7 @@ function resolveDbPath(override) {
 }
 
 function printHelp() {
-  console.log(`CorpOS v4.0.0-stage4c CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 29 Agents, L0–L5 Policy Engine)
+  console.log(`CorpOS v4.0.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 29 Agents, L0–L5 Policy Engine)
 Usage:
   node cli.mjs init
   node cli.mjs status
@@ -97,6 +108,11 @@ Usage:
   node cli.mjs research "<query>" [--source auto|tavily|github|rss] [--url <feedUrl>]
   node cli.mjs github issues <owner/repo>
   node cli.mjs github runs <owner/repo>
+  node cli.mjs agency lead "<company>" "<contact>" [--consent]
+  node cli.mjs agency invoice <lead_id> <amount_inr> "<description>"
+  node cli.mjs media plan "<topic>"
+  node cli.mjs gmail test <to_email>
+  node cli.mjs youtube stats
   node cli.mjs crm list
   node cli.mjs crm add "<company>" "<notes>"
   node cli.mjs marketing list
@@ -290,7 +306,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       await syncConnectionsToStorage(storage, env);
       const state = storage.getState();
       const pragmas = storage.getPragmas();
-      console.log(`CorpOS v4.0.0-stage4c initialized at ${dbPath}`);
+      console.log(`CorpOS v4.0.0 initialized at ${dbPath}`);
       console.log(
         `SQLite: journal_mode=${pragmas.journal_mode}, foreign_keys=${pragmas.foreign_keys}, busy_timeout=${pragmas.busy_timeout}ms`,
       );
@@ -311,7 +327,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       const bi = computeOperationalBiReport(state);
       const dq = runDataQualityAudit(state);
       const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
-      console.log(`=== CorpOS v4.0.0-stage4c Status ===`);
+      console.log(`=== CorpOS v4.0.0 Status ===`);
       console.log(`Company:           ${state.company.companyName}`);
       console.log(`Autonomy Level:    L${state.company.autonomyLevel} (L0–L5 Policy-Bounded)`);
       console.log(`Kill Switch:       ${state.company.emergencyStopped ? 'ENGAGED (HALTED)' : 'DISENGAGED (NOMINAL)'}`);
@@ -727,7 +743,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         env,
         fetchImpl,
       });
-      console.log(`=== CorpOS v4.0.0-stage4c Proactive CEO Discovery (${report.cycleId}) ===`);
+      console.log(`=== CorpOS v4.0.0 Proactive CEO Discovery (${report.cycleId}) ===`);
       console.log(`Autonomy Level:   L${report.autonomyLevel} | Max Auto Tasks: ${report.maxAutoTasks}`);
       if (report.halted) {
         console.log(`Status:           HALTED (${report.haltedReason})`);
@@ -747,7 +763,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
 
     if (cmd === 'watchdog') {
       const sweep = await runWatchdogSweep(orchestrator);
-      console.log(`=== CorpOS v4.0.0-stage4c Watchdog Sweep (${sweep.sweepId}) ===`);
+      console.log(`=== CorpOS v4.0.0 Watchdog Sweep (${sweep.sweepId}) ===`);
       console.log(`Heartbeat Status: ${sweep.heartbeat.status} (${sweep.heartbeat.heartbeatId})`);
       console.log(`Audit Chain:      ${sweep.auditChainValid ? 'VALID' : 'TAMPERED'}`);
       console.log(
@@ -861,6 +877,158 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       return;
     }
 
+    if (cmd === 'agency') {
+      const sub = (positionalArgs[0] || '').toLowerCase();
+      if (sub === 'lead') {
+        const hasConsent = positionalArgs.includes('--consent');
+        const cleaned = positionalArgs.slice(1).filter((a) => a !== '--consent');
+        const companyName = cleaned[0];
+        const contactName = cleaned[1] || 'Operations Lead';
+        if (!companyName) {
+          throw new Error(
+            'Usage: node cli.mjs agency lead "<company>" "<contact>" [--consent]',
+          );
+        }
+        const report = await runAgencyWorkflow(orchestrator, {
+          companyName,
+          contactName,
+          consentGranted: hasConsent,
+        });
+        console.log(`=== CorpOS v4.0.0 Freelance Agency Lead & Proposal ===`);
+        console.log(
+          `Lead:             ${report.lead.leadId} (${report.lead.companyName} / ${report.lead.contactName})`,
+        );
+        console.log(
+          `Qualification:    ${report.qualificationTier} (${report.lead.score}/100) | Consent: ${report.lead.consentGranted ? 'GRANTED' : 'REQUIRED'}`,
+        );
+        console.log(
+          `Draft Invoice:    ${report.invoice.invoiceId} (₹${report.invoice.amountInr} ${report.invoice.currency}, status=${report.invoice.status}, due=${report.invoice.dueDate})`,
+        );
+        console.log(
+          `Follow-up Gate:   ${report.followUpStatus} | FINANCIAL_TX ₹0 Lock: ${report.financialLockVerified ? 'VERIFIED' : 'ALERT'}`,
+        );
+        return;
+      }
+
+      if (sub === 'invoice') {
+        const leadRef = positionalArgs[1];
+        const amountRaw = positionalArgs[2];
+        const description = positionalArgs.slice(3).join(' ') || 'Agency Delivery Milestone';
+        if (!leadRef || !amountRaw) {
+          throw new Error(
+            'Usage: node cli.mjs agency invoice <lead_id> <amount_inr> "<description>"',
+          );
+        }
+        const amountInr = Number(amountRaw);
+        if (!Number.isFinite(amountInr) || amountInr < 0) {
+          throw new Error(`Invalid invoice amount_inr: "${amountRaw}"`);
+        }
+        const existingLead = storage
+          .getState()
+          .crmLeads.find((l) => l.leadId === leadRef);
+        const { invoice, financialLockVerified } = await createInvoiceDraft(
+          orchestrator,
+          {
+            leadId: existingLead ? existingLead.leadId : leadRef,
+            clientName: existingLead ? existingLead.companyName : leadRef,
+            amountInr,
+            description,
+          },
+        );
+        console.log(`=== CorpOS v4.0.0 Invoice Draft ===`);
+        console.log(`Invoice ID:       ${invoice.invoiceId}`);
+        console.log(`Client:           ${invoice.clientName} (Lead: ${invoice.leadId ?? 'none'})`);
+        console.log(`Amount:           ₹${invoice.amountInr} ${invoice.currency} | Status: ${invoice.status}`);
+        console.log(`Due Date:         ${invoice.dueDate}`);
+        console.log(
+          `Financial Lock:   ${financialLockVerified ? 'VERIFIED (FINANCIAL_TX ₹0 automated spend cap active)' : 'CHECK POLICY'}`,
+        );
+        return;
+      }
+
+      throw new Error(
+        'Usage: node cli.mjs agency [lead "<company>" "<contact>" [--consent] | invoice <lead_id> <amount_inr> "<description>"]',
+      );
+    }
+
+    if (cmd === 'media') {
+      const sub = (positionalArgs[0] || '').toLowerCase();
+      if (sub !== 'plan') {
+        throw new Error('Usage: node cli.mjs media plan "<topic>"');
+      }
+      const topic = positionalArgs.slice(1).join(' ').trim();
+      if (!topic) {
+        throw new Error('Usage: node cli.mjs media plan "<topic>"');
+      }
+      const report = await runMediaWorkflow(orchestrator, {
+        topic,
+        runResearch: Boolean(fetchImpl),
+        env,
+        fetchImpl,
+      });
+      console.log(`=== CorpOS v4.0.0 Digital Media / YouTube Studio Plan ===`);
+      console.log(`Content Item:     ${report.contentItem.itemId} (${report.contentItem.status})`);
+      console.log(`Title:            ${report.youtubeMetadata.title}`);
+      console.log(`Privacy Default:  ${report.youtubeMetadata.privacyStatus}`);
+      console.log(`SEO Tags:         ${report.seoTags.join(', ')}`);
+      console.log(`Thumbnail Brief:  ${report.thumbnailBrief}`);
+      return;
+    }
+
+    if (cmd === 'gmail') {
+      const sub = (positionalArgs[0] || '').toLowerCase();
+      const toEmail = positionalArgs[1];
+      if (sub !== 'test' || !toEmail) {
+        throw new Error('Usage: node cli.mjs gmail test <to_email>');
+      }
+      const res = await sendAuthorizedEmail(
+        orchestrator,
+        {
+          to: toEmail,
+          subject: 'CorpOS v4.0.0 Authorized Connectivity Check',
+          body: 'Policy-governed Gmail connectivity test initiated by CorpOS Owner CLI.',
+          actorId: 'sales-director',
+          contactRecord: { email: toEmail, consentGranted: true, optedOut: false },
+        },
+        {
+          env,
+          fetchImpl,
+        },
+      );
+      console.log(`=== CorpOS v4.0.0 Gmail OAuth Test ===`);
+      console.log(`Recipient:        ${toEmail}`);
+      console.log(`Status:           ${res.status} (ok=${res.ok})`);
+      if (res.messageId) console.log(`Message ID:       ${res.messageId}`);
+      if (res.approvalTicketId) console.log(`Approval Ticket:  ${res.approvalTicketId}`);
+      if (res.reason) console.log(`Details:          ${res.reason}`);
+      return;
+    }
+
+    if (cmd === 'youtube') {
+      const sub = (positionalArgs[0] || '').toLowerCase();
+      if (sub !== 'stats') {
+        throw new Error('Usage: node cli.mjs youtube stats');
+      }
+      const stats = await fetchChannelStats(orchestrator, {
+        env,
+        fetchImpl,
+      });
+      console.log(`=== CorpOS v4.0.0 YouTube Data API v3 Stats ===`);
+      if (!stats.ok) {
+        console.log(`Status:           UNAVAILABLE (${stats.error})`);
+        console.log(`Daily Quota:      ${stats.quotaUnitsUsed} / 10000 units used`);
+        return;
+      }
+      console.log(`Channel ID:       ${stats.channelId || 'mine'}`);
+      console.log(
+        `Subscribers:      ${stats.subscriberCount} | Views: ${stats.viewCount} | Videos: ${stats.videoCount}`,
+      );
+      console.log(
+        `Daily Quota:      ${stats.quotaUnitsUsed} / 10000 units used (${stats.quotaUnitsRemaining} remaining)`,
+      );
+      return;
+    }
+
     if (cmd === 'serve') {
       const port = parsePortArg(positionalArgs);
       const controlServer = createLocalControlServer({
@@ -872,7 +1040,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       });
       const info = await controlServer.start();
       keepOpenForLongRunning = true;
-      console.log(`=== CorpOS v4.0.0-stage4c Local Control Server ===`);
+      console.log(`=== CorpOS v4.0.0 Local Control Server ===`);
       console.log(`Listening:    http://${info.host}:${info.port}`);
       console.log(`Owner Token:  ${info.ownerToken}`);
       console.log(`Provider:     ${gateway.getPrimaryProvider()}`);

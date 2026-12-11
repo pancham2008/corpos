@@ -1,9 +1,10 @@
 /**
- * CorpOS v4.0.0-stage4b Core Domain Models (100% Isomorphic TypeScript).
+ * CorpOS v4.0.0 Core Domain Models (100% Isomorphic TypeScript).
  * Supports 12 Departments, 29 Specialized Agents, Policy Engine (L0–L5),
  * Central Tool Execution Engine & DLQ, Connection Center (11 integrations),
  * Live Cited Research Engine, Sandboxed Code Runner & Rollback, GitHub PR Pipeline,
- * Local CRM, Marketing Content Calendar, Autonomous Scheduler, and A2A v1.0 Bridge.
+ * Proactive AI CEO & Watchdog, Gmail/YouTube OAuth Adapters, 3-Business-Model Studios,
+ * Local CRM + Invoices, Marketing Content Calendar, Autonomous Scheduler, and A2A v1.0 Bridge.
  */
 
 export type AutonomyLevel = 0 | 1 | 2 | 3 | 4 | 5;
@@ -303,8 +304,35 @@ export interface CrmLead {
   notes: string;
   draftOutreach: string;
   approvalId: string | null;
+  consentGranted?: boolean;
+  optedOut?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export type InvoiceStatus =
+  | 'DRAFT'
+  | 'OWNER_APPROVED'
+  | 'SENT'
+  | 'PAID'
+  | 'CANCELLED';
+
+export interface InvoiceLineItem {
+  description: string;
+  quantity: number;
+  unitPriceInr: number;
+}
+
+export interface InvoiceRecord {
+  invoiceId: string;
+  leadId: string | null;
+  clientName: string;
+  amountInr: number;
+  currency: string;
+  lineItems: InvoiceLineItem[];
+  status: InvoiceStatus;
+  dueDate: string;
+  createdAt: string;
 }
 
 export type ContentCalendarStatus =
@@ -411,7 +439,12 @@ export type AuditEventType =
   | 'GITHUB_PR_CREATED'
   | 'CEO_DISCOVERY'
   | 'WATCHDOG_RECOVERY'
-  | 'HEARTBEAT_RECORDED';
+  | 'HEARTBEAT_RECORDED'
+  | 'GMAIL_SENT'
+  | 'YOUTUBE_STATS_FETCHED'
+  | 'YOUTUBE_DRAFT_PREPARED'
+  | 'INVOICE_DRAFTED'
+  | 'STUDIO_WORKFLOW_RUN';
 
 export interface AuditEntry {
   seq: number;
@@ -688,6 +721,7 @@ export interface PersistedCorpState {
   memoryEntries: MemoryEntry[];
   quotaRecords: QuotaRecord[];
   crmLeads: CrmLead[];
+  invoices: InvoiceRecord[];
   contentCalendar: ContentCalendarItem[];
   scheduledJobs: ScheduledJob[];
   policyRules: PolicyRule[];
@@ -884,5 +918,106 @@ export interface WatchdogSweepReport {
   auditChainValid: boolean;
   heartbeat: SystemHeartbeat;
 }
+
+// ============================================================================
+// Stage 4D & 4E (v4.0.0 Final): Gmail OAuth, YouTube Data API v3 & Studio Ops
+// ============================================================================
+
+export interface GmailContactRecord {
+  email?: string;
+  leadId?: string;
+  consent_granted?: number | boolean;
+  consentGranted?: boolean;
+  opted_out?: number | boolean;
+  optedOut?: boolean;
+}
+
+export interface GmailSendResult {
+  ok: boolean;
+  status:
+    | 'SENT'
+    | 'PAUSED_APPROVAL'
+    | 'BLOCKED_CONSENT'
+    | 'BLOCKED_DLP'
+    | 'BLOCKED_POLICY'
+    | 'ERROR';
+  messageId?: string;
+  threadId?: string;
+  approvalTicketId?: string;
+  reason?: string;
+  httpStatus?: number;
+}
+
+export interface YouTubeChannelStats {
+  ok: boolean;
+  channelId?: string;
+  subscriberCount: number;
+  viewCount: number;
+  videoCount: number;
+  quotaUnitsUsed: number;
+  quotaUnitsRemaining: number;
+  fetchedAt: string;
+  error?: string;
+}
+
+export interface YouTubeVideoDraftMetadata {
+  title: string;
+  description: string;
+  tags: string[];
+  privacyStatus: 'private';
+  quotaUnitsCost: number;
+}
+
+export interface YouTubeVideoDraftResult {
+  ok: boolean;
+  contentItem?: ContentCalendarItem;
+  metadata?: YouTubeVideoDraftMetadata;
+  quotaUnitsUsed: number;
+  quotaUnitsRemaining: number;
+  error?: string;
+}
+
+export interface StudioWorkflowReport {
+  workflow: 'indie_studio';
+  repo: string;
+  selectedIssue: GitHubIssueSummary | null;
+  researchBrief: ResearchBrief | null;
+  codeOutcome: CodeRunnerOutcome | null;
+  prDraft: {
+    title: string;
+    headBranch: string;
+    baseBranch: string;
+    receiptSha256: string | null;
+    body: string;
+  } | null;
+  releaseNotes: string;
+  ranAt: string;
+}
+
+export interface AgencyWorkflowReport {
+  workflow: 'freelance_agency';
+  lead: CrmLead;
+  qualificationTier: 'HIGH_FIT' | 'STANDARD' | 'NURTURE';
+  proposalSummary: string;
+  invoice: InvoiceRecord;
+  followUpStatus:
+    | 'CONSENT_VERIFIED_READY'
+    | 'BLOCKED_OPT_OUT'
+    | 'BLOCKED_NO_CONSENT';
+  financialLockVerified: boolean;
+  ranAt: string;
+}
+
+export interface MediaWorkflowReport {
+  workflow: 'digital_media';
+  topic: string;
+  researchBrief: ResearchBrief | null;
+  contentItem: ContentCalendarItem;
+  seoTags: string[];
+  thumbnailBrief: string;
+  youtubeMetadata: YouTubeVideoDraftMetadata;
+  ranAt: string;
+}
+
 
 

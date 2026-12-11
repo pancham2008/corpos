@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.0.0-stage4c Automated Security & Architecture Test Suite (52 Tests)
+ * CorpOS v4.0.0 Automated Security & Architecture Test Suite (60 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -96,6 +96,18 @@ import {
   computeHmacSha256Hex,
   handleEdgeRequest,
 } from '../edge/cloudflare-worker.js';
+import { sendAuthorizedEmail } from '../src/integrations/gmailClient.ts';
+import {
+  fetchChannelStats,
+  prepareVideoDraft,
+  YOUTUBE_DAILY_QUOTA_LIMIT,
+} from '../src/integrations/youtubeClient.ts';
+import {
+  createInvoiceDraft,
+  runAgencyWorkflow,
+  runMediaWorkflow,
+  runStudioWorkflow,
+} from '../src/business/studioOps.ts';
 import { runCli } from '../cli.mjs';
 
 function makeTempDbPath(label) {
@@ -3166,7 +3178,7 @@ test('45. End-to-end CLI (`cli.mjs research`, `cli.mjs github`) and Stage 4B Loc
       encoding: 'utf8',
     });
     assert.equal(initCli.status, 0, initCli.stderr);
-    assert.match(initCli.stdout, /v4\.0\.0-stage4/);
+    assert.match(initCli.stdout, /v4\.0\.0/);
 
     // Tavily without CORPOS_TAVILY_KEY fails gracefully with 0 fabricated URLs and zero network calls
     const tavilyOfflineCli = spawnSync(
@@ -3934,7 +3946,7 @@ test('51. End-to-end CLI (`cli.mjs discover`, `cli.mjs watchdog`) and Stage 4C L
       encoding: 'utf8',
     });
     assert.equal(initCli.status, 0, initCli.stderr);
-    assert.match(initCli.stdout, /v4\.0\.0-stage4c/);
+    assert.match(initCli.stdout, /v4\.0\.0/);
 
     const discoverCli = spawnSync(
       process.execPath,
@@ -4095,6 +4107,766 @@ test('52. Idempotent v4.0.0-stage4c SQLite migration preserves existing data, en
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// Stage 4D & 4E (CorpOS v4.0.0 Final Production Release) Tests 53–60
+// ============================================================================
+
+test('53. Gmail OAuth Adapter enforces consent/opt-out hard block, outbound DLP, RFC 2822 base64url send, and daily frequency cap', async () => {
+  const { dir, dbPath } = makeTempDbPath('v4-gmail-oauth');
+  const storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.setAutonomyLevel(4);
+
+    // Owner enables scoped auto-send for *@client.test with maxPerDay = 2
+    await updatePolicyRule(
+      orch,
+      'EMAIL_SEND',
+      {
+        autoApprove: true,
+        allowedScope: ['*@client.test'],
+        maxPerDay: 2,
+      },
+      'human-owner',
+    );
+
+    const sentRequests = [];
+    const mockGmailFetch = async (url, init) => {
+      sentRequests.push({
+        url: String(url),
+        auth: init?.headers?.Authorization ?? init?.headers?.authorization,
+        body: JSON.parse(String(init?.body || '{}')),
+      });
+      return new Response(
+        JSON.stringify({
+          id: `gmail-msg-${sentRequests.length}`,
+          threadId: `thread-${sentRequests.length}`,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const env = { CORPOS_GMAIL_TOKEN: 'ya29.fake_test_gmail_oauth_token' };
+
+    // 1. Hard-block opted_out = 1 with SECURITY_DENY and zero fetch calls
+    const optedOutRes = await sendAuthorizedEmail(
+      orch,
+      {
+        to: 'optout@client.test',
+        subject: 'Follow-up',
+        body: 'Checking in on your inquiry.',
+        contactRecord: { consent_granted: 1, opted_out: 1 },
+      },
+      { env, fetchImpl: mockGmailFetch },
+    );
+    assert.equal(optedOutRes.ok, false);
+    assert.equal(optedOutRes.status, 'BLOCKED_CONSENT');
+    assert.equal(sentRequests.length, 0);
+
+    // 2. Hard-block missing consent (consent_granted = 0) with SECURITY_DENY
+    const noConsentRes = await sendAuthorizedEmail(
+      orch,
+      {
+        to: 'noconsent@client.test',
+        subject: 'Cold Outreach',
+        body: 'Should never leave the local kernel.',
+        contactRecord: { consent_granted: 0, opted_out: 0 },
+      },
+      { env, fetchImpl: mockGmailFetch },
+    );
+    assert.equal(noConsentRes.ok, false);
+    assert.equal(noConsentRes.status, 'BLOCKED_CONSENT');
+    assert.equal(sentRequests.length, 0);
+
+    // 3. Hard-block leaked secrets via Pre-Model/Outbound DLP
+    const dlpRes = await sendAuthorizedEmail(
+      orch,
+      {
+        to: 'alice@client.test',
+        subject: 'Credentials',
+        body: 'Token: ghp_1234567890abcdef1234567890abcdef1234',
+        contactRecord: { consent_granted: 1, opted_out: 0 },
+      },
+      { env, fetchImpl: mockGmailFetch },
+    );
+    assert.equal(dlpRes.ok, false);
+    assert.equal(dlpRes.status, 'BLOCKED_DLP');
+    assert.equal(sentRequests.length, 0);
+
+    // 4. Authorized send #1 & #2 succeed with RFC 2822 base64url payload and GMAIL_SENT audit
+    for (let i = 1; i <= 2; i += 1) {
+      const okRes = await sendAuthorizedEmail(
+        orch,
+        {
+          to: `founder${i}@client.test`,
+          subject: `Proposal Milestone #${i}`,
+          body: `Hi Founder ${i}, attached is milestone ${i}.`,
+          contactRecord: { consent_granted: 1, opted_out: 0 },
+        },
+        { env, fetchImpl: mockGmailFetch },
+      );
+      assert.equal(okRes.ok, true, okRes.reason);
+      assert.equal(okRes.status, 'SENT');
+      assert.equal(okRes.messageId, `gmail-msg-${i}`);
+    }
+    assert.equal(sentRequests.length, 2);
+    assert.equal(
+      sentRequests[0].url,
+      'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+    );
+    assert.equal(sentRequests[0].auth, 'Bearer ya29.fake_test_gmail_oauth_token');
+    const decodedRfc2822 = Buffer.from(
+      sentRequests[0].body.raw.replace(/-/g, '+').replace(/_/g, '/'),
+      'base64',
+    ).toString('utf8');
+    assert.match(decodedRfc2822, /To: founder1@client\.test/);
+    assert.match(decodedRfc2822, /Subject: Proposal Milestone #1/);
+
+    // 5. 3rd send today exceeds maxPerDay = 2 -> pauses at ASI09 Approval Gate
+    const cappedRes = await sendAuthorizedEmail(
+      orch,
+      {
+        to: 'founder3@client.test',
+        subject: 'Third Email Same Day',
+        body: 'Must pause for owner sign-off.',
+        contactRecord: { consent_granted: 1, opted_out: 0 },
+      },
+      { env, fetchImpl: mockGmailFetch },
+    );
+    assert.equal(cappedRes.ok, false);
+    assert.equal(cappedRes.status, 'PAUSED_APPROVAL');
+    assert.equal(sentRequests.length, 2);
+
+    // Ensure OAuth token never leaked into SQLite audit_log or tool_executions
+    const auditDump = JSON.stringify(storage.getState().auditLog);
+    assert.equal(auditDump.includes('ya29.fake_test_gmail_oauth_token'), false);
+    assert.ok(storage.getState().auditLog.some((e) => e.eventType === 'GMAIL_SENT'));
+    assert.ok(storage.getState().auditLog.some((e) => e.eventType === 'SECURITY_DENY'));
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('54. YouTube Data API v3 Adapter fetches channel stats, prepares private-only SEO drafts, and enforces 10,000/day quota guard', async () => {
+  const { dir, dbPath } = makeTempDbPath('v4-youtube-api');
+  const storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+
+    const mockYouTubeFetch = async (url, init) => {
+      assert.equal(
+        String(url),
+        'https://www.googleapis.com/youtube/v3/channels?part=statistics&mine=true',
+      );
+      assert.equal(
+        init?.headers?.Authorization ?? init?.headers?.authorization,
+        'Bearer ya29.fake_youtube_token',
+      );
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: 'UCcorposZeroCost',
+              statistics: {
+                subscriberCount: '12450',
+                viewCount: '389100',
+                videoCount: '42',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const stats = await fetchChannelStats(orch, {
+      env: { CORPOS_YOUTUBE_TOKEN: 'ya29.fake_youtube_token' },
+      fetchImpl: mockYouTubeFetch,
+    });
+    assert.equal(stats.ok, true);
+    assert.equal(stats.channelId, 'UCcorposZeroCost');
+    assert.equal(stats.subscriberCount, 12450);
+    assert.equal(stats.viewCount, 389100);
+    assert.equal(stats.videoCount, 42);
+    assert.equal(stats.quotaUnitsUsed, 1);
+
+    // Reject title > 100 chars
+    const tooLong = await prepareVideoDraft(orch, {
+      title: 'A'.repeat(105),
+      description: 'Valid description.',
+    });
+    assert.equal(tooLong.ok, false);
+    assert.match(tooLong.error ?? '', /100 character limit/);
+
+    // Prepare valid draft (even if caller asks for 'public', safety invariant forces 'private')
+    const draft = await prepareVideoDraft(orch, {
+      title: 'Running 29 AI Agents on Android Termux for ₹0/mo',
+      description: 'Complete local-first benchmark and OWASP security walkthrough.',
+      tags: ['corpos', 'termux', 'sqlite', 'owasp'],
+      script: 'Hook -> Architecture -> Live Benchmark -> CTA',
+      privacyStatus: 'public',
+    });
+    assert.equal(draft.ok, true, draft.error);
+    assert.equal(draft.metadata?.privacyStatus, 'private');
+    assert.equal(draft.contentItem?.channel, 'youtube');
+    assert.ok(
+      storage
+        .getState()
+        .contentCalendar.some((c) => c.itemId === draft.contentItem?.itemId),
+    );
+
+    // Exhaust 10,000 units/day quota guard -> next draft MUST be blocked with SECURITY_DENY
+    const blockedQuota = await prepareVideoDraft(
+      orch,
+      {
+        title: 'Quota Overflow Test Video',
+        description: 'Should trigger 10,000 units/day quota guard.',
+      },
+      { quotaUnitsCost: YOUTUBE_DAILY_QUOTA_LIMIT },
+    );
+    assert.equal(blockedQuota.ok, false);
+    assert.match(blockedQuota.error ?? '', /quota limit exceeded/i);
+    assert.ok(
+      storage
+        .getState()
+        .auditLog.some((e) => e.eventType === 'YOUTUBE_STATS_FETCHED'),
+    );
+    assert.ok(
+      storage
+        .getState()
+        .auditLog.some((e) => e.eventType === 'YOUTUBE_DRAFT_PREPARED'),
+    );
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('55. Freelance Agency E2E workflow creates consented lead, proposal, and STRICT invoice draft while keeping FINANCIAL_TX ₹0 lock unbreakable', async () => {
+  const { dir, dbPath } = makeTempDbPath('v4-agency-e2e');
+  const storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.setAutonomyLevel(5);
+
+    const report = await runAgencyWorkflow(orch, {
+      companyName: 'Nakshatra Mobility Pvt Ltd',
+      contactName: 'Ananya Kulkarni',
+      projectDescription: 'Local-first Android Termux automation rollout',
+      amountInr: 55000,
+      consentGranted: true,
+    });
+
+    assert.equal(report.workflow, 'freelance_agency');
+    assert.equal(report.lead.companyName, 'Nakshatra Mobility Pvt Ltd');
+    assert.equal(report.lead.consentGranted, true);
+    assert.equal(report.lead.optedOut, false);
+    assert.equal(report.lead.stage, 'PROPOSAL_DRAFT');
+    assert.equal(report.followUpStatus, 'CONSENT_VERIFIED_READY');
+    assert.equal(report.financialLockVerified, true);
+    assert.equal(report.invoice.amountInr, 55000);
+    assert.equal(report.invoice.currency, 'INR');
+    assert.equal(report.invoice.status, 'DRAFT');
+
+    // Verify invoice persisted in SQLite `invoices` table
+    const persisted = storage
+      .getState()
+      .invoices.find((i) => i.invoiceId === report.invoice.invoiceId);
+    assert.ok(persisted);
+    assert.equal(persisted.amountInr, 55000);
+
+    // Additional standalone invoice draft
+    const inv2 = await createInvoiceDraft(orch, {
+      leadId: report.lead.leadId,
+      clientName: report.lead.companyName,
+      amountInr: 18500,
+      description: 'Phase 2 Security Audit Retainer',
+    });
+    assert.equal(inv2.financialLockVerified, true);
+    assert.equal(storage.getState().invoices.length, 2);
+
+    // Confirm FINANCIAL_TX automated spend > ₹0 remains hard-blocked even at L5
+    const txCheck = evaluateActionPolicy(storage.getState(), {
+      actorId: 'fin-cfo',
+      actionCategory: 'FINANCIAL_TX',
+      targetScope: 'upi:vendor@bank',
+      estimatedSpendInr: 500,
+    });
+    assert.equal(txCheck.verdict, 'DENY_SPEND_LIMIT');
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('56. Digital Media / YouTube Studio E2E workflow plans topic with script, SEO tags, thumbnail brief, and private draft in content_calendar', async () => {
+  const { dir, dbPath } = makeTempDbPath('v4-media-e2e');
+  const storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+
+    const report = await runMediaWorkflow(orch, {
+      topic: 'Zero-Cost Autonomous AI Agents on Android Termux',
+      runResearch: false,
+    });
+
+    assert.equal(report.workflow, 'digital_media');
+    assert.equal(report.youtubeMetadata.privacyStatus, 'private');
+    assert.ok(report.youtubeMetadata.title.length <= 100);
+    assert.ok(report.seoTags.length >= 4);
+    assert.match(report.thumbnailBrief, /₹0\/mo/);
+    assert.equal(report.contentItem.channel, 'youtube');
+    assert.match(report.contentItem.draftBody, /--- SCRIPT ---/);
+    assert.ok(
+      storage
+        .getState()
+        .contentCalendar.some((c) => c.itemId === report.contentItem.itemId),
+    );
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('57. Controlled Self-Improvement Studio Workflow runs issue -> research -> sandboxed corpos/auto-* patch -> verified PR draft while blocking security.ts edits', async () => {
+  const { dir, dbPath } = makeTempDbPath('v4-studio-self-improve');
+  const repoDir = path.join(dir, 'studio-repo');
+  fs.mkdirSync(path.join(repoDir, 'src', 'core'), { recursive: true });
+  fs.mkdirSync(path.join(repoDir, 'src', 'features'), { recursive: true });
+  fs.writeFileSync(
+    path.join(repoDir, 'package.json'),
+    JSON.stringify({ name: 'studio-fixture', scripts: { test: 'node -e "process.exit(0)"' } }),
+  );
+  fs.writeFileSync(path.join(repoDir, 'src', 'core', 'security.ts'), 'export const LOCKED = true;\n');
+  fs.writeFileSync(path.join(repoDir, 'src', 'features', 'banner.ts'), 'export const VERSION = "0.1";\n');
+
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.email', 'studio@corpos.local'], { cwd: repoDir, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.name', 'CorpOS Studio'], { cwd: repoDir, stdio: 'ignore' });
+  execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'ignore' });
+  execFileSync('git', ['commit', '-m', 'initial studio commit'], { cwd: repoDir, stdio: 'ignore' });
+
+  const storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.setAutonomyLevel(4);
+
+    const mockStudioFetch = async (url) => {
+      const target = String(url);
+      if (target.includes('/repos/corpos/studio/issues')) {
+        return new Response(
+          JSON.stringify([
+            {
+              number: 57,
+              title: 'Update feature banner to v4.0.0',
+              state: 'open',
+              html_url: 'https://github.com/corpos/studio/issues/57',
+              user: { login: 'owner' },
+              labels: [{ name: 'enhancement' }],
+              updated_at: '2026-12-10T10:00:00Z',
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (target.includes('api.github.com/search/repositories')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                full_name: 'corpos/studio',
+                html_url: 'https://github.com/corpos/studio',
+                description: 'Zero-cost local-first studio fixture',
+                stargazers_count: 100,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    // 1. Safe feature patch succeeds end-to-end with verified SHA-256 receipt & PR draft
+    const report = await runStudioWorkflow(orch, {
+      repo: 'corpos/studio',
+      repoDir,
+      patches: [
+        {
+          path: 'src/features/banner.ts',
+          action: 'edit',
+          content: 'export const VERSION = "4.0.0";\n',
+        },
+      ],
+      testCommand: [process.execPath, '-e', 'process.exit(0)'],
+      codeRunnerFn: executeSandboxedCodeChange,
+      fetchImpl: mockStudioFetch,
+    });
+
+    assert.equal(report.workflow, 'indie_studio');
+    assert.equal(report.selectedIssue?.number, 57);
+    assert.ok(report.researchBrief && report.researchBrief.citations.length >= 1);
+    assert.equal(report.codeOutcome?.ok, true, report.codeOutcome?.error);
+    assert.match(report.codeOutcome?.branch ?? '', /^corpos\/auto-/);
+    assert.ok(report.prDraft);
+    assert.equal(report.prDraft.receiptSha256.length, 64);
+    assert.match(report.prDraft.title, /#57/);
+
+    // 2. Attempted edit to protected src/core/security.ts MUST be hard-blocked
+    const blockedReport = await runStudioWorkflow(orch, {
+      repo: 'corpos/studio',
+      repoDir,
+      patches: [
+        {
+          path: 'src/core/security.ts',
+          action: 'edit',
+          content: 'export const LOCKED = false;\n',
+        },
+      ],
+      testCommand: [process.execPath, '-e', 'process.exit(0)'],
+      codeRunnerFn: executeSandboxedCodeChange,
+      fetchImpl: mockStudioFetch,
+    });
+    assert.equal(blockedReport.codeOutcome?.ok, false);
+    assert.equal(blockedReport.codeOutcome?.blockedByProtectedFileLock, true);
+    assert.equal(blockedReport.prDraft, null);
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('58. Full Disaster Recovery E2E: AES-256-GCM encrypted VACUUM INTO backup -> wipe DB -> decrypt & restore -> verify all rows and SHA-256 audit chain', async () => {
+  const { dir, dbPath } = makeTempDbPath('v4-disaster-recovery');
+  const backupEncPath = path.join(dir, 'corpos-dr.sqlite.enc');
+  const passphrase = 'corpos-v4-dr-passphrase-zero-trust';
+  let storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+
+    await orch.submitAndExecuteObjective({
+      title: 'Disaster Recovery Snapshot Objective',
+      description: 'Verify tasks, leads, invoices, and SHA-256 chain survive full wipe & restore.',
+    });
+    const agencyRes = await runAgencyWorkflow(orch, {
+      companyName: 'Sahyadri Systems',
+      contactName: 'Prakash Joshi',
+      amountInr: 72000,
+      consentGranted: true,
+    });
+
+    const preState = storage.getState();
+    const expectedTasks = preState.tasks.length;
+    const expectedInvoices = preState.invoices.length;
+    const expectedAudit = preState.auditLog.length;
+    assert.ok(expectedTasks >= 3);
+    assert.equal(expectedInvoices, 1);
+
+    // 1. Create encrypted AES-256-GCM backup via VACUUM INTO
+    const backupMeta = storage.createEncryptedBackup(backupEncPath, passphrase);
+    assert.ok(fs.existsSync(backupEncPath));
+    assert.equal(backupMeta.sha256.length, 64);
+
+    // 2. Close and wipe all live SQLite files (main, WAL, SHM)
+    storage.close();
+    for (const suffix of ['', '-wal', '-shm']) {
+      const target = `${dbPath}${suffix}`;
+      if (fs.existsSync(target)) fs.unlinkSync(target);
+    }
+    assert.equal(fs.existsSync(dbPath), false);
+
+    // 3. Decrypt encrypted backup and restore to disk
+    const decryptedBytes = SqliteStorageAdapter.decryptBackup(backupEncPath, passphrase);
+    fs.writeFileSync(dbPath, decryptedBytes);
+
+    // 4. Reopen restored DB and verify 100% state + intact SHA-256 audit chain
+    storage = new SqliteStorageAdapter(dbPath);
+    const restored = await storage.init();
+    assert.equal(restored.agents.length, 29);
+    assert.equal(restored.tasks.length, expectedTasks);
+    assert.equal(restored.invoices.length, expectedInvoices);
+    assert.equal(restored.invoices[0].invoiceId, agencyRes.invoice.invoiceId);
+    assert.equal(restored.invoices[0].amountInr, 72000);
+    assert.equal(restored.auditLog.length, expectedAudit);
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+    assert.equal(chain.checkedEntries, expectedAudit);
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // ignore
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('59. CorpOS v4.0.0 CLI (`agency lead`, `agency invoice`, `media plan`, `gmail test`, `youtube stats`) and Local Server Studio routes work hermetically', async () => {
+  const { dir, dbPath } = makeTempDbPath('v4-cli-studio-api');
+  let server = null;
+  let storage = null;
+  try {
+    const cliEnv = { ...process.env, CORPOS_DB_PATH: dbPath };
+
+    const initCli = spawnSync(process.execPath, ['cli.mjs', 'init'], {
+      cwd: process.cwd(),
+      env: cliEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(initCli.status, 0, initCli.stderr);
+    assert.match(initCli.stdout, /CorpOS v4\.0\.0/);
+
+    const agencyLeadCli = spawnSync(
+      process.execPath,
+      ['cli.mjs', 'agency', 'lead', 'Kaveri Robotics', 'Devika Rao', '--consent'],
+      { cwd: process.cwd(), env: cliEnv, encoding: 'utf8' },
+    );
+    assert.equal(agencyLeadCli.status, 0, agencyLeadCli.stderr);
+    assert.match(agencyLeadCli.stdout, /CorpOS v4\.0\.0 Freelance Agency Lead & Proposal/);
+    assert.match(agencyLeadCli.stdout, /Kaveri Robotics/);
+    const leadIdMatch = agencyLeadCli.stdout.match(/Lead:\s+(lead-[a-z0-9-]+)/);
+    assert.ok(leadIdMatch, `expected leadId in output: ${agencyLeadCli.stdout}`);
+
+    const invoiceCli = spawnSync(
+      process.execPath,
+      ['cli.mjs', 'agency', 'invoice', leadIdMatch[1], '32000', 'Discovery & Architecture'],
+      { cwd: process.cwd(), env: cliEnv, encoding: 'utf8' },
+    );
+    assert.equal(invoiceCli.status, 0, invoiceCli.stderr);
+    assert.match(invoiceCli.stdout, /CorpOS v4\.0\.0 Invoice Draft/);
+    assert.match(invoiceCli.stdout, /FINANCIAL_TX ₹0 automated spend cap active/);
+
+    const mediaCli = spawnSync(
+      process.execPath,
+      ['cli.mjs', 'media', 'plan', 'Local-First Termux Benchmarks'],
+      { cwd: process.cwd(), env: cliEnv, encoding: 'utf8' },
+    );
+    assert.equal(mediaCli.status, 0, mediaCli.stderr);
+    assert.match(mediaCli.stdout, /Digital Media \/ YouTube Studio Plan/);
+    assert.match(mediaCli.stdout, /Privacy Default:\s+private/);
+
+    // Verify in-process `runCli` for `gmail test` and `youtube stats` with mocked fetch
+    const capturedOut = [];
+    const origLog = console.log;
+    console.log = (...args) => capturedOut.push(args.join(' '));
+    try {
+      const mockApiFetch = async (url) => {
+        if (String(url).includes('googleapis.com/youtube/v3/channels')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'UCcliTest',
+                  statistics: { subscriberCount: '500', viewCount: '9000', videoCount: '12' },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify({ id: 'msg-cli-1' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      };
+
+      await runCli(['youtube', 'stats'], {
+        env: { CORPOS_DB_PATH: dbPath, CORPOS_YOUTUBE_TOKEN: 'ya29.cli_yt' },
+        fetchImpl: mockApiFetch,
+      });
+      await runCli(['gmail', 'test', 'owner@corpos.local'], {
+        env: { CORPOS_DB_PATH: dbPath, CORPOS_GMAIL_TOKEN: 'ya29.cli_gmail' },
+        fetchImpl: mockApiFetch,
+      });
+    } finally {
+      console.log = origLog;
+    }
+    const cliCombined = capturedOut.join('\n');
+    assert.match(cliCombined, /Subscribers:\s+500/);
+    assert.match(cliCombined, /CorpOS v4\.0\.0 Gmail OAuth Test/);
+
+    // Local Control Server v4.0.0 Studio routes
+    storage = new SqliteStorageAdapter(dbPath);
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    const meetings = new BlackboardMeetingEngine(orch);
+    server = createLocalControlServer({
+      storage,
+      orchestrator: orch,
+      meetings,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    const { port, ownerToken } = await server.start();
+    const base = `http://127.0.0.1:${port}`;
+    const authHeaders = {
+      Authorization: `Bearer ${ownerToken}`,
+      'Content-Type': 'application/json',
+    };
+
+    const invListResp = await fetch(`${base}/api/invoices`, { headers: authHeaders });
+    assert.equal(invListResp.status, 200);
+    const invListJson = await invListResp.json();
+    assert.ok(invListJson.invoices.length >= 2);
+
+    const agencyApi = await fetch(`${base}/api/agency/workflow`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        companyName: 'Deccan FinTech',
+        contactName: 'Rohan Joshi',
+        amountInr: 41000,
+        consentGranted: true,
+      }),
+    });
+    assert.equal(agencyApi.status, 200);
+    const agencyJson = await agencyApi.json();
+    assert.equal(agencyJson.report.invoice.amountInr, 41000);
+
+    const mediaApi = await fetch(`${base}/api/media/plan`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ topic: 'Zero-Cost Cloudflare Edge Relay' }),
+    });
+    assert.equal(mediaApi.status, 200);
+    const mediaJson = await mediaApi.json();
+    assert.equal(mediaJson.report.youtubeMetadata.privacyStatus, 'private');
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    try {
+      await server?.stop();
+    } catch {
+      // ignore
+    }
+    try {
+      storage?.close();
+    } catch {
+      // ignore
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('60. Idempotent v4.0.0-stage4c -> v4.0.0 SQLite migration adds crm_leads consent/opt-out columns and STRICT invoices table while preserving all existing rows & SHA-256 chain', async () => {
+  const { dir, dbPath } = makeTempDbPath('v4-final-migration');
+  let storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const orch = createOfflineOrchestrator(storage);
+    await orch.submitAndExecuteObjective({
+      title: 'Pre-v4.0.0 Final Release Objective',
+      description: 'Must survive Stage 4C -> v4.0.0 migration completely intact.',
+    });
+    await orch.addCrmLead({
+      companyName: 'Legacy Stage 4C Client',
+      contactName: 'Aarav Mehta',
+      notes: 'Persisted before v4.0.0 consent columns existed.',
+      score: 84,
+    });
+
+    const beforeTasks = storage.getState().tasks.length;
+    const beforeLeads = storage.getState().crmLeads.length;
+    const beforeAudit = storage.getState().auditLog.length;
+
+    // Simulate a Stage 4C database: drop `invoices` and rebuild `crm_leads` WITHOUT consent_granted / opted_out
+    storage.db.exec(`
+      DROP TABLE IF EXISTS invoices;
+      CREATE TABLE crm_leads_stage4c (
+        lead_id TEXT PRIMARY KEY,
+        company_name TEXT NOT NULL,
+        contact_name TEXT NOT NULL,
+        stage TEXT NOT NULL CHECK (stage IN ('NEW', 'QUALIFIED', 'PROPOSAL_DRAFT', 'OWNER_APPROVED', 'CLOSED')),
+        score INTEGER NOT NULL CHECK (score BETWEEN 0 AND 100),
+        notes TEXT NOT NULL,
+        draft_outreach TEXT NOT NULL,
+        approval_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      INSERT INTO crm_leads_stage4c
+      SELECT lead_id, company_name, contact_name, stage, score, notes, draft_outreach, approval_id, created_at, updated_at
+      FROM crm_leads;
+      DROP TABLE crm_leads;
+      ALTER TABLE crm_leads_stage4c RENAME TO crm_leads;
+    `);
+    storage.close();
+
+    // Reopen and run v4.0.0 migration
+    storage = new SqliteStorageAdapter(dbPath);
+    const migrated = await storage.init();
+    assert.equal(migrated.agents.length, 29);
+    assert.equal(migrated.tasks.length, beforeTasks);
+    assert.equal(migrated.crmLeads.length, beforeLeads);
+    assert.equal(migrated.auditLog.length, beforeAudit);
+
+    const crmCols = new Set(
+      storage.db.prepare('PRAGMA table_info(crm_leads)').all().map((c) => c.name),
+    );
+    assert.equal(crmCols.has('consent_granted'), true);
+    assert.equal(crmCols.has('opted_out'), true);
+
+    // Verify STRICT enforcement on `invoices` table (invalid status & non-int amount rejected)
+    assert.throws(() => {
+      storage.db
+        .prepare(
+          `INSERT INTO invoices
+           (invoice_id, lead_id, client_name, amount_inr, currency, line_items_json, status, due_date, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run('inv-bad-type', null, 'Bad Type', 'not-an-int', 'INR', '[]', 'DRAFT', '2026-12-31', new Date().toISOString());
+    }, /cannot store TEXT value in INT(EGER)? column|SQLITE_CONSTRAINT/i);
+
+    assert.throws(() => {
+      storage.db
+        .prepare(
+          `INSERT INTO invoices
+           (invoice_id, lead_id, client_name, amount_inr, currency, line_items_json, status, due_date, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run('inv-bad-status', null, 'Bad Status', 1000, 'INR', '[]', 'AUTO_PAID_BY_AGENT', '2026-12-31', new Date().toISOString());
+    }, /CHECK constraint failed/i);
+
+    // Second init() is 100% idempotent
+    storage.close();
+    storage = new SqliteStorageAdapter(dbPath);
+    const secondRun = await storage.init();
+    assert.equal(secondRun.tasks.length, beforeTasks);
+    assert.equal(secondRun.crmLeads.length, beforeLeads);
+
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+    assert.equal(chain.checkedEntries, beforeAudit);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 
 
 

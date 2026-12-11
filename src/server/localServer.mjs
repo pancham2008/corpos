@@ -1,10 +1,11 @@
 /**
- * CorpOS v4.0.0-stage4c Termux Local Control Server (`node:http`).
+ * CorpOS v4.0.0 Termux Local Control Server (`node:http`).
  * - Strictly bound to 127.0.0.1 (never 0.0.0.0).
  * - Protects all `/api/*` endpoints with a constant-time verified Owner Bearer Token.
  * - Strict CORS allowlist (`http://localhost:*`, `http://127.0.0.1:*`, `https://praduman-supanekar.github.io`), never `*`.
- * - Exposes REST controls (Org, Objectives, Approvals, Meetings, CRM, Marketing, Autonomous Ops,
- *   Connection Center, L0–L5 Policies, DLQ, Live Cited Research, GitHub Ops, Proactive CEO & Watchdog) + SSE stream.
+ * - Exposes REST controls (Org, Objectives, Approvals, Meetings, CRM, Invoices, Marketing, Business Studios,
+ *   Autonomous Ops, Connection Center, L0–L5 Policies, DLQ, Live Cited Research, GitHub Ops,
+ *   Proactive CEO & Watchdog, Gmail & YouTube OAuth) + SSE stream.
  */
 
 import http from 'node:http';
@@ -19,6 +20,11 @@ import { evaluateOwaspMatrix, verifyAuditChain } from '../core/security.ts';
 import { ToolExecutionEngine } from '../core/toolEngine.ts';
 import { runWatchdogSweep } from '../core/watchdog.ts';
 import {
+  createInvoiceDraft,
+  runAgencyWorkflow,
+  runMediaWorkflow,
+} from '../business/studioOps.ts';
+import {
   getConnectionSnapshots,
   testAllIntegrations,
   testIntegrationHealth,
@@ -29,7 +35,9 @@ import {
   listRepoIssues,
   parseRepoSlug,
 } from '../integrations/githubClient.ts';
+import { sendAuthorizedEmail } from '../integrations/gmailClient.ts';
 import { runLiveCitedResearch } from '../integrations/researchEngine.ts';
+import { fetchChannelStats } from '../integrations/youtubeClient.ts';
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const MAX_BODY_BYTES = 256 * 1024;
@@ -753,6 +761,105 @@ export function createLocalControlServer(options) {
           status: report.heartbeat.status,
         });
         sendJson(req, res, 200, { report });
+        return;
+      }
+
+      // GET /api/invoices
+      if (req.method === 'GET' && pathname === '/api/invoices') {
+        sendJson(req, res, 200, { invoices: storage.getState().invoices || [] });
+        return;
+      }
+
+      // POST /api/agency/workflow
+      if (req.method === 'POST' && pathname === '/api/agency/workflow') {
+        const body = await readJsonBody(req);
+        const report = await runAgencyWorkflow(orchestrator, {
+          leadId: typeof body.leadId === 'string' ? body.leadId : undefined,
+          companyName: String(body.companyName || ''),
+          contactName:
+            typeof body.contactName === 'string' ? body.contactName : undefined,
+          notes: typeof body.notes === 'string' ? body.notes : undefined,
+          score: body.score !== undefined ? Number(body.score) : undefined,
+          consentGranted: Boolean(body.consentGranted),
+          optedOut: Boolean(body.optedOut),
+          amountInr:
+            body.amountInr !== undefined ? Number(body.amountInr) : undefined,
+          projectDescription:
+            typeof body.projectDescription === 'string'
+              ? body.projectDescription
+              : undefined,
+          dueDate: typeof body.dueDate === 'string' ? body.dueDate : undefined,
+        });
+        broadcast('state_updated', {
+          kind: 'agency_workflow',
+          leadId: report.lead.leadId,
+          invoiceId: report.invoice.invoiceId,
+        });
+        sendJson(req, res, 200, { report });
+        return;
+      }
+
+      // POST /api/agency/invoice
+      if (req.method === 'POST' && pathname === '/api/agency/invoice') {
+        const body = await readJsonBody(req);
+        const result = await createInvoiceDraft(orchestrator, {
+          leadId: typeof body.leadId === 'string' ? body.leadId : null,
+          clientName: String(body.clientName || ''),
+          amountInr: Number(body.amountInr ?? 0),
+          description: String(body.description || 'Agency Consulting Milestone'),
+          dueDate: typeof body.dueDate === 'string' ? body.dueDate : undefined,
+        });
+        broadcast('state_updated', {
+          kind: 'invoice_drafted',
+          invoiceId: result.invoice.invoiceId,
+        });
+        sendJson(req, res, 200, result);
+        return;
+      }
+
+      // POST /api/media/plan
+      if (req.method === 'POST' && pathname === '/api/media/plan') {
+        const body = await readJsonBody(req);
+        const report = await runMediaWorkflow(orchestrator, {
+          topic: String(body.topic || ''),
+          campaign:
+            typeof body.campaign === 'string' ? body.campaign : undefined,
+          runResearch: false,
+        });
+        broadcast('state_updated', {
+          kind: 'media_plan',
+          itemId: report.contentItem.itemId,
+        });
+        sendJson(req, res, 200, { report });
+        return;
+      }
+
+      // POST /api/gmail/send
+      if (req.method === 'POST' && pathname === '/api/gmail/send') {
+        const body = await readJsonBody(req);
+        const result = await sendAuthorizedEmail(orchestrator, {
+          to: String(body.to || ''),
+          subject: String(body.subject || ''),
+          body: String(body.body || ''),
+          actorId:
+            typeof body.actorId === 'string' ? body.actorId : 'sales-director',
+          contactRecord:
+            body.contactRecord && typeof body.contactRecord === 'object'
+              ? body.contactRecord
+              : undefined,
+        });
+        broadcast('state_updated', {
+          kind: 'gmail_send',
+          status: result.status,
+        });
+        sendJson(req, res, result.ok ? 200 : 400, { result });
+        return;
+      }
+
+      // GET /api/youtube/stats
+      if (req.method === 'GET' && pathname === '/api/youtube/stats') {
+        const stats = await fetchChannelStats(orchestrator);
+        sendJson(req, res, 200, { stats });
         return;
       }
 

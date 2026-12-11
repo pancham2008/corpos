@@ -18,6 +18,7 @@ import type {
   CrmLead,
   DeadLetterItem,
   IntegrationRecord,
+  InvoiceRecord,
   McpTool,
   Meeting,
   MemoryEntry,
@@ -167,6 +168,8 @@ export function createDefaultCrmLeads(timestamp = nowIso()): CrmLead[] {
       draftOutreach:
         'Hi Riya — sharing a concise technical brief on CorpOS v3.0.0 running on local SQLite with zero monthly cloud API spend. Happy to schedule a 15-minute walkthrough.',
       approvalId: null,
+      consentGranted: true,
+      optedOut: false,
       createdAt: timestamp,
       updatedAt: timestamp,
     },
@@ -180,6 +183,8 @@ export function createDefaultCrmLeads(timestamp = nowIso()): CrmLead[] {
       draftOutreach:
         'Hi Arjun — attached is our draft proposal for read-only workspace license audits and hash-chained compliance logs.',
       approvalId: null,
+      consentGranted: false,
+      optedOut: false,
       createdAt: timestamp,
       updatedAt: timestamp,
     },
@@ -661,9 +666,9 @@ export async function createBootstrapState(
     prevEntry: undefined,
     actorId: 'system',
     eventType: 'SYSTEM_INIT',
-    targetId: 'corpos-v4.0.0-stage4a',
+    targetId: 'corpos-v4.0.0',
     outcome: 'INFO',
-    details: `Initialized CorpOS v4.0.0-stage4a with 12 departments, ${agents.length} signed agents, ${mcpTools.length} signed MCP tools, ${policyRules.length} L0–L5 policy rules, ${integrations.length} integrations, and zero-cost Deterministic Offline Mode.`,
+    details: `Initialized CorpOS v4.0.0 with 12 departments, ${agents.length} signed agents, ${mcpTools.length} signed MCP tools, ${policyRules.length} L0–L5 policy rules, ${integrations.length} integrations, and zero-cost Deterministic Offline Mode.`,
     timestamp,
   });
 
@@ -722,6 +727,7 @@ export async function createBootstrapState(
     memoryEntries: seedMemory,
     quotaRecords,
     crmLeads,
+    invoices: [],
     contentCalendar,
     scheduledJobs,
     policyRules,
@@ -750,6 +756,7 @@ export interface StorageAdapter {
   searchMemory(query: string): MemoryEntry[];
   upsertQuota(quota: QuotaRecord): Promise<void>;
   upsertCrmLead(lead: CrmLead): Promise<void>;
+  upsertInvoice(invoice: InvoiceRecord): Promise<void>;
   upsertContentItem(item: ContentCalendarItem): Promise<void>;
   upsertScheduledJob(job: ScheduledJob): Promise<void>;
   upsertPolicyRule(rule: PolicyRule): Promise<void>;
@@ -864,6 +871,13 @@ export class InMemoryStorageAdapter implements StorageAdapter {
     const idx = s.crmLeads.findIndex((l) => l.leadId === lead.leadId);
     if (idx >= 0) s.crmLeads[idx] = lead;
     else s.crmLeads.unshift(lead);
+  }
+
+  async upsertInvoice(invoice: InvoiceRecord): Promise<void> {
+    const s = this.getState();
+    const idx = s.invoices.findIndex((inv) => inv.invoiceId === invoice.invoiceId);
+    if (idx >= 0) s.invoices[idx] = invoice;
+    else s.invoices.unshift(invoice);
   }
 
   async upsertContentItem(item: ContentCalendarItem): Promise<void> {

@@ -1,7 +1,7 @@
 {
   "name": "corpos-mvp",
   "private": true,
-  "version": "4.0.0-stage4c",
+  "version": "4.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",

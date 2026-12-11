@@ -234,8 +234,22 @@ CREATE TABLE IF NOT EXISTS crm_leads (
   notes TEXT NOT NULL,
   draft_outreach TEXT NOT NULL,
   approval_id TEXT,
+  consent_granted INTEGER NOT NULL DEFAULT 0,
+  opted_out INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS invoices (
+  invoice_id TEXT PRIMARY KEY,
+  lead_id TEXT,
+  client_name TEXT NOT NULL,
+  amount_inr INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  line_items_json TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('DRAFT','OWNER_APPROVED','SENT','PAID','CANCELLED')),
+  due_date TEXT NOT NULL,
+  created_at TEXT NOT NULL
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS content_calendar (
@@ -344,6 +358,7 @@ CREATE INDEX IF NOT EXISTS idx_integrations_status ON integrations(status, categ
 CREATE INDEX IF NOT EXISTS idx_dlq_status ON dead_letter_queue(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_tool_exec_created ON tool_executions(action_category, created_at);
 CREATE INDEX IF NOT EXISTS idx_heartbeats_created ON system_heartbeats(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status, created_at DESC);
 `;
 
 export class SqliteStorageAdapter {
@@ -398,6 +413,20 @@ export class SqliteStorageAdapter {
     );
     if (!teCols.has('action_category')) {
       this.db.exec('ALTER TABLE tool_executions ADD COLUMN action_category TEXT');
+    }
+
+    const crmCols = new Set(
+      this.db.prepare('PRAGMA table_info(crm_leads)').all().map((c) => c.name),
+    );
+    if (!crmCols.has('consent_granted')) {
+      this.db.exec(
+        'ALTER TABLE crm_leads ADD COLUMN consent_granted INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!crmCols.has('opted_out')) {
+      this.db.exec(
+        'ALTER TABLE crm_leads ADD COLUMN opted_out INTEGER NOT NULL DEFAULT 0',
+      );
     }
   }
 
@@ -750,8 +779,25 @@ export class SqliteStorageAdapter {
         notes: r.notes,
         draftOutreach: r.draft_outreach,
         approvalId: r.approval_id,
+        consentGranted: Boolean(r.consent_granted),
+        optedOut: Boolean(r.opted_out),
         createdAt: r.created_at,
         updatedAt: r.updated_at,
+      }));
+
+    const invoices = this.db
+      .prepare('SELECT * FROM invoices ORDER BY created_at DESC')
+      .all()
+      .map((r) => ({
+        invoiceId: r.invoice_id,
+        leadId: r.lead_id,
+        clientName: r.client_name,
+        amountInr: r.amount_inr,
+        currency: r.currency,
+        lineItems: JSON.parse(r.line_items_json),
+        status: r.status,
+        dueDate: r.due_date,
+        createdAt: r.created_at,
       }));
 
     const contentCalendar = this.db
@@ -896,6 +942,7 @@ export class SqliteStorageAdapter {
       memoryEntries,
       quotaRecords,
       crmLeads,
+      invoices,
       contentCalendar,
       scheduledJobs,
       policyRules,
@@ -928,6 +975,7 @@ export class SqliteStorageAdapter {
     for (const mem of next.memoryEntries) await this.upsertMemory(mem);
     for (const q of next.quotaRecords) await this.upsertQuota(q);
     for (const lead of next.crmLeads || []) await this.upsertCrmLead(lead);
+    for (const inv of next.invoices || []) await this.upsertInvoice(inv);
     for (const item of next.contentCalendar || []) await this.upsertContentItem(item);
     for (const job of next.scheduledJobs || []) await this.upsertScheduledJob(job);
     for (const rule of next.policyRules || []) await this.upsertPolicyRule(rule);
@@ -1347,8 +1395,8 @@ export class SqliteStorageAdapter {
       .prepare(
         `INSERT INTO crm_leads (
           lead_id, company_name, contact_name, stage, score, notes,
-          draft_outreach, approval_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          draft_outreach, approval_id, consent_granted, opted_out, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(lead_id) DO UPDATE SET
           company_name = excluded.company_name,
           contact_name = excluded.contact_name,
@@ -1357,6 +1405,8 @@ export class SqliteStorageAdapter {
           notes = excluded.notes,
           draft_outreach = excluded.draft_outreach,
           approval_id = excluded.approval_id,
+          consent_granted = excluded.consent_granted,
+          opted_out = excluded.opted_out,
           updated_at = excluded.updated_at`,
       )
       .run(
@@ -1368,13 +1418,56 @@ export class SqliteStorageAdapter {
         lead.notes,
         lead.draftOutreach,
         lead.approvalId,
+        lead.consentGranted ? 1 : 0,
+        lead.optedOut ? 1 : 0,
         lead.createdAt,
         lead.updatedAt,
       );
     if (this._cache) {
+      const normalized = {
+        ...lead,
+        consentGranted: Boolean(lead.consentGranted),
+        optedOut: Boolean(lead.optedOut),
+      };
       const idx = this._cache.crmLeads.findIndex((l) => l.leadId === lead.leadId);
-      if (idx >= 0) this._cache.crmLeads[idx] = lead;
-      else this._cache.crmLeads.unshift(lead);
+      if (idx >= 0) this._cache.crmLeads[idx] = normalized;
+      else this._cache.crmLeads.unshift(normalized);
+    }
+  }
+
+  async upsertInvoice(invoice) {
+    this.db
+      .prepare(
+        `INSERT INTO invoices (
+          invoice_id, lead_id, client_name, amount_inr, currency,
+          line_items_json, status, due_date, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(invoice_id) DO UPDATE SET
+          lead_id = excluded.lead_id,
+          client_name = excluded.client_name,
+          amount_inr = excluded.amount_inr,
+          currency = excluded.currency,
+          line_items_json = excluded.line_items_json,
+          status = excluded.status,
+          due_date = excluded.due_date`,
+      )
+      .run(
+        invoice.invoiceId,
+        invoice.leadId ?? null,
+        invoice.clientName,
+        Math.round(Number(invoice.amountInr) || 0),
+        invoice.currency || 'INR',
+        JSON.stringify(invoice.lineItems || []),
+        invoice.status || 'DRAFT',
+        invoice.dueDate,
+        invoice.createdAt,
+      );
+    if (this._cache) {
+      const idx = this._cache.invoices.findIndex(
+        (inv) => inv.invoiceId === invoice.invoiceId,
+      );
+      if (idx >= 0) this._cache.invoices[idx] = invoice;
+      else this._cache.invoices.unshift(invoice);
     }
   }
 
@@ -1727,6 +1820,7 @@ export class SqliteStorageAdapter {
       DELETE FROM memory_entries;
       DELETE FROM quota_ledger;
       DELETE FROM crm_leads;
+      DELETE FROM invoices;
       DELETE FROM content_calendar;
       DELETE FROM scheduled_jobs;
       DELETE FROM policy_rules;

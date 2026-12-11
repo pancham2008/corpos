@@ -19,6 +19,7 @@ import type {
   CrmLead,
   DeadLetterItem,
   IntegrationRecord,
+  InvoiceRecord,
   McpTool,
   Meeting,
   MemoryEntry,
@@ -202,6 +203,12 @@ export class BrowserStorageAdapter implements StorageAdapter {
 
       return {
         ...candidate,
+        crmLeads: (candidate.crmLeads || []).map((l) => ({
+          ...l,
+          consentGranted: Boolean(l.consentGranted),
+          optedOut: Boolean(l.optedOut),
+        })),
+        invoices: Array.isArray(candidate.invoices) ? candidate.invoices : [],
         policyRules: mergedRules,
         integrations: mergedIntegrations,
         deadLetterQueue: Array.isArray(candidate.deadLetterQueue)
@@ -352,6 +359,14 @@ export class BrowserStorageAdapter implements StorageAdapter {
     const idx = s.crmLeads.findIndex((l) => l.leadId === lead.leadId);
     if (idx >= 0) s.crmLeads[idx] = lead;
     else s.crmLeads.unshift(lead);
+    await this.persist();
+  }
+
+  async upsertInvoice(invoice: InvoiceRecord): Promise<void> {
+    const s = this.getState();
+    const idx = s.invoices.findIndex((inv) => inv.invoiceId === invoice.invoiceId);
+    if (idx >= 0) s.invoices[idx] = invoice;
+    else s.invoices.unshift(invoice);
     await this.persist();
   }
 

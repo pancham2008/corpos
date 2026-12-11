@@ -23,6 +23,7 @@ import {
 import { ToolExecutionEngine } from '../core/toolEngine.ts';
 import { runWatchdogSweep } from '../core/watchdog.ts';
 import type {
+  AgencyWorkflowReport,
   AgentStatus,
   AuditChainVerification,
   AutonomousTickResult,
@@ -30,7 +31,9 @@ import type {
   CeoDiscoveryReport,
   DataQualityReport,
   IntegrationId,
+  InvoiceRecord,
   KernelConnectionConfig,
+  MediaWorkflowReport,
   ObjectiveSpec,
   OperationalBiReport,
   OwaspControlStatus,
@@ -57,6 +60,11 @@ import {
   parseRepoSlug,
 } from '../integrations/githubClient.ts';
 import { runLiveCitedResearch } from '../integrations/researchEngine.ts';
+import {
+  createInvoiceDraft,
+  runAgencyWorkflow,
+  runMediaWorkflow,
+} from '../business/studioOps.ts';
 import {
   BrowserStorageAdapter,
   loadBrowserByokConfig,
@@ -111,6 +119,8 @@ export interface CorpOSController {
     contactName?: string;
     notes?: string;
     score?: number;
+    consentGranted?: boolean;
+    optedOut?: boolean;
   }) => Promise<void>;
   requestCrmOutreachApproval: (leadId: string) => Promise<string | null>;
   addContentDraft: (input: {
@@ -120,6 +130,23 @@ export interface CorpOSController {
     seoKeywords?: string[];
   }) => Promise<void>;
   requestContentPublishApproval: (itemId: string) => Promise<string | null>;
+  runAgencyWorkflowAction: (input: {
+    companyName: string;
+    contactName?: string;
+    contactEmail?: string;
+    projectDescription?: string;
+    amountInr?: number;
+    consentGranted?: boolean;
+  }) => Promise<AgencyWorkflowReport | null>;
+  createInvoiceDraftAction: (input: {
+    leadId: string;
+    amountInr: number;
+    description: string;
+  }) => Promise<InvoiceRecord | null>;
+  runMediaWorkflowAction: (input: {
+    topic: string;
+    campaign?: string;
+  }) => Promise<MediaWorkflowReport | null>;
   verifyAuditNow: () => Promise<AuditChainVerification | null>;
   simulateAuditTamperToggle: () => Promise<void>;
   testSelfVerificationBlock: (taskId: string) => Promise<string>;
@@ -668,6 +695,8 @@ export function useCorpOS(): CorpOSController {
       contactName?: string;
       notes?: string;
       score?: number;
+      consentGranted?: boolean;
+      optedOut?: boolean;
     }) => {
       await withAction(async () => {
         if (kernelConfigRef.current.mode === 'termux_kernel') {
@@ -735,6 +764,82 @@ export function useCorpOS(): CorpOSController {
         const res =
           await orchestratorRef.current!.requestContentPublishApproval(itemId);
         return res.ticket.id;
+      });
+    },
+    [withAction, kernelFetchJson],
+  );
+
+  const runAgencyWorkflowAction = useCallback(
+    async (input: {
+      companyName: string;
+      contactName?: string;
+      contactEmail?: string;
+      projectDescription?: string;
+      amountInr?: number;
+      consentGranted?: boolean;
+    }): Promise<AgencyWorkflowReport | null> => {
+      return withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          const data = await kernelFetchJson<{ report: AgencyWorkflowReport }>(
+            '/api/agency/workflow',
+            { method: 'POST', body: input },
+          );
+          return data.report;
+        }
+        return runAgencyWorkflow(orchestratorRef.current!, input);
+      });
+    },
+    [withAction, kernelFetchJson],
+  );
+
+  const createInvoiceDraftAction = useCallback(
+    async (input: {
+      leadId: string;
+      amountInr: number;
+      description: string;
+    }): Promise<InvoiceRecord | null> => {
+      return withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          const data = await kernelFetchJson<{ invoice: InvoiceRecord }>(
+            '/api/agency/invoice',
+            { method: 'POST', body: input },
+          );
+          return data.invoice;
+        }
+        const orch = orchestratorRef.current!;
+        const lead = orch
+          .getState()
+          .crmLeads.find((l) => l.leadId === input.leadId);
+        const res = await createInvoiceDraft(orch, {
+          leadId: input.leadId,
+          clientName: lead?.companyName || input.leadId,
+          amountInr: input.amountInr,
+          description: input.description,
+        });
+        return res.invoice;
+      });
+    },
+    [withAction, kernelFetchJson],
+  );
+
+  const runMediaWorkflowAction = useCallback(
+    async (input: {
+      topic: string;
+      campaign?: string;
+    }): Promise<MediaWorkflowReport | null> => {
+      return withAction(async () => {
+        if (kernelConfigRef.current.mode === 'termux_kernel') {
+          const data = await kernelFetchJson<{ report: MediaWorkflowReport }>(
+            '/api/media/plan',
+            { method: 'POST', body: input },
+          );
+          return data.report;
+        }
+        return runMediaWorkflow(orchestratorRef.current!, {
+          topic: input.topic,
+          campaign: input.campaign,
+          runResearch: false,
+        });
       });
     },
     [withAction, kernelFetchJson],
@@ -1111,6 +1216,9 @@ export function useCorpOS(): CorpOSController {
     requestCrmOutreachApproval,
     addContentDraft,
     requestContentPublishApproval,
+    runAgencyWorkflowAction,
+    createInvoiceDraftAction,
+    runMediaWorkflowAction,
     verifyAuditNow,
     simulateAuditTamperToggle,
     testSelfVerificationBlock,
