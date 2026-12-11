@@ -396,6 +396,13 @@ CREATE TABLE IF NOT EXISTS agency_deals (
   client_brief_json TEXT NOT NULL DEFAULT '{}',
   revision_count INTEGER NOT NULL DEFAULT 0,
   revision_notes_json TEXT NOT NULL DEFAULT '[]',
+  lead_score INTEGER NOT NULL DEFAULT 0,
+  audit_json TEXT NOT NULL DEFAULT '{}',
+  last_contacted_at TEXT,
+  snooze_until TEXT,
+  objection_type TEXT,
+  objection_draft TEXT,
+  gmail_thread_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 ) STRICT;
@@ -655,6 +662,35 @@ export class SqliteStorageAdapter {
           "ALTER TABLE agency_deals ADD COLUMN revision_notes_json TEXT NOT NULL DEFAULT '[]'",
         );
       }
+    }
+
+    // Idempotent v4.5 agency_deals Sales Pod migration (Raghav, Kavya, Kabir, Ananya)
+    const adColsV45 = new Set(
+      this.db.prepare('PRAGMA table_info(agency_deals)').all().map((c) => c.name),
+    );
+    if (!adColsV45.has('lead_score')) {
+      this.db.exec('ALTER TABLE agency_deals ADD COLUMN lead_score INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!adColsV45.has('audit_json')) {
+      this.db.exec("ALTER TABLE agency_deals ADD COLUMN audit_json TEXT NOT NULL DEFAULT '{}'");
+    }
+    if (!adColsV45.has('followup_count')) {
+      this.db.exec('ALTER TABLE agency_deals ADD COLUMN followup_count INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!adColsV45.has('last_contacted_at')) {
+      this.db.exec('ALTER TABLE agency_deals ADD COLUMN last_contacted_at TEXT');
+    }
+    if (!adColsV45.has('snooze_until')) {
+      this.db.exec('ALTER TABLE agency_deals ADD COLUMN snooze_until TEXT');
+    }
+    if (!adColsV45.has('objection_type')) {
+      this.db.exec('ALTER TABLE agency_deals ADD COLUMN objection_type TEXT');
+    }
+    if (!adColsV45.has('objection_draft')) {
+      this.db.exec('ALTER TABLE agency_deals ADD COLUMN objection_draft TEXT');
+    }
+    if (!adColsV45.has('gmail_thread_id')) {
+      this.db.exec('ALTER TABLE agency_deals ADD COLUMN gmail_thread_id TEXT');
     }
   }
 
@@ -1192,6 +1228,15 @@ export class SqliteStorageAdapter {
         } catch {
           parsedRevisionNotes = [];
         }
+        let parsedAudit = null;
+        try {
+          const obj = JSON.parse(r.audit_json || '{}');
+          if (obj && typeof obj === 'object' && Object.keys(obj).length > 0) {
+            parsedAudit = obj;
+          }
+        } catch {
+          parsedAudit = null;
+        }
         return {
           dealId: r.deal_id,
           leadId: r.lead_id,
@@ -1218,6 +1263,13 @@ export class SqliteStorageAdapter {
           clientBrief: parsedBrief,
           revisionCount: Number(r.revision_count ?? 0),
           revisionNotes: parsedRevisionNotes,
+          leadScore: Number(r.lead_score ?? 0),
+          auditJson: parsedAudit,
+          lastContactedAt: r.last_contacted_at ?? null,
+          snoozeUntil: r.snooze_until ?? null,
+          objectionType: r.objection_type ?? null,
+          objectionDraft: r.objection_draft ?? null,
+          gmailThreadId: r.gmail_thread_id ?? null,
           createdAt: r.created_at,
           updatedAt: r.updated_at,
         };
@@ -2132,8 +2184,10 @@ export class SqliteStorageAdapter {
           deliverable_preview, deliverable_sha256, invoice_id, amount_inr,
           payment_confirmed_at, delivered_at,
           onboarding_status, client_brief_json, revision_count, revision_notes_json,
+          lead_score, audit_json, last_contacted_at, snooze_until,
+          objection_type, objection_draft, gmail_thread_id,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(deal_id) DO UPDATE SET
           lead_id = excluded.lead_id,
           client_name = excluded.client_name,
@@ -2159,6 +2213,13 @@ export class SqliteStorageAdapter {
           client_brief_json = excluded.client_brief_json,
           revision_count = excluded.revision_count,
           revision_notes_json = excluded.revision_notes_json,
+          lead_score = excluded.lead_score,
+          audit_json = excluded.audit_json,
+          last_contacted_at = excluded.last_contacted_at,
+          snooze_until = excluded.snooze_until,
+          objection_type = excluded.objection_type,
+          objection_draft = excluded.objection_draft,
+          gmail_thread_id = excluded.gmail_thread_id,
           updated_at = excluded.updated_at`,
       )
       .run(
@@ -2187,6 +2248,13 @@ export class SqliteStorageAdapter {
         JSON.stringify(deal.clientBrief ?? {}),
         Math.max(0, Math.round(Number(deal.revisionCount ?? 0))),
         JSON.stringify(deal.revisionNotes ?? []),
+        Math.max(0, Math.min(100, Math.round(Number(deal.leadScore ?? 0)))),
+        JSON.stringify(deal.auditJson ?? {}),
+        deal.lastContactedAt ?? null,
+        deal.snoozeUntil ?? null,
+        deal.objectionType ?? null,
+        deal.objectionDraft ?? null,
+        deal.gmailThreadId ?? null,
         deal.createdAt,
         deal.updatedAt,
       );

@@ -31,6 +31,17 @@ import {
   loadOrGenerateDeliverableHtml,
   renderPlainCopyAsClientHtml,
 } from '../agency/deliverableGenerator.ts';
+import {
+  buildGoogleMapsUrl,
+  extractWebsiteDomain,
+  normalizeBusinessKey,
+  normalizeBusinessName,
+  scoreLeadQuality,
+} from '../agency/prospectFinder.ts';
+import {
+  auditProspectWebsite,
+  buildStructuredAuditJson,
+} from '../agency/websiteAuditor.ts';
 import { buildCompanyBrainContext } from '../core/companyBrain.ts';
 import { generateId, nowIso, sha256Hex } from '../core/crypto.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
@@ -43,17 +54,23 @@ import type {
   CompanyBrainEntry,
   CrmLead,
   DealEvent,
+  FollowupDueItem,
   HumanOutreachDraft,
   HumanOutreachValidation,
   InvoiceRecord,
   ObjectionCategory,
+  ObjectionIntent,
   ObjectionResponse,
   OnboardingStatus,
+  PersistedCorpState,
+  PipelineAnalyticsReport,
   ReplyClassification,
   RevisionNote,
   SampleProject,
   ShortBumpTemplate,
+  StructuredWebsiteAudit,
   TelegramInlineKeyboardMarkup,
+  WebsiteAuditResult,
 } from '../core/types.ts';
 import { sendAuthorizedEmail } from '../integrations/gmailClient.ts';
 import {
@@ -96,7 +113,7 @@ const INTERESTED_SIGNALS: Array<{ label: string; regex: RegExp }> = [
   { label: 'lets_do_it', regex: /\b(?:let'?s\s+do\s+it|let'?s\s+move\s+forward|let'?s\s+get\s+started|let'?s\s+proceed)\b/i },
   { label: 'yes_affirmative', regex: /(?:^|[\s,!])(?:yes|yep|yeah|absolutely)\b/i },
   { label: 'sure_affirmative', regex: /(?<!\bnot\s)(?<!\bnever\s)(?:^|[\s,!])sure(?:[,.!]|$|\s+(?:let'?s|please|send|go))/i },
-  { label: 'interested', regex: /\b(?:i'?m\s+interested|we'?re\s+interested|(?<!not\s)interested\s+in|sounds\s+good|looks\s+good)\b/i },
+  { label: 'interested', regex: /\b(?:i'?m\s+interested|we'?re\s+interested|(?<!not\s)interested|sounds\s+good|looks\s+good)\b/i },
   { label: 'go_ahead', regex: /\b(?:go\s+ahead|proceed|build\s+it|please\s+build|ready\s+to\s+start|count\s+me\s+in|send\s+(?:the\s+)?proposal)\b/i },
 ];
 
@@ -131,6 +148,41 @@ const PREVIEW_OR_DELIVERY_STATUSES: ReadonlySet<AgencyDealStatus> = new Set([
   'REVISION_PENDING_REBUILD',
 ]);
 
+const OBJECTION_ALREADY_HAVE_SIGNALS: Array<{ label: string; regex: RegExp }> = [
+  { label: 'already_have_website', regex: /\balready\s+have\s+(?:a\s+)?(?:website|site)\b/i },
+  { label: 'someone_manages', regex: /\bsomeone\s+manages\b/i },
+  { label: 'already_working_with', regex: /\balready\s+working\s+with\b/i },
+];
+
+const OBJECTION_PRICE_SIGNALS: Array<{ label: string; regex: RegExp }> = [
+  { label: 'too_expensive', regex: /\b(?:too\s+expensive|expensive|costly|price\s+is\s+high|cheaper)\b/i },
+  { label: 'budget_concern', regex: /\b(?:budget|discount|kam\s+karo|mahag)\b/i },
+];
+
+const OBJECTION_TRUST_SIGNALS: Array<{ label: string; regex: RegExp }> = [
+  { label: 'want_proof_or_samples', regex: /\b(?:samples?|portfolio|previous\s+work|examples?|proof)\b/i },
+];
+
+const OBJECTION_TIMING_SIGNALS: Array<{ label: string; regex: RegExp }> = [
+  { label: 'busy_or_later', regex: /\b(?:busy|next\s+month|later|not\s+right\s+now|after|few\s+weeks)\b/i },
+];
+
+const GENERIC_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'yahoo.com',
+  'yahoo.co.in',
+  'outlook.com',
+  'hotmail.com',
+  'icloud.com',
+  'proton.me',
+  'protonmail.com',
+  'live.com',
+  'rediffmail.com',
+  'example.com',
+  'example.org',
+  'example.net',
+]);
+
 export interface AgencyPipelineEnvOptions {
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
@@ -147,9 +199,17 @@ export interface DiscoverAgencyLeadInput {
   contactName?: string;
   contactEmail?: string;
   contactPhone?: string;
+  city?: string;
+  address?: string;
+  website?: string | null;
+  lat?: number | null;
+  lon?: number | null;
+  googleMapsUrl?: string | null;
+  auditResult?: WebsiteAuditResult | null;
   observation?: string;
   painPoint?: string;
   amountInr?: number;
+  allowDuplicate?: boolean;
   now?: Date;
 }
 
@@ -416,12 +476,51 @@ export function buildPaymentConfirmKeyboard(
   return { inline_keyboard: rows };
 }
 
+export function buildFollowupApprovalKeyboard(
+  dealId: string,
+  touchNumber: 2 | 3 = 2,
+): TelegramInlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: `📨 Approve Follow-Up #${touchNumber}`,
+          callback_data: `cb:followup_approve:${dealId}`,
+        },
+        { text: '❌ Reject', callback_data: `cb:lead_reject:${dealId}` },
+      ],
+    ],
+  };
+}
+
+export function buildObjectionApprovalKeyboard(
+  dealId: string,
+): TelegramInlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: '✅ Approve & Send Objection Reply',
+          callback_data: `cb:objection_send:${dealId}`,
+        },
+        { text: '❌ Reject', callback_data: `cb:lead_reject:${dealId}` },
+      ],
+    ],
+  };
+}
+
 export function buildNextActionKeyboardForDeal(
   deal: AgencyDeal,
 ): TelegramInlineKeyboardMarkup | undefined {
   switch (deal.status) {
     case 'LEAD_PENDING_OWNER':
       return buildLeadApprovalKeyboard(deal.dealId);
+    case 'OUTREACH_SENT':
+    case 'SOFT_OBJECTION_FOLLOWUP':
+      if (deal.objectionDraft) {
+        return buildObjectionApprovalKeyboard(deal.dealId);
+      }
+      return undefined;
     case 'INTERESTED_PENDING_BUILD':
       return buildBuildApprovalKeyboard(deal.dealId, {
         needsOnboarding: !deal.clientBrief?.brief_complete,
@@ -1052,13 +1151,12 @@ export function classifyClientReply(
     };
   }
 
-  // 6. Explicit Later Timing ("after 5 days", "next week", "in 2 weeks", "next month")
+  // 6. Explicit Later Timing ("after 5 days", "in 2 weeks", "next week") -> FOLLOW_UP_LATER
   const afterDaysMatch = text.match(/\b(?:after|in)\s+(\d{1,2})\s+days?\b/i);
   const afterWeeksMatch = text.match(/\b(?:after|in)\s+(\d{1,2})\s+weeks?\b/i);
   const nextWeekMatch = /\bnext\s+week\b/i.test(text);
-  const nextMonthMatch = /\bnext\s+month\b/i.test(text);
 
-  if (afterDaysMatch || afterWeeksMatch || nextWeekMatch || nextMonthMatch) {
+  if (afterDaysMatch || afterWeeksMatch || nextWeekMatch) {
     let delayDays = 7;
     if (afterDaysMatch) {
       delayDays = Math.max(1, Math.min(90, Number(afterDaysMatch[1])));
@@ -1066,9 +1164,6 @@ export function classifyClientReply(
     } else if (afterWeeksMatch) {
       delayDays = Math.max(7, Math.min(90, Number(afterWeeksMatch[1]) * 7));
       matchedSignals.push(`after_${delayDays}_days`);
-    } else if (nextMonthMatch) {
-      delayDays = 30;
-      matchedSignals.push('next_month');
     } else {
       delayDays = 7;
       matchedSignals.push('next_week');
@@ -1083,7 +1178,97 @@ export function classifyClientReply(
     };
   }
 
-  // 7. Soft Uncertainty / Objection
+  // 7. Backward-compatible combined soft-uncertainty + example inquiry -> SOFT_OBJECTION
+  const isLegacySoftUncertainty =
+    /\bnot\s+sure\b/i.test(text) &&
+    /\b(?:maybe|send\s+(?:an?\s+)?examples?)\b/i.test(text);
+  if (isLegacySoftUncertainty) {
+    for (const sig of SOFT_OBJECTION_SIGNALS) {
+      if (sig.regex.test(text)) matchedSignals.push(sig.label);
+    }
+    const objectionCategory = detectObjectionCategory(text);
+    return {
+      intent: 'SOFT_OBJECTION',
+      matchedSignals: matchedSignals.length > 0 ? matchedSignals : ['soft_uncertainty'],
+      delayDays: 3,
+      extractedRequirements: null,
+      recommendedAction:
+        `Use Kabir Objection Bank (${objectionCategory}), attach verified Sample Project from Ananya, and schedule max 2 spaced follow-ups (+3d, +7d).`,
+      objectionCategory,
+    };
+  }
+
+  // 8. Ananya Indian SMB Objection Mastery (for OUTREACH_SENT / pre-build deals or standalone)
+  const isPreBuildContext =
+    !context?.dealStatus ||
+    context.dealStatus === 'OUTREACH_SENT' ||
+    context.dealStatus === 'SOFT_OBJECTION_FOLLOWUP' ||
+    context.dealStatus === 'FOLLOW_UP_LATER' ||
+    context.dealStatus === 'LEAD_PENDING_OWNER';
+
+  if (isPreBuildContext) {
+    const alreadyHaveHits = OBJECTION_ALREADY_HAVE_SIGNALS.filter((s) => s.regex.test(text)).map(
+      (s) => s.label,
+    );
+    if (alreadyHaveHits.length > 0) {
+      return {
+        intent: 'OBJECTION_ALREADY_HAVE',
+        matchedSignals: alreadyHaveHits,
+        delayDays: null,
+        extractedRequirements: null,
+        recommendedAction:
+          'Ananya drafts a respectful upgrade reply citing Kavya audit gap and requests Owner 1-Click [Approve & Send Objection Reply].',
+        objectionCategory: 'HAVE_VENDOR',
+      };
+    }
+
+    const priceHits = OBJECTION_PRICE_SIGNALS.filter((s) => s.regex.test(text)).map(
+      (s) => s.label,
+    );
+    if (priceHits.length > 0) {
+      return {
+        intent: 'OBJECTION_PRICE',
+        matchedSignals: priceHits,
+        delayDays: null,
+        extractedRequirements: null,
+        recommendedAction:
+          'Ananya drafts calm value-anchored reply offering Starter Package (INR 7,500) or Zero-Risk Preview First.',
+        objectionCategory: 'NO_BUDGET',
+      };
+    }
+
+    const trustHits = OBJECTION_TRUST_SIGNALS.filter((s) => s.regex.test(text)).map(
+      (s) => s.label,
+    );
+    if (trustHits.length > 0) {
+      return {
+        intent: 'OBJECTION_TRUST',
+        matchedSignals: trustHits,
+        delayDays: null,
+        extractedRequirements: null,
+        recommendedAction:
+          'Ananya queries sample_projects from SQLite and drafts a proof-led reply showcasing relevant work.',
+        objectionCategory: 'SEND_INFO',
+      };
+    }
+
+    const timingHits = OBJECTION_TIMING_SIGNALS.filter((s) => s.regex.test(text)).map(
+      (s) => s.label,
+    );
+    if (timingHits.length > 0) {
+      const snoozeDays = /\bnext\s+month\b/i.test(text) ? 30 : 14;
+      return {
+        intent: 'OBJECTION_TIMING',
+        matchedSignals: timingHits,
+        delayDays: snoozeDays,
+        extractedRequirements: null,
+        recommendedAction: `Ananya sets snooze_until (+${snoozeDays} days), logs DEAL_SNOOZED, and drafts a polite 2-line check-back reply.`,
+        objectionCategory: 'NOT_PRIORITY',
+      };
+    }
+  }
+
+  // 9. Soft Uncertainty / Objection fallback
   for (const sig of SOFT_OBJECTION_SIGNALS) {
     if (sig.regex.test(text)) matchedSignals.push(sig.label);
   }
@@ -1097,6 +1282,115 @@ export function classifyClientReply(
       `Use Kabir Objection Bank (${objectionCategory}), attach verified Sample Project from Ananya, and schedule max 2 spaced follow-ups (+3d, +7d).`,
     objectionCategory,
   };
+}
+
+/**
+ * Ananya (sales-portfolio) Indian SMB Objection Mastery reply drafter.
+ * Produces calm, respectful, value-anchored drafts ready for Owner 1-Click approval.
+ */
+export function draftIndianSmbObjectionReply(input: {
+  deal: AgencyDeal;
+  objectionType: ObjectionIntent;
+  samples: SampleProject[];
+  companyBrain?: CompanyBrainEntry[];
+  delayDays?: number | null;
+}): {
+  subject: string;
+  body: string;
+  sampleProject: SampleProject | null;
+} {
+  const { deal, objectionType, samples } = input;
+  const firstName = firstNameOf(deal.contactName);
+  const client = deal.clientName;
+  const matchedSample = matchSampleProjectForNiche(samples, deal.niche);
+  const auditHook =
+    deal.auditJson?.primary_hook ||
+    'missing a mobile-ready booking flow and 1-click WhatsApp CTA';
+
+  switch (objectionType) {
+    case 'OBJECTION_PRICE': {
+      const subject = normalizeSubjectLength(`starter option for ${client.split(/\s+/)[0]}`);
+      const body = [
+        `Hi ${firstName},`,
+        '',
+        `Totally understand — keeping budgets practical matters for every growing business like ${client}.`,
+        '',
+        `We offer two flexible ways to keep this completely risk-free:`,
+        `1. Starter Package (₹7,500): A clean, fast mobile website with 1-click WhatsApp booking and zero monthly SaaS fees.`,
+        `2. Zero-Risk Preview First: We build a custom preview for ${client} upfront, and you only pay if you love the preview.`,
+        '',
+        `Would either the ₹7,500 Starter Package or a zero-risk preview first feel comfortable for you?`,
+        '',
+        'Warm regards,',
+        'Ananya',
+      ].join('\n');
+      return { subject, body, sampleProject: matchedSample };
+    }
+
+    case 'OBJECTION_ALREADY_HAVE': {
+      const subject = normalizeSubjectLength(`lightweight upgrade idea for ${client.split(/\s+/)[0]}`);
+      const body = [
+        `Hi ${firstName},`,
+        '',
+        `Glad to hear ${client} already has a website in place — we never push to replace what is already working for you.`,
+        '',
+        `When our team audited ${client}'s current setup, we noticed one specific conversion gap: ${auditHook}.`,
+        '',
+        `We can build a lightweight add-on landing page or mobile + 1-click WhatsApp booking upgrade alongside your existing site with zero disruption. Want me to share a quick 1-page upgrade preview?`,
+        '',
+        'Warm regards,',
+        'Ananya',
+      ].join('\n');
+      return { subject, body, sampleProject: matchedSample };
+    }
+
+    case 'OBJECTION_TIMING': {
+      const isNextMonth = (input.delayDays ?? 14) >= 25;
+      const timeframeLabel = isNextMonth ? 'next month' : 'in a couple of weeks';
+      const subject = normalizeSubjectLength(`no rush checking back ${client.split(/\s+/)[0]}`);
+      const body = [
+        `Hi ${firstName},`,
+        '',
+        `No problem at all — I'll check back ${timeframeLabel} when things are calmer at ${client}.`,
+        `Feel free to reply anytime before then if you ever want a quick mobile + WhatsApp booking preview.`,
+        '',
+        'Best,',
+        'Ananya',
+      ].join('\n');
+      return { subject, body, sampleProject: null };
+    }
+
+    case 'OBJECTION_TRUST': {
+      const subject = normalizeSubjectLength(`recent sample work for ${client.split(/\s+/)[0]}`);
+      const topSamples = matchedSample
+        ? [matchedSample, ...samples.filter((s) => s.sampleId !== matchedSample.sampleId)].slice(0, 2)
+        : samples.slice(0, 2);
+      const proofLines =
+        topSamples.length > 0
+          ? topSamples.map((s) => {
+              const showUrl = !isPlaceholderDemoUrl(s.demoUrl);
+              return showUrl
+                ? `- ${s.title} (${s.niche}) — ${s.demoUrl}: ${s.outcomesText}`
+                : `- ${s.title} (${s.niche}): ${s.summary} (${s.outcomesText})`;
+            })
+          : [
+              `- Mobile-ready ${deal.niche} showcase with 1-click WhatsApp booking and zero monthly hosting lock-in.`,
+            ];
+      const body = [
+        `Hi ${firstName},`,
+        '',
+        `Happy to share proof of our recent work before you decide anything for ${client}:`,
+        '',
+        ...proofLines,
+        '',
+        `We also build a custom preview for ${client} first so you can inspect the exact mobile experience and WhatsApp booking flow before paying anything. Would you like me to prepare a quick preview?`,
+        '',
+        'Warm regards,',
+        'Ananya',
+      ].join('\n');
+      return { subject, body, sampleProject: matchedSample };
+    }
+  }
 }
 
 // ============================================================================
@@ -1138,14 +1432,124 @@ export async function discoverAgencyLead(
   const contactEmail =
     String(input.contactEmail || '').trim() || `hello@${slug}.example.com`;
   const amountInr = Math.max(0, Math.round(Number(input.amountInr ?? 15000)));
+  const city = String(input.city || '').trim();
+  const address = String(input.address || city || '').trim();
+  const website = input.website ? String(input.website).trim() : null;
+  const googleMapsUrl =
+    String(input.googleMapsUrl || '').trim() ||
+    buildGoogleMapsUrl(clientName, address || niche);
+
+  // Raghav Lead Deduplication: normalize (business_name, city), email, and non-generic website_domain
+  if (!input.allowDuplicate) {
+    const incomingName = normalizeBusinessName(clientName);
+    const incomingNameCity = normalizeBusinessKey(clientName, city);
+    const incomingEmail = contactEmail.toLowerCase();
+    const incomingWebsiteDomain = extractWebsiteDomain(website);
+    const incomingEmailDomain = extractWebsiteDomain(contactEmail);
+    const incomingDomain =
+      incomingWebsiteDomain ||
+      (incomingEmailDomain && !GENERIC_EMAIL_DOMAINS.has(incomingEmailDomain)
+        ? incomingEmailDomain
+        : '');
+
+    const existingDuplicate = (orchestrator.getState().agencyDeals || []).find((existing) => {
+      const exName = normalizeBusinessName(existing.clientName);
+      const exCity = existing.clientBrief?.address
+        ? existing.clientBrief.address.split(',').pop()?.trim() || ''
+        : '';
+      const exNameCity = normalizeBusinessKey(existing.clientName, exCity);
+      const exEmail = String(existing.contactEmail || '').trim().toLowerCase();
+      const exDomain = extractWebsiteDomain(exEmail);
+      const nonGenericExDomain =
+        exDomain && !GENERIC_EMAIL_DOMAINS.has(exDomain) ? exDomain : '';
+
+      if (incomingEmail && exEmail && incomingEmail === exEmail) return true;
+      if (city && exCity && incomingNameCity === exNameCity) return true;
+      if ((!city || !exCity) && incomingName && incomingName === exName) return true;
+      if (incomingDomain && nonGenericExDomain && incomingDomain === nonGenericExDomain) {
+        return true;
+      }
+      return false;
+    });
+
+    if (existingDuplicate) {
+      return {
+        ok: false,
+        duplicate: true,
+        deal: existingDuplicate,
+        action: 'discover',
+        message: `Raghav skipped duplicate lead "${clientName}" (${contactEmail}) — already tracked as ${existingDuplicate.dealId}.`,
+      };
+    }
+  }
+
+  // Kavya Structured Website & Pain-Point Audit
+  let structuredAudit: StructuredWebsiteAudit;
+  if (input.auditResult?.structuredAudit) {
+    structuredAudit = input.auditResult.structuredAudit;
+  } else if (input.auditResult) {
+    structuredAudit = buildStructuredAuditJson({
+      hasWebsite: input.auditResult.hasWebsite,
+      hasHttps: input.auditResult.hasHttps,
+      hasMobileViewport: input.auditResult.hasMobileViewport,
+      hasWhatsAppOrBookingCta: input.auditResult.hasWhatsAppOrBookingCta,
+      reachable: input.auditResult.reachable,
+      ssrfBlocked: input.auditResult.ssrfBlocked,
+    });
+  } else if (website && options?.fetchImpl) {
+    const audited = await auditProspectWebsite(orchestrator, website, {
+      fetchImpl: options.fetchImpl,
+      now: nowDate,
+    });
+    structuredAudit =
+      audited.structuredAudit ??
+      buildStructuredAuditJson({
+        hasWebsite: audited.hasWebsite,
+        hasHttps: audited.hasHttps,
+        hasMobileViewport: audited.hasMobileViewport,
+        hasWhatsAppOrBookingCta: audited.hasWhatsAppOrBookingCta,
+        reachable: audited.reachable,
+        ssrfBlocked: audited.ssrfBlocked,
+      });
+  } else if (website) {
+    structuredAudit = buildStructuredAuditJson({
+      hasWebsite: true,
+      hasHttps: /^https:\/\//i.test(website),
+      hasMobileViewport: false,
+      hasWhatsAppOrBookingCta: false,
+      reachable: true,
+    });
+  } else {
+    structuredAudit = buildStructuredAuditJson({
+      hasWebsite: false,
+      hasHttps: false,
+      hasMobileViewport: false,
+      hasWhatsAppOrBookingCta: false,
+      reachable: false,
+    });
+  }
+
+  // Raghav Deterministic Lead Quality Score (0–100)
+  const leadScore = scoreLeadQuality({
+    email: contactEmail,
+    website,
+    hasOutdatedWebsite:
+      !structuredAudit.has_website || structuredAudit.pain_points.length > 0,
+    phone: input.contactPhone,
+    address: address || null,
+    lat: input.lat ?? null,
+    lon: input.lon ?? null,
+    niche,
+    googleMapsUrl,
+  });
 
   const lead: CrmLead = {
     leadId: generateId('lead'),
     companyName: clientName,
     contactName,
     stage: 'NEW',
-    score: 82,
-    notes: `Discovered in niche "${niche}" (${contactEmail}). Pending Owner 1-click outreach approval.`,
+    score: leadScore,
+    notes: `Discovered in niche "${niche}" (${contactEmail}, score=${leadScore}/100). Audit hook: ${structuredAudit.primary_hook}. Pending Owner 1-click outreach approval.`,
     draftOutreach: '',
     approvalId: null,
     consentGranted: true,
@@ -1158,12 +1562,20 @@ export async function discoverAgencyLead(
     orchestrator.getState().sampleProjects || [],
     niche,
   );
+  // Wire Kavya's audit_json.primary_hook directly into Meera's outreach email
+  const derivedObservation =
+    String(input.observation || '').trim() ||
+    `I reviewed ${clientName}'s local presence in ${niche} and noticed a clear opportunity: ${structuredAudit.primary_hook}.`;
+  const derivedPainPoint =
+    String(input.painPoint || '').trim() ||
+    `In ${niche}, fixing that gap (${structuredAudit.primary_hook.toLowerCase()}) helps convert warm mobile inquiries without losing them to friction.`;
+
   const draft = draftHumanToneOutreach({
     clientName,
     contactName,
     niche,
-    observation: input.observation,
-    painPoint: input.painPoint,
+    observation: derivedObservation,
+    painPoint: derivedPainPoint,
     contactPhone: input.contactPhone,
     sampleProject: matchedSample,
     companyBrain: orchestrator.getState().companyBrain || [],
@@ -1171,6 +1583,10 @@ export async function discoverAgencyLead(
 
   lead.draftOutreach = `Subject: ${draft.subject}\n\n${draft.body}`;
   await orchestrator.storage.upsertCrmLead(lead);
+
+  const initialBrief = createEmptyClientBrief({ businessName: clientName, contactName });
+  if (address) initialBrief.address = address;
+  if (googleMapsUrl) initialBrief.google_maps_url = googleMapsUrl;
 
   const deal: AgencyDeal = {
     dealId: generateId('deal'),
@@ -1195,14 +1611,47 @@ export async function discoverAgencyLead(
     paymentConfirmedAt: null,
     deliveredAt: null,
     onboardingStatus: 'NONE',
-    clientBrief: createEmptyClientBrief({ businessName: clientName, contactName }),
+    clientBrief: initialBrief,
     revisionCount: 0,
     revisionNotes: [],
+    leadScore,
+    auditJson: structuredAudit,
+    lastContactedAt: null,
+    snoozeUntil: null,
+    objectionType: null,
+    objectionDraft: null,
+    gmailThreadId: null,
     createdAt: ts,
     updatedAt: ts,
   };
 
   await orchestrator.storage.upsertAgencyDeal(deal);
+  await recordDealEvent(
+    orchestrator,
+    deal.dealId,
+    'sales-prospector',
+    'LEAD_DISCOVERED',
+    {
+      clientName,
+      contactEmail,
+      niche,
+      city: city || null,
+      lead_score: leadScore,
+      google_maps_url: googleMapsUrl,
+    },
+    ts,
+  );
+  await recordDealEvent(
+    orchestrator,
+    deal.dealId,
+    'sales-auditor',
+    'LEAD_AUDITED',
+    {
+      ...structuredAudit,
+      website: website || null,
+    },
+    ts,
+  );
   await recordDealEvent(
     orchestrator,
     deal.dealId,
@@ -1213,6 +1662,8 @@ export async function discoverAgencyLead(
       contactEmail,
       niche,
       amountInr,
+      lead_score: leadScore,
+      primary_hook: structuredAudit.primary_hook,
     },
     ts,
   );
@@ -1221,14 +1672,15 @@ export async function discoverAgencyLead(
     eventType: 'DEAL_CREATED',
     targetId: deal.dealId,
     outcome: 'PAUSED',
-    details: `Discovered agency lead ${clientName} (${niche}) -> ${deal.status}. Draft prepared by Meera (${draft.validation.wordCount} words, companyBrain=${Boolean(draft.companyBrainUsed)}). Awaiting Owner 1-click approval.`,
+    details: `Discovered agency lead ${clientName} (${niche}, lead_score=${leadScore}/100) -> ${deal.status}. Kavya hook: "${structuredAudit.primary_hook}". Draft prepared by Meera (${draft.validation.wordCount} words, companyBrain=${Boolean(draft.companyBrainUsed)}). Awaiting Owner 1-click approval.`,
   });
 
   const replyMarkup = buildLeadApprovalKeyboard(deal.dealId, draft.waMeLink);
   const ownerPrompt = [
     `New Lead Pending Approval (${deal.dealId})`,
     `Client: ${deal.clientName} (${deal.contactName} <${deal.contactEmail}>)`,
-    `Niche: ${deal.niche} | Est. Value: INR ${deal.amountInr}`,
+    `Niche: ${deal.niche} | Lead Score: ${leadScore}/100 | Est. Value: INR ${deal.amountInr}`,
+    `Kavya Audit Hook: ${structuredAudit.primary_hook}`,
     `Draft Subject: ${deal.outreachSubject}`,
     `Draft Preview (${draft.validation.wordCount} words):`,
     deal.outreachBody,
@@ -1247,7 +1699,7 @@ export async function discoverAgencyLead(
     ok: true,
     deal,
     action: 'discover',
-    message: `Lead ${deal.dealId} (${deal.clientName}) created in LEAD_PENDING_OWNER.`,
+    message: `Lead ${deal.dealId} (${deal.clientName}, score=${leadScore}/100) created in LEAD_PENDING_OWNER.`,
     ownerPrompt,
     replyMarkup,
     sampleProject: matchedSample,
@@ -1657,10 +2109,23 @@ export async function processClientReply(
       ...deal,
       status: 'FOLLOW_UP_LATER',
       nextFollowupAt,
+      snoozeUntil: nextFollowupAt,
       updatedAt: ts,
     };
     await orchestrator.storage.upsertAgencyDeal(updated);
 
+    await recordDealEvent(
+      orchestrator,
+      updated.dealId,
+      'sales-followup',
+      'DEAL_SNOOZED',
+      {
+        delayDays,
+        snoozeUntil: nextFollowupAt,
+        reason: 'FOLLOW_UP_LATER',
+      },
+      ts,
+    );
     await orchestrator.appendAudit({
       actorId: 'sales-followup',
       eventType: 'DEAL_FOLLOWUP_SCHEDULED',
@@ -1675,6 +2140,129 @@ export async function processClientReply(
       action: 'reply',
       message: `Deal ${updated.dealId} moved to FOLLOW_UP_LATER (silent until ${nextFollowupAt}).`,
       classification,
+    };
+  }
+
+  // Indian SMB Objection Mastery (Ananya): OBJECTION_PRICE, OBJECTION_ALREADY_HAVE, OBJECTION_TIMING, OBJECTION_TRUST
+  if (
+    classification.intent === 'OBJECTION_PRICE' ||
+    classification.intent === 'OBJECTION_ALREADY_HAVE' ||
+    classification.intent === 'OBJECTION_TIMING' ||
+    classification.intent === 'OBJECTION_TRUST'
+  ) {
+    const objectionType = classification.intent;
+    const samples = orchestrator.getState().sampleProjects || [];
+    const drafted = draftIndianSmbObjectionReply({
+      deal,
+      objectionType,
+      samples,
+      companyBrain: orchestrator.getState().companyBrain || [],
+      delayDays: classification.delayDays,
+    });
+
+    const isTiming = objectionType === 'OBJECTION_TIMING';
+    const snoozeDays = isTiming ? (classification.delayDays ?? 14) : null;
+    const snoozeUntil = snoozeDays
+      ? new Date(nowDate.getTime() + snoozeDays * MS_PER_DAY).toISOString()
+      : deal.snoozeUntil ?? null;
+    const nextStatus: AgencyDealStatus = isTiming
+      ? 'OUTREACH_SENT'
+      : 'SOFT_OBJECTION_FOLLOWUP';
+
+    const updated: AgencyDeal = {
+      ...deal,
+      status: nextStatus,
+      objectionType,
+      objectionDraft: drafted.body,
+      snoozeUntil,
+      nextFollowupAt: isTiming ? snoozeUntil : deal.nextFollowupAt,
+      attachedSampleId: drafted.sampleProject?.sampleId ?? deal.attachedSampleId,
+      updatedAt: ts,
+    };
+    await orchestrator.storage.upsertAgencyDeal(updated);
+
+    if (isTiming && snoozeUntil) {
+      await recordDealEvent(
+        orchestrator,
+        updated.dealId,
+        'sales-portfolio',
+        'DEAL_SNOOZED',
+        {
+          delayDays: snoozeDays,
+          snoozeUntil,
+          objectionType,
+        },
+        ts,
+      );
+      await orchestrator.appendAudit({
+        actorId: 'sales-portfolio',
+        eventType: 'DEAL_SNOOZED',
+        targetId: updated.dealId,
+        outcome: 'INFO',
+        details: `Ananya snoozed ${updated.clientName} for +${snoozeDays} days until ${snoozeUntil} (${objectionType}).`,
+      });
+    }
+
+    await recordDealEvent(
+      orchestrator,
+      updated.dealId,
+      'sales-portfolio',
+      'OBJECTION_DETECTED',
+      {
+        objectionType,
+        matchedSignals: classification.matchedSignals,
+        snoozeUntil,
+        sampleAttachedId: drafted.sampleProject?.sampleId ?? null,
+        draftPreview: drafted.body.slice(0, 260),
+      },
+      ts,
+    );
+    await orchestrator.appendAudit({
+      actorId: 'sales-portfolio',
+      eventType: 'DEAL_OBJECTION_DETECTED',
+      targetId: updated.dealId,
+      outcome: 'PAUSED',
+      details: `Ananya detected ${objectionType} (${classification.matchedSignals.join(', ')}) from ${updated.clientName}${snoozeUntil ? ` (snoozed until ${snoozeUntil})` : ''}. Drafted reply awaits Owner 1-Click [Approve & Send Objection Reply].`,
+    });
+
+    const env = readEnv(options);
+    const replyMarkup = buildObjectionApprovalKeyboard(updated.dealId);
+    const ownerPrompt = [
+      `Client Objection Detected — ${objectionType} (${updated.dealId})`,
+      `Client: ${updated.clientName} (${updated.contactName} <${updated.contactEmail}>)`,
+      snoozeUntil ? `Snoozed Until: ${snoozeUntil}` : '',
+      drafted.sampleProject
+        ? `Sample Matched: ${drafted.sampleProject.title}`
+        : '',
+      `Ananya's Drafted Reply:`,
+      drafted.body,
+      '',
+      `Tap [✅ Approve & Send Objection Reply] to send via Gmail.`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const telegramNotified = await maybeNotifyOwnerTelegram(
+      orchestrator,
+      `Objection Reply Ready — ${objectionType} (${updated.clientName})`,
+      ownerPrompt,
+      replyMarkup,
+      env,
+      options,
+    );
+
+    return {
+      ok: true,
+      deal: updated,
+      action: 'reply',
+      message: `Ananya classified ${objectionType} on ${updated.dealId}${snoozeUntil ? ` (snoozed until ${snoozeUntil})` : ''} and drafted reply awaiting Owner 1-Click approval.`,
+      ownerPrompt,
+      replyMarkup,
+      sampleProject: drafted.sampleProject,
+      classification,
+      objectionType,
+      objectionDraft: drafted.body,
+      telegramNotified,
     };
   }
 
@@ -1922,6 +2510,8 @@ export async function handleOwnerDealAction(
       action === 'onboarding_send' ||
       action === 'work_approve' ||
       action === 'pay_confirm' ||
+      action === 'followup_approve' ||
+      action === 'objection_send' ||
       action === 'revision_feedback_send' ||
       action === 'revision_approve')
   ) {
@@ -2002,6 +2592,7 @@ export async function handleOwnerDealAction(
       let channelNote = 'local_authorized_dispatch';
       let gmailSent = false;
       let gmailMessageId: string | null = null;
+      let gmailThreadId: string | null = deal.gmailThreadId ?? null;
       let gmailError: string | null = null;
 
       if (shouldSendLiveGmail(env, options)) {
@@ -2040,6 +2631,7 @@ export async function handleOwnerDealAction(
         }
         gmailSent = true;
         gmailMessageId = gmailRes.messageId ?? null;
+        gmailThreadId = gmailRes.threadId ?? gmailThreadId;
         channelNote = `gmail:${gmailMessageId || gmailRes.status}`;
       }
 
@@ -2048,6 +2640,8 @@ export async function handleOwnerDealAction(
         status: 'OUTREACH_SENT',
         outreachSubject: finalSubject,
         outreachBody: finalBody,
+        lastContactedAt: ts,
+        gmailThreadId,
         updatedAt: ts,
       };
       await orchestrator.storage.upsertAgencyDeal(updated);
@@ -2948,6 +3542,277 @@ export async function handleOwnerDealAction(
       };
     }
 
+    case 'followup_approve': {
+      if (deal.status !== 'OUTREACH_SENT') {
+        return {
+          ok: false,
+          deal,
+          action,
+          message: `Cannot send cadence follow-up: deal ${deal.dealId} is in ${deal.status} (expected OUTREACH_SENT).`,
+        };
+      }
+      if (deal.followupCount >= 2) {
+        await orchestrator.appendAudit({
+          actorId: 'sales-followup',
+          eventType: 'SECURITY_DENY',
+          targetId: deal.dealId,
+          outcome: 'DENY',
+          details: `Blocked followup_approve on ${deal.dealId}: max 3-touch cadence (2 follow-ups) already completed.`,
+        });
+        return {
+          ok: false,
+          deal,
+          action,
+          securityDenied: true,
+          message: `Follow-up cadence complete (${deal.followupCount}/2 follow-ups already sent).`,
+        };
+      }
+
+      const touchNumber: 2 | 3 = deal.followupCount === 0 ? 2 : 3;
+      const touchDraft = draftFollowupTouchEmail(deal, touchNumber);
+
+      let gmailSent = false;
+      let gmailMessageId: string | null = null;
+      let gmailThreadId: string | null = deal.gmailThreadId ?? null;
+      let gmailError: string | null = null;
+
+      if (shouldSendLiveGmail(env, options)) {
+        const cleanBody = stripPlaceholderDemoUrls(touchDraft.body);
+        const sendRes = await sendAuthorizedEmail(
+          orchestrator,
+          {
+            to: deal.contactEmail,
+            subject: touchDraft.subject,
+            body: cleanBody,
+            htmlBody: renderPlainCopyAsClientHtml(cleanBody),
+            threadId: deal.gmailThreadId ?? undefined,
+            actorId: 'sales-followup',
+            ownerApproved: true,
+            contactRecord: {
+              email: deal.contactEmail,
+              leadId: deal.leadId ?? undefined,
+              consentGranted: true,
+              optedOut: false,
+            },
+          },
+          {
+            env,
+            fetchImpl: options?.fetchImpl,
+            now: nowDate,
+          },
+        );
+        if (!sendRes.ok) {
+          return {
+            ok: false,
+            deal,
+            action,
+            gmailSent: false,
+            gmailError: sendRes.reason || `Gmail follow-up send failed (${sendRes.status}).`,
+            message: sendRes.reason || `Gmail follow-up send failed (${sendRes.status}).`,
+          };
+        }
+        gmailSent = true;
+        gmailMessageId = sendRes.messageId ?? null;
+        gmailThreadId = sendRes.threadId ?? gmailThreadId;
+      }
+
+      const nextCount = deal.followupCount + 1;
+      const updated: AgencyDeal = {
+        ...deal,
+        followupCount: nextCount,
+        lastContactedAt: ts,
+        snoozeUntil: null,
+        gmailThreadId,
+        updatedAt: ts,
+      };
+      await orchestrator.storage.upsertAgencyDeal(updated);
+
+      await recordDealEvent(
+        orchestrator,
+        updated.dealId,
+        'sales-followup',
+        'FOLLOWUP_SENT',
+        {
+          touchNumber,
+          followupCount: nextCount,
+          subject: touchDraft.subject,
+          gmailSent,
+          gmailMessageId,
+          threadId: gmailThreadId,
+        },
+        ts,
+      );
+      await orchestrator.appendAudit({
+        actorId: 'sales-followup',
+        eventType: 'DEAL_FOLLOWUP_SENT',
+        targetId: updated.dealId,
+        outcome: 'ALLOW',
+        details: `Kabir sent Follow-Up Touch #${touchNumber} (followup_count=${nextCount}/2) to ${updated.clientName} (${updated.contactEmail}, gmailSent=${gmailSent}, messageId=${gmailMessageId ?? 'local'}, threadId=${gmailThreadId ?? 'none'}).`,
+      });
+
+      const ownerPrompt = [
+        `Follow-Up #${touchNumber} Sent by Kabir (${updated.dealId})`,
+        `Client: ${updated.clientName} <${updated.contactEmail}>`,
+        `Touch: #${touchNumber} (${touchNumber === 2 ? 'Day-3 Short Bump' : 'Day-7 Polite Breakup'})`,
+        `Gmail Sent: ${gmailSent ? `YES (${gmailMessageId ?? 'ok'})` : 'LOCAL'}`,
+      ].join('\n');
+
+      let telegramNotified = false;
+      if (!options?.skipAutoTelegramNotify && hasTelegramOwnerConfig({ env, fetchImpl: options?.fetchImpl })) {
+        const res = await dispatchOwnerTelegramCard(
+          `Follow-Up #${touchNumber} Sent (${updated.clientName})`,
+          ownerPrompt,
+          { inline_keyboard: [[{ text: `✅ Follow-Up #${touchNumber} Sent`, callback_data: 'noop' }]] },
+          { env, fetchImpl: options?.fetchImpl, orchestrator },
+        );
+        telegramNotified = res.sent;
+      }
+
+      return {
+        ok: true,
+        deal: updated,
+        action,
+        followupTouch: touchNumber,
+        message: `Kabir sent Follow-Up #${touchNumber} (${nextCount}/2) to ${updated.clientName} (${updated.dealId})${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}.`,
+        ownerPrompt,
+        ephemeralClientMessage: touchDraft.body,
+        ephemeralClientHtml: renderPlainCopyAsClientHtml(touchDraft.body),
+        gmailSent,
+        gmailMessageId,
+        gmailError,
+        telegramNotified,
+      };
+    }
+
+    case 'objection_send': {
+      const draftBody = String(deal.objectionDraft || '').trim();
+      if (!draftBody) {
+        return {
+          ok: false,
+          deal,
+          action,
+          message: `No pending objection_draft found on deal ${deal.dealId}.`,
+        };
+      }
+
+      const subject = deal.outreachSubject?.trim()
+        ? deal.outreachSubject.toLowerCase().startsWith('re:')
+          ? deal.outreachSubject
+          : `Re: ${deal.outreachSubject}`
+        : `Re: quick note for ${deal.clientName}`;
+
+      let gmailSent = false;
+      let gmailMessageId: string | null = null;
+      let gmailThreadId: string | null = deal.gmailThreadId ?? null;
+      let gmailError: string | null = null;
+
+      if (shouldSendLiveGmail(env, options)) {
+        const cleanBody = stripPlaceholderDemoUrls(draftBody);
+        const sendRes = await sendAuthorizedEmail(
+          orchestrator,
+          {
+            to: deal.contactEmail,
+            subject,
+            body: cleanBody,
+            htmlBody: renderPlainCopyAsClientHtml(cleanBody),
+            threadId: deal.gmailThreadId ?? undefined,
+            actorId: 'sales-portfolio',
+            ownerApproved: true,
+            contactRecord: {
+              email: deal.contactEmail,
+              leadId: deal.leadId ?? undefined,
+              consentGranted: true,
+              optedOut: false,
+            },
+          },
+          {
+            env,
+            fetchImpl: options?.fetchImpl,
+            now: nowDate,
+          },
+        );
+        if (!sendRes.ok) {
+          return {
+            ok: false,
+            deal,
+            action,
+            gmailSent: false,
+            gmailError: sendRes.reason || `Gmail objection reply send failed (${sendRes.status}).`,
+            message: sendRes.reason || `Gmail objection reply send failed (${sendRes.status}).`,
+          };
+        }
+        gmailSent = true;
+        gmailMessageId = sendRes.messageId ?? null;
+        gmailThreadId = sendRes.threadId ?? gmailThreadId;
+      }
+
+      const sentObjectionType = deal.objectionType ?? null;
+      const updated: AgencyDeal = {
+        ...deal,
+        status: 'OUTREACH_SENT',
+        lastContactedAt: ts,
+        gmailThreadId,
+        updatedAt: ts,
+      };
+      await orchestrator.storage.upsertAgencyDeal(updated);
+
+      await recordDealEvent(
+        orchestrator,
+        updated.dealId,
+        'sales-portfolio',
+        'OBJECTION_REPLY_SENT',
+        {
+          objectionType: sentObjectionType,
+          subject,
+          gmailSent,
+          gmailMessageId,
+          threadId: gmailThreadId,
+        },
+        ts,
+      );
+      await orchestrator.appendAudit({
+        actorId: 'sales-portfolio',
+        eventType: 'DEAL_OBJECTION_SENT',
+        targetId: updated.dealId,
+        outcome: 'ALLOW',
+        details: `Ananya sent approved ${sentObjectionType || 'OBJECTION'} reply to ${updated.clientName} (${updated.contactEmail}, gmailSent=${gmailSent}, messageId=${gmailMessageId ?? 'local'}).`,
+      });
+
+      const ownerPrompt = [
+        `Objection Reply Sent by Ananya (${updated.dealId})`,
+        `Client: ${updated.clientName} <${updated.contactEmail}>`,
+        `Objection Type: ${sentObjectionType || 'OBJECTION'}`,
+        `Gmail Sent: ${gmailSent ? `YES (${gmailMessageId ?? 'ok'})` : 'LOCAL'}`,
+      ].join('\n');
+
+      let telegramNotified = false;
+      if (!options?.skipAutoTelegramNotify && hasTelegramOwnerConfig({ env, fetchImpl: options?.fetchImpl })) {
+        const res = await dispatchOwnerTelegramCard(
+          `Objection Reply Sent (${updated.clientName})`,
+          ownerPrompt,
+          { inline_keyboard: [[{ text: '✅ Objection Reply Sent', callback_data: 'noop' }]] },
+          { env, fetchImpl: options?.fetchImpl, orchestrator },
+        );
+        telegramNotified = res.sent;
+      }
+
+      return {
+        ok: true,
+        deal: updated,
+        action,
+        objectionType: sentObjectionType,
+        objectionDraft: draftBody,
+        message: `Ananya sent approved ${sentObjectionType || 'objection'} reply to ${updated.clientName} (${updated.dealId})${gmailSent ? ` via Gmail (${gmailMessageId})` : ''}.`,
+        ownerPrompt,
+        ephemeralClientMessage: draftBody,
+        ephemeralClientHtml: renderPlainCopyAsClientHtml(draftBody),
+        gmailSent,
+        gmailMessageId,
+        gmailError,
+        telegramNotified,
+      };
+    }
+
     default:
       return {
         ok: false,
@@ -2956,4 +3821,424 @@ export async function handleOwnerDealAction(
         message: `Unknown agency action: ${String(action)}`,
       };
   }
+}
+
+// ============================================================================
+// 5. Kabir (sales-followup) — 3-Touch Follow-Up Cadence Engine
+// ============================================================================
+
+export function draftFollowupTouchEmail(
+  deal: AgencyDeal,
+  touchNumber: 2 | 3,
+): { subject: string; body: string } {
+  const firstName = firstNameOf(deal.contactName);
+  const client = deal.clientName;
+  const primaryHook =
+    deal.auditJson?.primary_hook ||
+    'mobile-ready site with 1-click WhatsApp booking';
+
+  if (touchNumber === 2) {
+    const subject = deal.outreachSubject?.trim()
+      ? deal.outreachSubject.toLowerCase().startsWith('re:')
+        ? deal.outreachSubject
+        : `Re: ${deal.outreachSubject}`
+      : normalizeSubjectLength(`quick follow up for ${client.split(/\s+/)[0]}`);
+    const body = [
+      `Hi ${firstName},`,
+      '',
+      `Just floating this to the top of your inbox — would love your thoughts on the quick preview idea for ${client} (${primaryHook}).`,
+      '',
+      'Best,',
+      'Kabir',
+    ].join('\n');
+    return { subject, body };
+  }
+
+  const subject = normalizeSubjectLength(`closing the loop for ${client.split(/\s+/)[0]}`);
+  const body = [
+    `Hi ${firstName},`,
+    '',
+    `Closing the loop so I don't crowd your inbox. If you ever want a mobile-ready site with 1-click WhatsApp booking for ${client}, just reply anytime.`,
+    '',
+    'Warm regards,',
+    'Kabir',
+  ].join('\n');
+  return { subject, body };
+}
+
+type AnalyticsDataSource =
+  | CorpOSOrchestrator
+  | PersistedCorpState
+  | { getState: () => PersistedCorpState }
+  | { prepare: (sql: string) => { all: (...args: unknown[]) => Array<Record<string, unknown>> } };
+
+function extractDealsEventsInvoices(source: AnalyticsDataSource): {
+  deals: AgencyDeal[];
+  dealEvents: DealEvent[];
+  invoices: InvoiceRecord[];
+} {
+  if (source && typeof (source as { getState?: unknown }).getState === 'function') {
+    const state = (source as { getState: () => PersistedCorpState }).getState();
+    return {
+      deals: state.agencyDeals || [],
+      dealEvents: state.dealEvents || [],
+      invoices: state.invoices || [],
+    };
+  }
+  if (source && typeof (source as { prepare?: unknown }).prepare === 'function') {
+    const db = source as {
+      prepare: (sql: string) => { all: (...args: unknown[]) => Array<Record<string, unknown>> };
+    };
+    const dealRows = db.prepare('SELECT * FROM agency_deals').all();
+    const deals: AgencyDeal[] = dealRows.map((r) => {
+      let auditJson: StructuredWebsiteAudit | null = null;
+      try {
+        const obj = JSON.parse(String(r.audit_json || '{}'));
+        if (obj && typeof obj === 'object' && Object.keys(obj).length > 0) {
+          auditJson = obj as StructuredWebsiteAudit;
+        }
+      } catch {
+        auditJson = null;
+      }
+      return {
+        dealId: String(r.deal_id),
+        leadId: r.lead_id ? String(r.lead_id) : null,
+        clientName: String(r.client_name),
+        contactName: String(r.contact_name),
+        contactEmail: String(r.contact_email),
+        niche: String(r.niche),
+        status: String(r.status) as AgencyDealStatus,
+        optedOut: Boolean(r.opted_out),
+        requirementsText: String(r.requirements_text || ''),
+        outreachSubject: String(r.outreach_subject || ''),
+        outreachBody: String(r.outreach_body || ''),
+        followupCount: Number(r.followup_count ?? 0),
+        maxFollowups: Number(r.max_followups ?? 2),
+        nextFollowupAt: r.next_followup_at ? String(r.next_followup_at) : null,
+        attachedSampleId: r.attached_sample_id ? String(r.attached_sample_id) : null,
+        deliverablePreview: String(r.deliverable_preview || ''),
+        deliverableSha256: r.deliverable_sha256 ? String(r.deliverable_sha256) : null,
+        invoiceId: r.invoice_id ? String(r.invoice_id) : null,
+        amountInr: Number(r.amount_inr ?? 0),
+        paymentConfirmedAt: r.payment_confirmed_at ? String(r.payment_confirmed_at) : null,
+        deliveredAt: r.delivered_at ? String(r.delivered_at) : null,
+        onboardingStatus: (r.onboarding_status ? String(r.onboarding_status) : 'NONE') as OnboardingStatus,
+        revisionCount: Number(r.revision_count ?? 0),
+        leadScore: Number(r.lead_score ?? 0),
+        auditJson,
+        lastContactedAt: r.last_contacted_at ? String(r.last_contacted_at) : null,
+        snoozeUntil: r.snooze_until ? String(r.snooze_until) : null,
+        objectionType: r.objection_type ? (String(r.objection_type) as ObjectionIntent) : null,
+        objectionDraft: r.objection_draft ? String(r.objection_draft) : null,
+        gmailThreadId: r.gmail_thread_id ? String(r.gmail_thread_id) : null,
+        createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
+      };
+    });
+    const eventRows = db.prepare('SELECT * FROM deal_events').all();
+    const dealEvents: DealEvent[] = eventRows.map((r) => ({
+      id: String(r.id),
+      dealId: String(r.deal_id),
+      agentId: String(r.agent_id),
+      eventType: String(r.event_type),
+      payload: (() => {
+        try {
+          return JSON.parse(String(r.payload_json || '{}'));
+        } catch {
+          return {};
+        }
+      })(),
+      createdAt: String(r.created_at),
+    }));
+    const invRows = db.prepare('SELECT * FROM invoices').all();
+    const invoices: InvoiceRecord[] = invRows.map((r) => ({
+      invoiceId: String(r.invoice_id),
+      leadId: r.lead_id ? String(r.lead_id) : null,
+      clientName: String(r.client_name),
+      amountInr: Number(r.amount_inr ?? 0),
+      currency: String(r.currency || 'INR'),
+      lineItems: [],
+      status: String(r.status) as InvoiceRecord['status'],
+      dueDate: String(r.due_date || ''),
+      createdAt: String(r.created_at || ''),
+    }));
+    return { deals, dealEvents, invoices };
+  }
+  const state = source as PersistedCorpState;
+  return {
+    deals: state.agencyDeals || [],
+    dealEvents: state.dealEvents || [],
+    invoices: state.invoices || [],
+  };
+}
+
+/**
+ * Kabir (sales-followup) 3-Touch Follow-Up Cadence eligibility evaluator.
+ * Eligible when:
+ * - status === 'OUTREACH_SENT'
+ * - followupCount < 2 (Day 0 initial + Day 3 Touch 2 + Day 7 Touch 3)
+ * - NOT opted out (HARD_OPT_OUT / optedOut strictly excluded)
+ * - snoozeUntil is null or <= now
+ * - elapsed time since lastContactedAt (or updatedAt) >= 3 days for Touch 2, >= 4 days for Touch 3
+ */
+export function getFollowupsDue(
+  source: AnalyticsDataSource,
+  now: Date = new Date(),
+): FollowupDueItem[] {
+  const { deals } = extractDealsEventsInvoices(source);
+  const nowMs = now.getTime();
+  const due: FollowupDueItem[] = [];
+
+  for (const deal of deals) {
+    if (deal.optedOut || deal.status === 'HARD_OPT_OUT') continue;
+    if (deal.status !== 'OUTREACH_SENT') continue;
+    if (deal.followupCount >= 2) continue;
+
+    if (deal.snoozeUntil) {
+      const snoozeMs = new Date(deal.snoozeUntil).getTime();
+      if (Number.isFinite(snoozeMs) && snoozeMs > nowMs) {
+        continue;
+      }
+    }
+
+    const refIso = deal.lastContactedAt || deal.updatedAt || deal.createdAt;
+    const refMs = new Date(refIso).getTime();
+    if (!Number.isFinite(refMs)) continue;
+
+    const elapsedMs = nowMs - refMs;
+    const requiredDays = deal.followupCount === 0 ? 3 : 4;
+    if (elapsedMs < requiredDays * MS_PER_DAY) continue;
+
+    const touchNumber: 2 | 3 = deal.followupCount === 0 ? 2 : 3;
+    const draft = draftFollowupTouchEmail(deal, touchNumber);
+    due.push({
+      deal,
+      touchNumber,
+      daysSinceLastContact: Math.floor(elapsedMs / MS_PER_DAY),
+      draftSubject: draft.subject,
+      draftBody: draft.body,
+      replyMarkup: buildFollowupApprovalKeyboard(deal.dealId, touchNumber),
+    });
+  }
+
+  return due;
+}
+
+export async function dispatchFollowupsDueAlerts(
+  orchestrator: CorpOSOrchestrator,
+  options?: AgencyPipelineEnvOptions,
+): Promise<{ due: FollowupDueItem[]; telegramSentCount: number }> {
+  const nowDate = options?.now ?? new Date();
+  const env = readEnv(options);
+  const due = getFollowupsDue(orchestrator, nowDate);
+  let telegramSentCount = 0;
+
+  for (const item of due) {
+    const prompt = [
+      `Follow-Up #${item.touchNumber} Due (${item.deal.dealId})`,
+      `Client: ${item.deal.clientName} (${item.deal.contactName} <${item.deal.contactEmail}>)`,
+      `Days Since Last Contact: ${item.daysSinceLastContact}d | Touch: #${item.touchNumber}/3`,
+      `Subject: ${item.draftSubject}`,
+      '',
+      item.draftBody,
+      '',
+      `Tap [📨 Approve Follow-Up #${item.touchNumber}] to send via Gmail.`,
+    ].join('\n');
+
+    const sent = await maybeNotifyOwnerTelegram(
+      orchestrator,
+      `Follow-Up #${item.touchNumber} Due (${item.deal.clientName})`,
+      prompt,
+      item.replyMarkup,
+      env,
+      options,
+    );
+    if (sent) telegramSentCount += 1;
+  }
+
+  return { due, telegramSentCount };
+}
+
+// ============================================================================
+// 6. Rajesh (revops / sales-director) — Revenue & Conversion Intelligence
+// ============================================================================
+
+const INTERESTED_OR_LATER_STATUSES: ReadonlySet<AgencyDealStatus> = new Set([
+  'INTERESTED_PENDING_BUILD',
+  'WORK_IN_PROGRESS',
+  'WORK_READY_PENDING_OWNER',
+  'PAYMENT_PENDING_OWNER_CONFIRM',
+  'DELIVERED_AND_PAID',
+  'REVISION_FEEDBACK_NEEDED',
+  'REVISION_PENDING_REBUILD',
+]);
+
+const REPLIED_STATUSES: ReadonlySet<AgencyDealStatus> = new Set([
+  'HARD_OPT_OUT',
+  'SOFT_OBJECTION_FOLLOWUP',
+  'FOLLOW_UP_LATER',
+  'INTERESTED_PENDING_BUILD',
+  'WORK_IN_PROGRESS',
+  'WORK_READY_PENDING_OWNER',
+  'PAYMENT_PENDING_OWNER_CONFIRM',
+  'DELIVERED_AND_PAID',
+  'REVISION_FEEDBACK_NEEDED',
+  'REVISION_PENDING_REBUILD',
+]);
+
+export function getPipelineAnalytics(
+  source: AnalyticsDataSource,
+  now: Date = new Date(),
+): PipelineAnalyticsReport {
+  const { deals, dealEvents, invoices } = extractDealsEventsInvoices(source);
+  const nowMs = now.getTime();
+
+  const eventsByDeal = new Map<string, Set<string>>();
+  let followupEventsCount = 0;
+  let objectionSentEventsCount = 0;
+  let revisionBuiltEventsCount = 0;
+
+  for (const ev of dealEvents) {
+    let set = eventsByDeal.get(ev.dealId);
+    if (!set) {
+      set = new Set<string>();
+      eventsByDeal.set(ev.dealId, set);
+    }
+    set.add(ev.eventType);
+    if (ev.eventType === 'FOLLOWUP_SENT') followupEventsCount += 1;
+    if (ev.eventType === 'OBJECTION_REPLY_SENT') objectionSentEventsCount += 1;
+    if (ev.eventType === 'REVISION_BUILT') revisionBuiltEventsCount += 1;
+  }
+
+  const total_leads = deals.length;
+  let outreach_sent = 0;
+  let interested_count = 0;
+  let replied_count = 0;
+  let snoozed_count = 0;
+  let opt_out_count = 0;
+  let active_pipeline_inr = 0;
+  let dealFollowupSum = 0;
+  let dealRevisionSum = 0;
+
+  const nicheWins = new Map<string, { conversions: number; revenueInr: number }>();
+
+  for (const deal of deals) {
+    const evTypes = eventsByDeal.get(deal.dealId) ?? new Set<string>();
+    dealFollowupSum += Math.max(0, Number(deal.followupCount ?? 0));
+    dealRevisionSum += Math.max(0, Number(deal.revisionCount ?? 0));
+
+    const hadOutreach =
+      evTypes.has('OUTREACH_SENT') ||
+      (deal.status !== 'LEAD_PENDING_OWNER' && deal.status !== 'REJECTED_BY_OWNER');
+    if (hadOutreach) outreach_sent += 1;
+
+    const isInterested =
+      INTERESTED_OR_LATER_STATUSES.has(deal.status) || evTypes.has('INTERESTED');
+    if (isInterested) interested_count += 1;
+
+    const hasReplied =
+      REPLIED_STATUSES.has(deal.status) ||
+      Boolean(deal.objectionType) ||
+      Boolean(deal.snoozeUntil) ||
+      evTypes.has('INTERESTED') ||
+      evTypes.has('OBJECTION_DETECTED') ||
+      evTypes.has('DEAL_SNOOZED') ||
+      evTypes.has('HARD_OPT_OUT');
+    if (hasReplied && hadOutreach) replied_count += 1;
+
+    const isOptOut = Boolean(deal.optedOut || deal.status === 'HARD_OPT_OUT');
+    if (isOptOut) opt_out_count += 1;
+
+    const isSnoozed =
+      !isOptOut &&
+      deal.status !== 'DELIVERED_AND_PAID' &&
+      deal.status !== 'REJECTED_BY_OWNER' &&
+      ((deal.snoozeUntil !== null &&
+        deal.snoozeUntil !== undefined &&
+        new Date(deal.snoozeUntil).getTime() > nowMs) ||
+        deal.status === 'FOLLOW_UP_LATER');
+    if (isSnoozed) snoozed_count += 1;
+
+    if (
+      !isOptOut &&
+      deal.status !== 'DELIVERED_AND_PAID' &&
+      deal.status !== 'REJECTED_BY_OWNER'
+    ) {
+      active_pipeline_inr += Math.max(0, Number(deal.amountInr ?? 0));
+    }
+
+    if (isInterested || deal.status === 'DELIVERED_AND_PAID') {
+      const key = String(deal.niche || 'general').trim() || 'general';
+      const entry = nicheWins.get(key) ?? { conversions: 0, revenueInr: 0 };
+      entry.conversions += 1;
+      entry.revenueInr += Math.max(0, Number(deal.amountInr ?? 0));
+      nicheWins.set(key, entry);
+    }
+  }
+
+  // Collected revenue: PAID invoices + any DELIVERED_AND_PAID deals without a PAID invoice
+  const paidInvoiceIds = new Set<string>();
+  let collected_revenue_inr = 0;
+  for (const inv of invoices) {
+    if (inv.status === 'PAID') {
+      collected_revenue_inr += Math.max(0, Number(inv.amountInr ?? 0));
+      paidInvoiceIds.add(inv.invoiceId);
+    }
+  }
+  for (const deal of deals) {
+    if (
+      deal.status === 'DELIVERED_AND_PAID' &&
+      (!deal.invoiceId || !paidInvoiceIds.has(deal.invoiceId))
+    ) {
+      collected_revenue_inr += Math.max(0, Number(deal.amountInr ?? 0));
+    }
+  }
+
+  let top_niche = 'none';
+  let bestConv = -1;
+  let bestRev = -1;
+  for (const [niche, stats] of nicheWins.entries()) {
+    if (
+      stats.conversions > bestConv ||
+      (stats.conversions === bestConv && stats.revenueInr > bestRev)
+    ) {
+      bestConv = stats.conversions;
+      bestRev = stats.revenueInr;
+      top_niche = niche;
+    }
+  }
+
+  const reply_rate_pct =
+    outreach_sent > 0
+      ? Math.round((replied_count / outreach_sent) * 1000) / 10
+      : 0;
+
+  return {
+    generated_at: now.toISOString() || nowIso(),
+    total_leads,
+    outreach_sent,
+    interested_count,
+    reply_rate_pct,
+    followups_sent: Math.max(followupEventsCount, dealFollowupSum),
+    objections_handled: objectionSentEventsCount,
+    snoozed_count,
+    opt_out_count,
+    revisions_completed:
+      revisionBuiltEventsCount > 0 ? revisionBuiltEventsCount : dealRevisionSum,
+    active_pipeline_inr,
+    collected_revenue_inr,
+    top_niche,
+  };
+}
+
+export function formatPipelineAnalyticsSummary(
+  report: PipelineAnalyticsReport,
+): string {
+  return [
+    `CorpOS Agency Revenue & Conversion Intelligence (Rajesh)`,
+    `Leads: ${report.total_leads} | Outreach Sent: ${report.outreach_sent} | Interested: ${report.interested_count} | Reply Rate: ${report.reply_rate_pct}%`,
+    `Follow-Ups Sent: ${report.followups_sent} | Objections Handled: ${report.objections_handled} | Snoozed: ${report.snoozed_count} | Opt-Outs: ${report.opt_out_count}`,
+    `Revisions Completed: ${report.revisions_completed} | Top Niche: ${report.top_niche}`,
+    `Active Pipeline: ₹${report.active_pipeline_inr.toLocaleString('en-IN')} | Collected Revenue: ₹${report.collected_revenue_inr.toLocaleString('en-IN')}`,
+  ].join('\n');
 }

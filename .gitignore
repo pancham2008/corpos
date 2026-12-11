@@ -7,4 +7,7 @@ coverage/
 .env*
 !.env.example
 artifacts/deliverables/
-
+.corpos/corpos.sqlite
+.corpos/corpos.sqlite-wal
+.corpos/corpos.sqlite-shm
+.corpos/corpos.sqlite-journal

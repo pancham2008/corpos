@@ -43,6 +43,8 @@ export interface SendAuthorizedEmailInput {
   actorId?: string;
   taskId?: string | null;
   contactRecord?: GmailContactRecord | null;
+  /** Optional Gmail threadId to preserve thread continuity on follow-ups and replies. */
+  threadId?: string | null;
   /**
    * True ONLY when the Owner explicitly approved this specific outbound action
    * (agency pipeline 1-click decision or explicit CLI `--live` flag).
@@ -471,6 +473,12 @@ export async function sendAuthorizedEmail(
   });
   const startedAt = Date.now();
 
+  const threadId = input.threadId ? String(input.threadId).trim() : '';
+  const sendPayload: Record<string, string> = { raw };
+  if (threadId && !hasCrlf(threadId)) {
+    sendPayload.threadId = threadId;
+  }
+
   try {
     const resp = await fetchImpl(GMAIL_SEND_ENDPOINT, {
       method: 'POST',
@@ -479,7 +487,7 @@ export async function sendAuthorizedEmail(
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({ raw }),
+      body: JSON.stringify(sendPayload),
     });
     const latencyMs = Math.max(0, Date.now() - startedAt);
 

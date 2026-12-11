@@ -17,7 +17,7 @@
 import { nowIso } from '../core/crypto.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import { scanForSecrets } from '../core/security.ts';
-import type { WebsiteAuditResult } from '../core/types.ts';
+import type { StructuredWebsiteAudit, WebsiteAuditResult } from '../core/types.ts';
 
 export const WEBSITE_AUDIT_TIMEOUT_MS = 8000;
 export const WEBSITE_AUDIT_MAX_BYTES = 50 * 1024; // 50 KB
@@ -370,6 +370,64 @@ function buildPainPointHook(signals: {
 }
 
 /**
+ * Kavya (sales-auditor) structured audit_json builder stored on agency_deals
+ * and logged to deal_events (LEAD_AUDITED), then wired into Meera's outreach hook.
+ */
+export function buildStructuredAuditJson(signals: {
+  hasWebsite: boolean;
+  hasHttps: boolean;
+  hasMobileViewport: boolean;
+  hasWhatsAppOrBookingCta: boolean;
+  reachable?: boolean;
+  ssrfBlocked?: boolean;
+}): StructuredWebsiteAudit {
+  if (!signals.hasWebsite) {
+    return {
+      has_website: false,
+      is_https: false,
+      has_viewport_meta: false,
+      has_whatsapp_cta: false,
+      pain_points: ['NO_WEBSITE'],
+      primary_hook: 'Not showing up with a mobile-ready site or 1-click WhatsApp booking',
+    };
+  }
+
+  const painPoints: string[] = [];
+  if (signals.ssrfBlocked) {
+    painPoints.push('SSRF_BLOCKED');
+  } else if (signals.reachable === false) {
+    painPoints.push('SITE_UNREACHABLE');
+  }
+  if (!signals.hasHttps) painPoints.push('NO_HTTPS');
+  if (!signals.hasMobileViewport) painPoints.push('NO_MOBILE_VIEWPORT');
+  if (!signals.hasWhatsAppOrBookingCta) painPoints.push('NO_WHATSAPP_CTA');
+
+  let primaryHook: string;
+  if (signals.ssrfBlocked) {
+    primaryHook = 'Listed website URL could not be safely verified externally';
+  } else if (signals.reachable === false) {
+    primaryHook = 'Listed website failed to load reliably for mobile customers';
+  } else if (painPoints.length === 0) {
+    primaryHook = 'Existing site is live on HTTPS; could still benefit from faster conversion & WhatsApp booking';
+  } else {
+    const humanGaps: string[] = [];
+    if (!signals.hasHttps) humanGaps.push('missing HTTPS security');
+    if (!signals.hasMobileViewport) humanGaps.push('not optimized for mobile screens');
+    if (!signals.hasWhatsAppOrBookingCta) humanGaps.push('missing 1-click WhatsApp booking');
+    primaryHook = `Current site is ${humanGaps.join(' and ')}`;
+  }
+
+  return {
+    has_website: true,
+    is_https: Boolean(signals.hasHttps),
+    has_viewport_meta: Boolean(signals.hasMobileViewport),
+    has_whatsapp_cta: Boolean(signals.hasWhatsAppOrBookingCta),
+    pain_points: painPoints,
+    primary_hook: primaryHook,
+  };
+}
+
+/**
  * Kavya (sales-auditor) + Arjun (sec-appsec) website & pain-point audit.
  */
 export async function auditProspectWebsite(
@@ -396,6 +454,13 @@ export async function auditProspectWebsite(
       fitScore: 85,
       qualifiedForOwnerQueue: true,
       painPointHook: buildPainPointHook({
+        hasWebsite: false,
+        hasHttps: false,
+        hasMobileViewport: false,
+        hasWhatsAppOrBookingCta: false,
+        reachable: false,
+      }),
+      structuredAudit: buildStructuredAuditJson({
         hasWebsite: false,
         hasHttps: false,
         hasMobileViewport: false,
@@ -446,6 +511,14 @@ export async function auditProspectWebsite(
       fitScore: 0,
       qualifiedForOwnerQueue: false,
       painPointHook: `Blocked by AppSec SSRF protection: ${reason}`,
+      structuredAudit: buildStructuredAuditJson({
+        hasWebsite: true,
+        hasHttps: false,
+        hasMobileViewport: false,
+        hasWhatsAppOrBookingCta: false,
+        reachable: false,
+        ssrfBlocked: true,
+      }),
       injectionsStripped: 0,
       bytesRead: 0,
       trustLevel: 'EXTERNAL_UNTRUSTED',
@@ -523,6 +596,14 @@ export async function auditProspectWebsite(
             fitScore: 0,
             qualifiedForOwnerQueue: false,
             painPointHook: `Blocked by AppSec SSRF protection: ${reason}`,
+            structuredAudit: buildStructuredAuditJson({
+              hasWebsite: true,
+              hasHttps: currentUrl.startsWith('https://'),
+              hasMobileViewport: false,
+              hasWhatsAppOrBookingCta: false,
+              reachable: false,
+              ssrfBlocked: true,
+            }),
             injectionsStripped: 0,
             bytesRead: 0,
             trustLevel: 'EXTERNAL_UNTRUSTED',
@@ -561,6 +642,13 @@ export async function auditProspectWebsite(
       fitScore: score,
       qualifiedForOwnerQueue: score >= WEBSITE_AUDIT_FIT_THRESHOLD,
       painPointHook: buildPainPointHook({
+        hasWebsite: true,
+        hasHttps,
+        hasMobileViewport: false,
+        hasWhatsAppOrBookingCta: false,
+        reachable: false,
+      }),
+      structuredAudit: buildStructuredAuditJson({
         hasWebsite: true,
         hasHttps,
         hasMobileViewport: false,
@@ -625,6 +713,13 @@ export async function auditProspectWebsite(
     fitScore,
     qualifiedForOwnerQueue,
     painPointHook,
+    structuredAudit: buildStructuredAuditJson({
+      hasWebsite: true,
+      hasHttps,
+      hasMobileViewport,
+      hasWhatsAppOrBookingCta,
+      reachable: true,
+    }),
     injectionsStripped,
     bytesRead,
     trustLevel: 'EXTERNAL_UNTRUSTED',

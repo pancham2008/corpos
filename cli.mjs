@@ -20,7 +20,7 @@
  *   corpos research "<query>" [--source auto|tavily|github|rss] [--url <feedUrl>]
  *   corpos github [issues <owner/repo> | runs <owner/repo>]
  *   corpos agency [discover "<city>" "<category>" | audit <url> | brain [list|set <cat> <title> <content>] | digest | lead | invoice]
- *   corpos pipeline [list | discover "<niche>" | reply <deal_id> "<text>" | sync-replies | action <deal_id> <action>]
+ *   corpos pipeline [list | discover "<niche>" | reply <deal_id> "<text>" | sync-replies | followups-due | analytics | action <deal_id> <action>]
  *   corpos media plan "<topic>"
  *   corpos gmail test <to_email> [--live]
  *   corpos youtube stats
@@ -65,6 +65,9 @@ import {
 import {
   addSampleProject,
   discoverAgencyLead,
+  dispatchFollowupsDueAlerts,
+  formatPipelineAnalyticsSummary,
+  getPipelineAnalytics,
   handleOwnerDealAction,
   listAgencyDeals,
   listSampleProjects,
@@ -97,8 +100,13 @@ import {
   scanWorkspaceSecrets,
 } from './src/tools/workspaceScanner.mjs';
 
-function resolveDbPath(override) {
-  return override || process.env.CORPOS_DB_PATH || path.resolve('.corpos/corpos.sqlite');
+function resolveDbPath(override, env = process.env) {
+  return (
+    override ||
+    env?.CORPOS_DB_PATH ||
+    process.env.CORPOS_DB_PATH ||
+    path.resolve('.corpos/corpos.sqlite')
+  );
 }
 
 function printHelp() {
@@ -137,7 +145,9 @@ Usage:
   node cli.mjs pipeline discover "<niche>" [--company "<name>"] [--contact "<name>"] [--email "<email>"] [--amount <inr>]
   node cli.mjs pipeline reply <deal_id> "<text>"
   node cli.mjs pipeline sync-replies
-  node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|followup_due|revision_feedback_send|revision_approve>
+  node cli.mjs pipeline followups-due
+  node cli.mjs pipeline analytics
+  node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|followup_due|followup_approve|objection_send|revision_feedback_send|revision_approve>
   node cli.mjs samples list
   node cli.mjs samples add "<title>" "<niche>" "<demo_url>" [--summary "<text>"] [--outcomes "<text>"]
   node cli.mjs media plan "<topic>"
@@ -264,8 +274,14 @@ async function runCliTick(
       return `workspace secrets=${sec.findings.length} (${sec.scannedFiles} files)`;
     },
     onEncryptedBackup: () => {
-      const outPath = path.resolve(
-        `.corpos/backups/corpos-auto-${new Date().toISOString().replace(/[:.]/g, '-')}.sqlite.enc`,
+      const baseDir =
+        storage.dbPath && storage.dbPath !== ':memory:'
+          ? path.dirname(path.resolve(storage.dbPath))
+          : path.resolve('.corpos');
+      const outPath = path.join(
+        baseDir,
+        'backups',
+        `corpos-auto-${new Date().toISOString().replace(/[:.]/g, '-')}.sqlite.enc`,
       );
       const passphrase =
         process.env.CORPOS_BACKUP_PASSPHRASE || 'corpos-local-termux-default-key';
@@ -320,7 +336,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
   const cmd = rawArgs[0];
   const fetchImpl = runtimeDeps.fetchImpl ?? globalThis.fetch;
   const env = runtimeDeps.env ?? process.env;
-  const dbPath = resolveDbPath(runtimeDeps.dbPath);
+  const dbPath = resolveDbPath(runtimeDeps.dbPath, env);
 
   if (!cmd || cmd === '--help' || cmd === '-h') {
     printHelp();
@@ -963,9 +979,17 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
     }
 
     if (cmd === 'backup') {
+      const baseDir =
+        dbPath && dbPath !== ':memory:'
+          ? path.dirname(path.resolve(dbPath))
+          : path.resolve('.corpos');
       const outPath =
         positionalArgs[0] ||
-        path.resolve(`.corpos/backups/corpos-${new Date().toISOString().replace(/[:.]/g, '-')}.sqlite.enc`);
+        path.join(
+          baseDir,
+          'backups',
+          `corpos-${new Date().toISOString().replace(/[:.]/g, '-')}.sqlite.enc`,
+        );
       const passphrase =
         process.env.CORPOS_BACKUP_PASSPHRASE || 'corpos-local-termux-default-key';
       const result = storage.createEncryptedBackup(outPath, passphrase);
@@ -1286,6 +1310,32 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         return;
       }
 
+      if (sub === 'followups-due') {
+        const result = await dispatchFollowupsDueAlerts(orchestrator, {
+          env,
+          fetchImpl,
+        });
+        console.log(`=== CorpOS Kabir Follow-Ups Due ===`);
+        console.log(
+          `Due Deals:      ${result.due.length} | Telegram Cards Sent: ${result.telegramSentCount}`,
+        );
+        if (result.due.length === 0) {
+          console.log('  (no follow-ups due right now)');
+        }
+        for (const item of result.due) {
+          console.log(
+            `  - ${item.deal.dealId} | ${item.deal.clientName} | Touch #${item.touchNumber} (${item.daysSinceLastContact}d since contact) | Score=${item.deal.leadScore ?? 0} | ${item.deal.contactEmail}`,
+          );
+        }
+        return;
+      }
+
+      if (sub === 'analytics') {
+        const report = getPipelineAnalytics(orchestrator);
+        console.log(formatPipelineAnalyticsSummary(report));
+        return;
+      }
+
       if (sub === 'action') {
         const dealId = positionalArgs[1];
         const actionName = (positionalArgs[2] || '').toLowerCase();
@@ -1298,12 +1348,14 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
           'pay_confirm',
           'pay_wait',
           'followup_due',
+          'followup_approve',
+          'objection_send',
           'revision_feedback_send',
           'revision_approve',
         ]);
         if (!dealId || !validActions.has(actionName)) {
           throw new Error(
-            'Usage: node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|followup_due|revision_feedback_send|revision_approve>',
+            'Usage: node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|followup_due|followup_approve|objection_send|revision_feedback_send|revision_approve>',
           );
         }
         const res = await handleOwnerDealAction(orchestrator, dealId, actionName, {
@@ -1337,7 +1389,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       }
 
       throw new Error(
-        'Usage: node cli.mjs pipeline [list | discover "<niche>" | sync-replies | reply <deal_id> "<text>" | action <deal_id> <action>]',
+        'Usage: node cli.mjs pipeline [list | discover "<niche>" | sync-replies | followups-due | analytics | reply <deal_id> "<text>" | action <deal_id> <action>]',
       );
     }
 

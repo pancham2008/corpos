@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.4.0 Automated Security & Architecture Test Suite (90 Tests)
+ * CorpOS v4.5.0 Automated Security & Architecture Test Suite (96 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -66,7 +66,9 @@ import {
 import { ToolExecutionEngine } from '../src/core/toolEngine.ts';
 import {
   buildBuildApprovalKeyboard,
+  buildFollowupApprovalKeyboard,
   buildLeadApprovalKeyboard,
+  buildObjectionApprovalKeyboard,
   buildPaymentConfirmKeyboard,
   buildWorkReadyKeyboard,
   handleTelegramUpdate,
@@ -94,7 +96,13 @@ import {
   buildShortBumpTemplates,
   classifyClientReply,
   discoverAgencyLead,
+  dispatchFollowupsDueAlerts,
+  draftFollowupTouchEmail,
   draftHumanToneOutreach,
+  draftIndianSmbObjectionReply,
+  formatPipelineAnalyticsSummary,
+  getFollowupsDue,
+  getPipelineAnalytics,
   handleOwnerDealAction,
   listSampleProjects,
   processClientReply,
@@ -109,11 +117,14 @@ import {
 import {
   buildGoogleMapsUrl,
   discoverProspectsFromMap,
+  filterAndDedupeProspects,
   scanPublicDemandFeed,
+  scoreLeadQuality,
 } from '../src/agency/prospectFinder.ts';
 import {
   assertSsrfSafeUrl,
   auditProspectWebsite,
+  buildStructuredAuditJson,
 } from '../src/agency/websiteAuditor.ts';
 import { generateMondayDigest } from '../src/agency/mondayDigest.ts';
 import {
@@ -8290,6 +8301,831 @@ test('90. Zoya (qa-design-critic) catches broken WhatsApp links, JS syntax error
   assert.match(built.html, /mailto:/);
   assert.equal(typeof runDevanshRohanBuild, 'function');
 });
+
+test('91. .gitignore ignores .corpos/corpos.sqlite (+WAL/SHM/journal) and idempotent v4.5 SQLite migration upgrades legacy agency_deals without data loss', async () => {
+  const gitignorePath = path.resolve('.gitignore');
+  const gitignore = fs.readFileSync(gitignorePath, 'utf8');
+  assert.match(gitignore, /^\.corpos\/corpos\.sqlite$/m);
+  assert.match(gitignore, /^\.corpos\/corpos\.sqlite-wal$/m);
+  assert.match(gitignore, /^\.corpos\/corpos\.sqlite-shm$/m);
+  assert.match(gitignore, /^\.corpos\/corpos\.sqlite-journal$/m);
+
+  // Create a fresh DB, recreate agency_deals WITHOUT v4.5 columns (simulating v4.4 DB),
+  // insert a legacy row, re-open with SqliteStorageAdapter, and verify idempotent migration.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t91-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  let storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    storage.db.exec(`
+      DROP TABLE agency_deals;
+      CREATE TABLE agency_deals (
+        deal_id TEXT PRIMARY KEY,
+        lead_id TEXT,
+        client_name TEXT NOT NULL,
+        contact_name TEXT NOT NULL,
+        contact_email TEXT NOT NULL,
+        niche TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN (
+          'LEAD_PENDING_OWNER',
+          'REJECTED_BY_OWNER',
+          'OUTREACH_SENT',
+          'HARD_OPT_OUT',
+          'SOFT_OBJECTION_FOLLOWUP',
+          'FOLLOW_UP_LATER',
+          'INTERESTED_PENDING_BUILD',
+          'WORK_IN_PROGRESS',
+          'WORK_READY_PENDING_OWNER',
+          'PAYMENT_PENDING_OWNER_CONFIRM',
+          'DELIVERED_AND_PAID',
+          'REVISION_FEEDBACK_NEEDED',
+          'REVISION_PENDING_REBUILD'
+        )),
+        opted_out INTEGER NOT NULL DEFAULT 0 CHECK(opted_out IN (0, 1)),
+        requirements_text TEXT NOT NULL,
+        outreach_subject TEXT NOT NULL,
+        outreach_body TEXT NOT NULL,
+        followup_count INTEGER NOT NULL DEFAULT 0,
+        max_followups INTEGER NOT NULL DEFAULT 2,
+        next_followup_at TEXT,
+        attached_sample_id TEXT,
+        deliverable_preview TEXT NOT NULL,
+        deliverable_sha256 TEXT,
+        invoice_id TEXT,
+        amount_inr INTEGER NOT NULL DEFAULT 0,
+        payment_confirmed_at TEXT,
+        delivered_at TEXT,
+        onboarding_status TEXT NOT NULL DEFAULT 'NONE',
+        client_brief_json TEXT NOT NULL DEFAULT '{}',
+        revision_count INTEGER NOT NULL DEFAULT 0,
+        revision_notes_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      INSERT INTO agency_deals (
+        deal_id, lead_id, client_name, contact_name, contact_email, niche, status,
+        opted_out, requirements_text, outreach_subject, outreach_body,
+        followup_count, max_followups, next_followup_at, attached_sample_id,
+        deliverable_preview, deliverable_sha256, invoice_id, amount_inr,
+        payment_confirmed_at, delivered_at, onboarding_status, client_brief_json,
+        revision_count, revision_notes_json, created_at, updated_at
+      ) VALUES (
+        'deal-legacy-91', NULL, 'Legacy Clinic', 'Dr. Rao', 'rao@legacyclinic.example',
+        'Dental Clinic', 'OUTREACH_SENT', 0, '', 'Quick note', 'Body text',
+        0, 2, NULL, NULL, '', NULL, NULL, 15000, NULL, NULL, 'NONE', '{}', 0, '[]',
+        '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z'
+      );
+    `);
+    storage.close();
+
+    // First upgrade pass
+    storage = new SqliteStorageAdapter(dbPath);
+    await storage.init();
+    const cols = storage.db
+      .prepare('PRAGMA table_info(agency_deals)')
+      .all()
+      .map((c) => c.name);
+    for (const col of [
+      'lead_score',
+      'audit_json',
+      'last_contacted_at',
+      'snooze_until',
+      'objection_type',
+      'objection_draft',
+      'gmail_thread_id',
+    ]) {
+      assert.ok(cols.includes(col), `Expected migrated column ${col}`);
+    }
+
+    const migratedDeal = storage
+      .getState()
+      .agencyDeals.find((d) => d.dealId === 'deal-legacy-91');
+    assert.ok(migratedDeal, 'Legacy deal row must survive migration');
+    assert.equal(migratedDeal.clientName, 'Legacy Clinic');
+    assert.equal(migratedDeal.leadScore, 0);
+    storage.close();
+
+    // Second re-open pass must be 100% idempotent
+    storage = new SqliteStorageAdapter(dbPath);
+    await storage.init();
+    assert.equal(
+      storage.getState().agencyDeals.filter((d) => d.dealId === 'deal-legacy-91').length,
+      1,
+    );
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+  }
+});
+
+test('92. Raghav deduplicates leads and computes deterministic 0-100 lead_score; Kavya builds structured audit_json wired into Meera outreach + deal_events', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t92-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    // 1. Raghav lead scoring & deduplication unit assertions
+    const highScore = scoreLeadQuality({
+      email: 'dr@apexdental.in',
+      website: null,
+      phone: '+91 98220 11223',
+      address: 'FC Road, Pune',
+      niche: 'Dental Clinic',
+      googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Apex+Dental+Pune',
+    });
+    const lowScore = scoreLeadQuality({
+      email: null,
+      website: 'https://genericshop.example',
+      phone: null,
+      address: '',
+      niche: 'Retail',
+      googleMapsUrl: null,
+    });
+    assert.equal(highScore, 100);
+    assert.equal(lowScore, 0);
+
+    const deduped = filterAndDedupeProspects(
+      null,
+      [
+        {
+          name: 'Apex Dental Studio Pvt. Ltd.',
+          category: 'Dental Clinic',
+          address: 'FC Road, Pune',
+          phone: '+91 98220 11223',
+          website: 'https://www.apexdental.in/home',
+          email: 'dr@apexdental.in',
+          googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Apex+Dental+Pune',
+          source: 'osm_overpass',
+          lat: 18.52,
+          lon: 73.85,
+          discoveredAt: new Date().toISOString(),
+        },
+        {
+          name: 'Apex Smile Care',
+          category: 'Dental Clinic',
+          address: 'FC Road, Pune',
+          phone: null,
+          website: 'http://apexdental.in/contact',
+          email: 'hello@other.example',
+          googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Apex+Smile+Pune',
+          source: 'osm_overpass',
+          lat: 18.52,
+          lon: 73.85,
+          discoveredAt: new Date().toISOString(),
+        },
+        {
+          name: 'Apex Dental Studio',
+          category: 'Dental Clinic',
+          address: 'FC Road, Pune',
+          phone: null,
+          website: null,
+          email: 'other@clinic.example',
+          googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Apex+Studio+Pune',
+          source: 'osm_overpass',
+          lat: 18.52,
+          lon: 73.85,
+          discoveredAt: new Date().toISOString(),
+        },
+        {
+          name: 'Bright Tooth Dental',
+          category: 'Dental Clinic',
+          address: 'Bandra, Mumbai',
+          phone: '+91 98111 22334',
+          website: null,
+          email: 'care@brighttooth.in',
+          googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Bright+Tooth+Mumbai',
+          source: 'osm_overpass',
+          lat: 19.06,
+          lon: 72.83,
+          discoveredAt: new Date().toISOString(),
+        },
+      ],
+      10,
+      'Pune',
+    );
+    assert.equal(deduped.discovered.length, 2);
+    assert.equal(deduped.skippedDuplicates, 2);
+    assert.ok(deduped.discovered[0].leadScore >= deduped.discovered[1].leadScore);
+
+    // 2. Kavya structured audit_json via mocked fetch (hermetic, zero live network)
+    const mockFetch = async () =>
+      new Response(
+        '<html><head><title>Old Clinic Site</title></head><body><h1>Welcome</h1><p>Call us</p></body></html>',
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      );
+    const auditRes = await auditProspectWebsite(null, 'http://oldclinic.example', {
+      fetchImpl: mockFetch,
+    });
+    assert.ok(auditRes.structuredAudit);
+    assert.equal(auditRes.structuredAudit.has_website, true);
+    assert.equal(auditRes.structuredAudit.is_https, false);
+    assert.equal(auditRes.structuredAudit.has_viewport_meta, false);
+    assert.equal(auditRes.structuredAudit.has_whatsapp_cta, false);
+    assert.ok(auditRes.structuredAudit.pain_points.length >= 2);
+    assert.ok(auditRes.structuredAudit.primary_hook.length > 20);
+
+    // 3. End-to-end discoverAgencyLead wires Raghav score + Kavya audit_json + Meera hook + dedupe
+    const gateway = new ModelGateway(storage, { preferredOrder: ['deterministic_offline'] });
+    const orch = new CorpOSOrchestrator(storage, gateway);
+
+    const disc = await discoverAgencyLead(
+      orch,
+      {
+        niche: 'Dental Clinic',
+        city: 'Pune',
+        clientName: 'Lotus Dental Clinic',
+        contactName: 'Dr. Meenal Kulkarni',
+        contactEmail: 'meenal@lotusdental.example',
+        websiteUrl: 'http://lotusdental.example',
+        phone: '+91 98220 55443',
+        amountInr: 18000,
+      },
+      { fetchImpl: mockFetch },
+    );
+
+    assert.ok(!disc.duplicate);
+    assert.ok((disc.deal.leadScore ?? 0) >= 70 && (disc.deal.leadScore ?? 0) <= 100);
+    assert.ok(disc.deal.auditJson, 'audit_json must be persisted on agency_deals');
+    assert.equal(disc.deal.auditJson.is_https, false);
+    assert.equal(disc.deal.auditJson.has_whatsapp_cta, false);
+    assert.match(disc.deal.outreachBody, /WhatsApp|mobile|HTTPS|booking/i);
+
+    const events = await storage.getDealEvents(disc.deal.dealId);
+    const types = events.map((e) => e.eventType);
+    assert.ok(types.includes('LEAD_DISCOVERED'), 'Raghav LEAD_DISCOVERED must be in deal_events');
+    assert.ok(types.includes('LEAD_AUDITED'), 'Kavya LEAD_AUDITED must be in deal_events');
+
+    // Duplicate discovery of same email returns existing deal cleanly
+    const dupDisc = await discoverAgencyLead(orch, {
+      niche: 'Dental Clinic',
+      city: 'Pune',
+      clientName: 'Lotus Dental Clinic Pvt Ltd',
+      contactName: 'Dr. Meenal',
+      contactEmail: 'meenal@lotusdental.example',
+      amountInr: 18000,
+    });
+    assert.equal(dupDisc.duplicate, true);
+    assert.equal(dupDisc.deal.dealId, disc.deal.dealId);
+    assert.equal(typeof buildStructuredAuditJson, 'function');
+  } finally {
+    storage.close();
+  }
+});
+
+test('93. Kabir 3-Touch Follow-Up Cadence (Day 3 Touch 2, Day 7 Touch 3) sends Telegram approval cards, preserves Gmail threadId, enforces cap=2, and skips snoozed/opted-out deals', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t93-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  const telegramCalls = [];
+  const gmailSentBodies = [];
+  const mockFetch = async (url, init) => {
+    const u = String(url);
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (u.includes('api.telegram.org')) {
+      telegramCalls.push({ method: u.split('/').pop(), body });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 9301 } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (u.includes('gmail.googleapis.com')) {
+      gmailSentBodies.push(body);
+      return new Response(
+        JSON.stringify({
+          id: `gmail-fu-${gmailSentBodies.length}`,
+          threadId: body.threadId || 'thread-kabir-93',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  const env = {
+    CORPOS_TELEGRAM_BOT_TOKEN: 'bot-token-93',
+    CORPOS_TELEGRAM_CHAT_ID: '99993',
+    CORPOS_GMAIL_TOKEN: 'gmail-token-93',
+  };
+
+  try {
+    const gateway = new ModelGateway(storage, { preferredOrder: ['deterministic_offline'] });
+    const orch = new CorpOSOrchestrator(storage, gateway);
+    const meetings = new BlackboardMeetingEngine(orch);
+
+    // Create 3 deals: 1 eligible, 1 snoozed, 1 opted-out
+    const d1 = await discoverAgencyLead(orch, {
+      niche: 'Salon & Spa',
+      clientName: 'Velvet Salon',
+      contactName: 'Neha',
+      contactEmail: 'neha@velvetsalon.example',
+      amountInr: 15000,
+    });
+    const d2 = await discoverAgencyLead(orch, {
+      niche: 'Salon & Spa',
+      clientName: 'Snoozed Salon',
+      contactName: 'Ritu',
+      contactEmail: 'ritu@snoozed.example',
+      amountInr: 15000,
+    });
+    const d3 = await discoverAgencyLead(orch, {
+      niche: 'Salon & Spa',
+      clientName: 'OptOut Salon',
+      contactName: 'Kiran',
+      contactEmail: 'kiran@optout.example',
+      amountInr: 15000,
+    });
+
+    for (const d of [d1, d2, d3]) {
+      await handleOwnerDealAction(orch, d.deal.dealId, 'lead_approve', {
+        env,
+        fetchImpl: mockFetch,
+      });
+    }
+
+    // Opt out d3
+    await processClientReply(orch, d3.deal.dealId, 'Please unsubscribe and stop contacting me.');
+
+    // Backdate d1 & d2 last_contacted_at by 4 days; set future snooze_until on d2
+    const fourDaysAgo = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
+    const tenDaysFuture = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString();
+    const deal1 = storage.getState().agencyDeals.find((d) => d.dealId === d1.deal.dealId);
+    const deal2 = storage.getState().agencyDeals.find((d) => d.dealId === d2.deal.dealId);
+    deal1.lastContactedAt = fourDaysAgo;
+    deal1.gmailThreadId = 'thread-kabir-93';
+    await storage.upsertAgencyDeal(deal1);
+    deal2.lastContactedAt = fourDaysAgo;
+    deal2.snoozeUntil = tenDaysFuture;
+    await storage.upsertAgencyDeal(deal2);
+
+    // 1. Only d1 should be due for Touch 2 (Day 3+)
+    const dueNow = getFollowupsDue(orch);
+    assert.equal(dueNow.length, 1);
+    assert.equal(dueNow[0].deal.dealId, d1.deal.dealId);
+    assert.equal(dueNow[0].touchNumber, 2);
+    assert.equal(dueNow[0].deal.followupCount, 0);
+
+    // 2. Dispatch Telegram approval card (with cb:followup_approve:<dealId>)
+    telegramCalls.length = 0;
+    const alertRes = await dispatchFollowupsDueAlerts(orch, { env, fetchImpl: mockFetch });
+    assert.equal(alertRes.due.length, 1);
+    assert.equal(alertRes.telegramSentCount, 1);
+    const sendMsg = telegramCalls.find((c) => c.method === 'sendMessage');
+    assert.ok(sendMsg);
+    assert.equal(
+      sendMsg.body.reply_markup.inline_keyboard[0][0].callback_data,
+      `cb:followup_approve:${d1.deal.dealId}`,
+    );
+
+    // 3. Approve Touch 2 via Telegram callback (Vikrant) -> sends Gmail in same thread
+    gmailSentBodies.length = 0;
+    const cbTouch2 = await handleTelegramUpdate(
+      orch,
+      meetings,
+      {
+        update_id: 9301,
+        callback_query: {
+          id: 'cbq-fu-2',
+          from: { id: 99993, is_bot: false, first_name: 'Owner' },
+          message: { message_id: 9301, chat: { id: 99993, type: 'private' } },
+          data: `cb:followup_approve:${d1.deal.dealId}`,
+        },
+      },
+      { env, fetchImpl: mockFetch },
+    );
+    assert.equal(cbTouch2.accepted, true);
+    assert.equal(gmailSentBodies.length, 1);
+    assert.equal(gmailSentBodies[0].threadId, 'thread-kabir-93');
+
+    const afterTouch2 = storage.getState().agencyDeals.find((d) => d.dealId === d1.deal.dealId);
+    assert.equal(afterTouch2.followupCount, 1);
+
+    // Not due immediately after Touch 2
+    assert.equal(getFollowupsDue(orch).length, 0);
+
+    // 4. Advance 5 days (Touch 3 breakup due at 4+ days after Touch 2)
+    afterTouch2.lastContactedAt = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString();
+    await storage.upsertAgencyDeal(afterTouch2);
+    const dueTouch3 = getFollowupsDue(orch);
+    assert.equal(dueTouch3.length, 1);
+    assert.equal(dueTouch3[0].touchNumber, 3);
+
+    const resTouch3 = await handleOwnerDealAction(orch, d1.deal.dealId, 'followup_approve', {
+      env,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(resTouch3.ok, true);
+    assert.equal(resTouch3.deal.followupCount, 2);
+    assert.equal(gmailSentBodies.length, 2);
+    assert.equal(gmailSentBodies[1].threadId, 'thread-kabir-93');
+
+    // 5. Hard cap = 2 follow-ups: attempting a 3rd follow-up must fail cleanly
+    const resTouch4 = await handleOwnerDealAction(orch, d1.deal.dealId, 'followup_approve', {
+      env,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(resTouch4.ok, false);
+    assert.match(resTouch4.message, /2\/2|cadence complete/i);
+
+    const events = await storage.getDealEvents(d1.deal.dealId);
+    const fuEvents = events.filter((e) => e.eventType === 'FOLLOWUP_SENT');
+    assert.equal(fuEvents.length, 2);
+
+    // Verify helper exports work cleanly
+    const kb = buildFollowupApprovalKeyboard('deal-x', 2);
+    assert.equal(kb.inline_keyboard[0][0].callback_data, 'cb:followup_approve:deal-x');
+    const draft = draftFollowupTouchEmail(afterTouch2, 3);
+    assert.match(draft.body, /closing the loop|close the loop/i);
+  } finally {
+    storage.close();
+  }
+});
+
+test('94. Ananya Indian SMB Objection Mastery handles PRICE, ALREADY_HAVE, TIMING (snooze_until + DEAL_SNOOZED), TRUST (sample_projects), and Telegram 1-Click objection_send', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t94-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  const telegramCalls = [];
+  const gmailSentBodies = [];
+  const mockFetch = async (url, init) => {
+    const u = String(url);
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (u.includes('api.telegram.org')) {
+      telegramCalls.push({ method: u.split('/').pop(), body });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 9401 } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (u.includes('gmail.googleapis.com')) {
+      gmailSentBodies.push(body);
+      return new Response(
+        JSON.stringify({ id: `gmail-obj-${gmailSentBodies.length}`, threadId: body.threadId || 'thread-obj-94' }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  const env = {
+    CORPOS_TELEGRAM_BOT_TOKEN: 'bot-token-94',
+    CORPOS_TELEGRAM_CHAT_ID: '99994',
+    CORPOS_GMAIL_TOKEN: 'gmail-token-94',
+  };
+
+  try {
+    const gateway = new ModelGateway(storage, { preferredOrder: ['deterministic_offline'] });
+    const orch = new CorpOSOrchestrator(storage, gateway);
+    const meetings = new BlackboardMeetingEngine(orch);
+
+    // Seed a sample project for OBJECTION_TRUST
+    await addSampleProject(orch, {
+      title: 'Pune Dental Booking Showcase',
+      niche: 'Dental Clinic',
+      demoUrl: 'https://demo.corpos.example/pune-dental',
+      summary: 'Mobile-first clinic booking website with WhatsApp CTA.',
+      outcomes: '+42% WhatsApp inquiries in 30 days',
+    });
+
+    // Helper to create & send outreach on a deal
+    const makeSentDeal = async (name, email, auditHook) => {
+      const d = await discoverAgencyLead(orch, {
+        niche: 'Dental Clinic',
+        clientName: name,
+        contactName: 'Dr. Shah',
+        contactEmail: email,
+        amountInr: 18000,
+      });
+      await handleOwnerDealAction(orch, d.deal.dealId, 'lead_approve', {
+        env,
+        fetchImpl: mockFetch,
+      });
+      const deal = storage.getState().agencyDeals.find((x) => x.dealId === d.deal.dealId);
+      deal.gmailThreadId = `thread-${d.deal.dealId}`;
+      if (auditHook) {
+        deal.auditJson = {
+          has_https: false,
+          mobile_viewport: false,
+          has_whatsapp_cta: false,
+          has_booking_form: false,
+          issues: ['No WhatsApp CTA', 'Not mobile-responsive'],
+          primary_hook: auditHook,
+        };
+      }
+      await storage.upsertAgencyDeal(deal);
+      return deal.dealId;
+    };
+
+    // 1. OBJECTION_PRICE
+    const priceId = await makeSentDeal('Smile Price Clinic', 'price@clinic.example');
+    const priceRes = await processClientReply(
+      orch,
+      priceId,
+      'Your quote is too expensive for our budget right now, do you have a discount?',
+      { env, fetchImpl: mockFetch },
+    );
+    assert.equal(priceRes.classification?.intent, 'OBJECTION_PRICE');
+    assert.equal(priceRes.deal.objectionType, 'OBJECTION_PRICE');
+    assert.match(priceRes.deal.objectionDraft || '', /7,500|Starter/i);
+    assert.match(priceRes.deal.objectionDraft || '', /Zero-Risk|preview/i);
+
+    // 2. OBJECTION_ALREADY_HAVE (references Kavya's audit_json hook)
+    const alreadyId = await makeSentDeal(
+      'Existing Site Clinic',
+      'existing@clinic.example',
+      'Your current site misses a direct WhatsApp booking button on mobile.',
+    );
+    const alreadyRes = await processClientReply(
+      orch,
+      alreadyId,
+      'Thanks, we already have a website and our nephew manages it.',
+      { env, fetchImpl: mockFetch },
+    );
+    assert.equal(alreadyRes.classification?.intent, 'OBJECTION_ALREADY_HAVE');
+    assert.equal(alreadyRes.deal.objectionType, 'OBJECTION_ALREADY_HAVE');
+    assert.match(alreadyRes.deal.objectionDraft || '', /WhatsApp booking button/i);
+
+    // 3. OBJECTION_TIMING -> sets snooze_until (+30d for "next month") + DEAL_SNOOZED event
+    const timingId = await makeSentDeal('Next Month Clinic', 'timing@clinic.example');
+    const timingRes = await processClientReply(
+      orch,
+      timingId,
+      'We are very busy this week, please reach out next month.',
+      { env, fetchImpl: mockFetch },
+    );
+    assert.equal(timingRes.classification?.intent, 'OBJECTION_TIMING');
+    assert.equal(timingRes.deal.objectionType, 'OBJECTION_TIMING');
+    assert.ok(timingRes.deal.snoozeUntil, 'snooze_until must be set on OBJECTION_TIMING');
+    const snoozeDays =
+      (Date.parse(timingRes.deal.snoozeUntil) - Date.now()) / (24 * 60 * 60 * 1000);
+    assert.ok(snoozeDays >= 28 && snoozeDays <= 32, `Expected ~30d snooze, got ${snoozeDays}`);
+    const timingEvents = await storage.getDealEvents(timingId);
+    assert.ok(timingEvents.some((e) => e.eventType === 'OBJECTION_DETECTED'));
+    assert.ok(timingEvents.some((e) => e.eventType === 'DEAL_SNOOZED'));
+
+    // 4. OBJECTION_TRUST -> queries sample_projects & sends Telegram 1-Click objection_send card
+    telegramCalls.length = 0;
+    const trustId = await makeSentDeal('Proof Clinic', 'trust@clinic.example');
+    const trustRes = await processClientReply(
+      orch,
+      trustId,
+      'Are you genuine? Please share your portfolio and past work proof.',
+      { env, fetchImpl: mockFetch },
+    );
+    assert.equal(trustRes.classification?.intent, 'OBJECTION_TRUST');
+    assert.equal(trustRes.deal.objectionType, 'OBJECTION_TRUST');
+    assert.match(trustRes.deal.objectionDraft || '', /Pune Dental Booking Showcase/);
+    assert.match(trustRes.deal.objectionDraft || '', /demo\.corpos\.example\/pune-dental/);
+    assert.equal(trustRes.telegramNotified, true);
+
+    const tgCard = telegramCalls.find((c) => c.method === 'sendMessage');
+    assert.ok(tgCard);
+    assert.equal(
+      tgCard.body.reply_markup.inline_keyboard[0][0].callback_data,
+      `cb:objection_send:${trustId}`,
+    );
+
+    // 5. Owner taps 1-Click Telegram button `cb:objection_send:<trustId>` -> sends Gmail preserving threadId
+    gmailSentBodies.length = 0;
+    const cbObj = await handleTelegramUpdate(
+      orch,
+      meetings,
+      {
+        update_id: 9405,
+        callback_query: {
+          id: 'cbq-obj-send-94',
+          from: { id: 99994, is_bot: false, first_name: 'Owner' },
+          message: { message_id: 9401, chat: { id: 99994, type: 'private' } },
+          data: `cb:objection_send:${trustId}`,
+        },
+      },
+      { env, fetchImpl: mockFetch },
+    );
+    assert.equal(cbObj.accepted, true);
+    assert.equal(gmailSentBodies.length, 1);
+    assert.equal(gmailSentBodies[0].threadId, `thread-${trustId}`);
+
+    const trustEvents = await storage.getDealEvents(trustId);
+    assert.ok(trustEvents.some((e) => e.eventType === 'OBJECTION_DETECTED'));
+    assert.ok(trustEvents.some((e) => e.eventType === 'OBJECTION_REPLY_SENT'));
+
+    // Verify helper exports
+    assert.equal(
+      buildObjectionApprovalKeyboard('deal-o').inline_keyboard[0][0].callback_data,
+      'cb:objection_send:deal-o',
+    );
+    assert.equal(typeof draftIndianSmbObjectionReply, 'function');
+  } finally {
+    storage.close();
+  }
+});
+
+test('95. Rajesh Revenue & Conversion Intelligence (getPipelineAnalytics, CLI pipeline analytics, and Telegram /stats via Vikrant) computes exact funnel and ₹ totals', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t95-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  const deliverablesDir = path.join(dir, 'deliverables');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    const gateway = new ModelGateway(storage, { preferredOrder: ['deterministic_offline'] });
+    const orch = new CorpOSOrchestrator(storage, gateway);
+    const meetings = new BlackboardMeetingEngine(orch);
+
+    // Deal 1: Paid Dental Clinic (₹20,000)
+    const d1 = await discoverAgencyLead(orch, {
+      niche: 'Dental Clinic',
+      clientName: 'Paid Dental',
+      contactName: 'Dr. One',
+      contactEmail: 'one@paiddental.example',
+      amountInr: 20000,
+    });
+    await handleOwnerDealAction(orch, d1.deal.dealId, 'lead_approve');
+    await processClientReply(
+      orch,
+      d1.deal.dealId,
+      'Yes, interested! WhatsApp: 9876543210. Services: Root Canal, Implants. Timings: 10-7. Address: Pune.',
+    );
+    await handleOwnerDealAction(orch, d1.deal.dealId, 'build_approve', { deliverablesDir });
+    await handleOwnerDealAction(orch, d1.deal.dealId, 'work_approve', { deliverablesDir });
+    await handleOwnerDealAction(orch, d1.deal.dealId, 'pay_confirm', { deliverablesDir });
+
+    // Deal 2: Preview Sent Dental Clinic (₹15,000 in active pipeline)
+    const d2 = await discoverAgencyLead(orch, {
+      niche: 'Dental Clinic',
+      clientName: 'Preview Dental',
+      contactName: 'Dr. Two',
+      contactEmail: 'two@previewdental.example',
+      amountInr: 15000,
+    });
+    await handleOwnerDealAction(orch, d2.deal.dealId, 'lead_approve');
+    await processClientReply(
+      orch,
+      d2.deal.dealId,
+      'Interested! WhatsApp: 9876543211. Services: Cleaning, Braces. Timings: 9-6. Address: Mumbai.',
+    );
+    await handleOwnerDealAction(orch, d2.deal.dealId, 'build_approve', { deliverablesDir });
+    await handleOwnerDealAction(orch, d2.deal.dealId, 'work_approve', { deliverablesDir });
+
+    // Deal 3: Opted-Out Salon (₹12,000 excluded from active pipeline)
+    const d3 = await discoverAgencyLead(orch, {
+      niche: 'Salon & Spa',
+      clientName: 'OptOut Spa',
+      contactName: 'Maya',
+      contactEmail: 'maya@optoutspa.example',
+      amountInr: 12000,
+    });
+    await handleOwnerDealAction(orch, d3.deal.dealId, 'lead_approve');
+    await processClientReply(orch, d3.deal.dealId, 'Unsubscribe and stop contacting me.');
+
+    // 1. Direct getPipelineAnalytics(db) assertions
+    const report = getPipelineAnalytics(orch);
+    assert.equal(report.total_leads, 3);
+    assert.equal(report.outreach_sent, 3);
+    assert.equal(report.interested_count, 2);
+    assert.equal(report.opt_out_count, 1);
+    assert.equal(report.reply_rate_pct, 100);
+    assert.equal(report.active_pipeline_inr, 15000);
+    assert.equal(report.collected_revenue_inr, 20000);
+    assert.equal(report.top_niche, 'Dental Clinic');
+
+    const formatted = formatPipelineAnalyticsSummary(report);
+    assert.match(formatted, /CorpOS Agency Revenue & Conversion Intelligence \(Rajesh\)/);
+    assert.match(formatted, /Dental Clinic/);
+
+    // 2. Telegram /stats command via Vikrant
+    const tgStats = await handleTelegramUpdate(
+      orch,
+      meetings,
+      {
+        update_id: 9501,
+        message: {
+          message_id: 9501,
+          chat: { id: 99995, type: 'private' },
+          from: { id: 99995, is_bot: false, first_name: 'Owner' },
+          text: '/stats',
+        },
+      },
+      { env: { CORPOS_TELEGRAM_CHAT_ID: '99995' } },
+    );
+    assert.equal(tgStats.accepted, true);
+    assert.match(tgStats.replyText, /CorpOS Agency Revenue & Conversion Intelligence \(Rajesh\)/);
+    assert.match(tgStats.replyText, /Collected Revenue: ₹20,000/);
+    assert.match(tgStats.replyText, /Active Pipeline: ₹15,000/);
+    assert.match(tgStats.replyText, /Top Niche: Dental Clinic/);
+
+    // 3. CLI `node cli.mjs pipeline analytics` using isolated temp DB
+    storage.close();
+    const cliRun = spawnSync(
+      process.execPath,
+      ['cli.mjs', 'pipeline', 'analytics'],
+      {
+        env: { ...process.env, CORPOS_DB_PATH: dbPath },
+        encoding: 'utf8',
+      },
+    );
+    assert.equal(cliRun.status, 0, `CLI exited with ${cliRun.status}: ${cliRun.stderr}`);
+    assert.match(cliRun.stdout, /CorpOS Agency Revenue & Conversion Intelligence \(Rajesh\)/);
+    assert.match(cliRun.stdout, /Collected Revenue: ₹20,000/);
+    assert.match(cliRun.stdout, /Top Niche: Dental Clinic/);
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+  }
+});
+
+test('96. HARD_OPT_OUT unconditionally overrides all 4 Indian SMB objections, blocks followup_approve & objection_send, and CLI backups stay isolated from working-tree .corpos/', async () => {
+  // 1. Mixed objection + opt-out phrases MUST always classify as HARD_OPT_OUT
+  const mixedPhrases = [
+    'Too expensive for our budget, please unsubscribe and stop contacting me.',
+    'We already have a website, remove me from your list.',
+    'Not now, busy next month, never email again.',
+    'Are you genuine? Do not contact me anymore.',
+  ];
+  for (const phrase of mixedPhrases) {
+    const cls = classifyClientReply(phrase);
+    assert.equal(cls.intent, 'HARD_OPT_OUT', `Expected HARD_OPT_OUT for: ${phrase}`);
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t96-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    const gateway = new ModelGateway(storage, { preferredOrder: ['deterministic_offline'] });
+    const orch = new CorpOSOrchestrator(storage, gateway);
+
+    const disc = await discoverAgencyLead(orch, {
+      niche: 'Dental Clinic',
+      clientName: 'Hard Stop Dental',
+      contactName: 'Dr. Verma',
+      contactEmail: 'verma@hardstop.example',
+      amountInr: 18000,
+    });
+    const dealId = disc.deal.dealId;
+    await handleOwnerDealAction(orch, dealId, 'lead_approve');
+
+    const opt = await processClientReply(
+      orch,
+      dealId,
+      'Your price is too expensive, please unsubscribe and never contact us again.',
+    );
+    assert.equal(opt.deal.status, 'HARD_OPT_OUT');
+    assert.equal(opt.deal.optedOut, true);
+    assert.equal(opt.deal.objectionType, null);
+    assert.equal(opt.deal.objectionDraft, null);
+
+    for (const action of ['followup_approve', 'objection_send', 'followup_due']) {
+      const blocked = await handleOwnerDealAction(orch, dealId, action);
+      assert.equal(blocked.ok, false, `${action} must be denied on HARD_OPT_OUT`);
+      assert.equal(blocked.securityDenied, true, `${action} must flag securityDenied=true`);
+    }
+
+    // Also verify CLI `backup` writes into the isolated temp DB dir, NOT working-tree `.corpos/backups/`
+    storage.close();
+    const repoBackupsDir = path.resolve('.corpos/backups');
+    const beforeRepoBackups = fs.existsSync(repoBackupsDir)
+      ? fs.readdirSync(repoBackupsDir).length
+      : 0;
+    const backupRun = spawnSync(process.execPath, ['cli.mjs', 'backup'], {
+      env: { ...process.env, CORPOS_DB_PATH: dbPath },
+      encoding: 'utf8',
+    });
+    assert.equal(backupRun.status, 0, `backup CLI failed: ${backupRun.stderr}`);
+    const afterRepoBackups = fs.existsSync(repoBackupsDir)
+      ? fs.readdirSync(repoBackupsDir).length
+      : 0;
+    assert.equal(
+      afterRepoBackups,
+      beforeRepoBackups,
+      'Temp DB backup must never pollute working-tree .corpos/backups/',
+    );
+    assert.ok(
+      fs.existsSync(path.join(dir, 'backups')) &&
+        fs.readdirSync(path.join(dir, 'backups')).length >= 1,
+      'Backup must be written inside temp DB backups/ directory',
+    );
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+  }
+});
+
 
 
 

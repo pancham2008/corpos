@@ -16,13 +16,17 @@ import {
 import { syncGmailReplies } from '../agency/gmailSync.ts';
 import {
   buildBuildApprovalKeyboard,
+  buildFollowupApprovalKeyboard,
   buildLeadApprovalKeyboard,
   buildNextActionKeyboardForDeal,
+  buildObjectionApprovalKeyboard,
   buildOnboardingReceivedKeyboard,
   buildPaymentConfirmKeyboard,
   buildRevisionApproveKeyboard,
   buildRevisionFeedbackKeyboard,
   buildWorkReadyKeyboard,
+  formatPipelineAnalyticsSummary,
+  getPipelineAnalytics,
   handleOwnerDealAction,
 } from '../business/agencyPipeline.ts';
 import { nowIso } from '../core/crypto.ts';
@@ -39,8 +43,10 @@ import type {
 
 export {
   buildBuildApprovalKeyboard,
+  buildFollowupApprovalKeyboard,
   buildLeadApprovalKeyboard,
   buildNextActionKeyboardForDeal,
+  buildObjectionApprovalKeyboard,
   buildOnboardingReceivedKeyboard,
   buildPaymentConfirmKeyboard,
   buildRevisionApproveKeyboard,
@@ -90,7 +96,10 @@ function getActionLabel(action: AgencyActionName): string {
     case 'revision_approve':
       return 'Rebuild Revision';
     case 'followup_due':
+    case 'followup_approve':
       return 'Send Follow-Up';
+    case 'objection_send':
+      return 'Send Objection Reply';
     default:
       return String(action);
   }
@@ -116,6 +125,11 @@ function getFinalStatusLabel(action: AgencyActionName, dealStatus: AgencyDealSta
       return 'Feedback Questions Sent';
     case 'revision_approve':
       return 'Revision Built & Ready';
+    case 'followup_approve':
+    case 'followup_due':
+      return 'Follow-Up Sent';
+    case 'objection_send':
+      return 'Objection Reply Sent';
     default:
       return dealStatus;
   }
@@ -502,7 +516,7 @@ export async function handleTelegramUpdate(
     }
 
     const match = callbackData.match(
-      /^cb:(lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|revision_feedback_send|revision_approve):([a-zA-Z0-9_-]+)$/,
+      /^cb:(lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|revision_feedback_send|revision_approve|followup_approve|objection_send):([a-zA-Z0-9_-]+)$/,
     );
     if (!match) {
       const replyText = `Unsupported callback payload: ${callbackData || '(empty)'}`;
@@ -922,6 +936,9 @@ export async function handleTelegramUpdate(
       'Owner engaged Emergency Kill Switch via Telegram /kill',
     );
     replyText = 'EMERGENCY KILL SWITCH ENGAGED. All autonomous execution halted immediately.';
+  } else if (cmd === '/stats') {
+    const analytics = getPipelineAnalytics(orchestrator);
+    replyText = formatPipelineAnalyticsSummary(analytics);
   } else if (cmd === '/resume') {
     await orchestrator.resumeFromKillSwitch(
       'Owner resumed operations via Telegram /resume',
@@ -929,7 +946,7 @@ export async function handleTelegramUpdate(
     replyText = 'Emergency Kill Switch disengaged. Autonomous operations resumed.';
   } else {
     replyText =
-      'Supported commands: /status, /deals, /sync, /brief <deal_id>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
+      'Supported commands: /status, /stats, /deals, /sync, /brief <deal_id>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
   }
 
   await orchestrator.appendAudit({

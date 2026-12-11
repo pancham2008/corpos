@@ -468,7 +468,11 @@ export type AuditEventType =
   | 'DEAL_REVISION_FEEDBACK_NEEDED'
   | 'DEAL_REVISION_FEEDBACK_SENT'
   | 'DEAL_REVISION_REQUESTED'
-  | 'DEAL_REVISION_BUILT';
+  | 'DEAL_REVISION_BUILT'
+  | 'DEAL_FOLLOWUP_SENT'
+  | 'DEAL_OBJECTION_DETECTED'
+  | 'DEAL_OBJECTION_SENT'
+  | 'DEAL_SNOOZED';
 
 export interface AuditEntry {
   seq: number;
@@ -1180,6 +1184,21 @@ export type AgencyDealStatus =
   | 'REVISION_FEEDBACK_NEEDED'
   | 'REVISION_PENDING_REBUILD';
 
+export interface StructuredWebsiteAudit {
+  has_website: boolean;
+  is_https: boolean;
+  has_viewport_meta: boolean;
+  has_whatsapp_cta: boolean;
+  pain_points: string[];
+  primary_hook: string;
+}
+
+export type ObjectionIntent =
+  | 'OBJECTION_PRICE'
+  | 'OBJECTION_ALREADY_HAVE'
+  | 'OBJECTION_TIMING'
+  | 'OBJECTION_TRUST';
+
 export type AgencyActionName =
   | 'lead_approve'
   | 'lead_reject'
@@ -1189,6 +1208,8 @@ export type AgencyActionName =
   | 'pay_confirm'
   | 'pay_wait'
   | 'followup_due'
+  | 'followup_approve'
+  | 'objection_send'
   | 'revision_feedback_send'
   | 'revision_approve';
 
@@ -1218,6 +1239,13 @@ export interface AgencyDeal {
   clientBrief?: ClientBrief;
   revisionCount?: number;
   revisionNotes?: RevisionNote[];
+  leadScore?: number;
+  auditJson?: StructuredWebsiteAudit | null;
+  lastContactedAt?: string | null;
+  snoozeUntil?: string | null;
+  objectionType?: ObjectionIntent | null;
+  objectionDraft?: string | null;
+  gmailThreadId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1262,7 +1290,11 @@ export type ReplyIntent =
   | 'ONBOARDING_REPLY'
   | 'INTERESTED'
   | 'FOLLOW_UP_LATER'
-  | 'SOFT_OBJECTION';
+  | 'SOFT_OBJECTION'
+  | 'OBJECTION_PRICE'
+  | 'OBJECTION_ALREADY_HAVE'
+  | 'OBJECTION_TIMING'
+  | 'OBJECTION_TRUST';
 
 export interface ReplyClassification {
   intent: ReplyIntent;
@@ -1325,6 +1357,35 @@ export interface AgencyActionResult {
   qaPassed?: boolean;
   qaDefects?: string[];
   qaRepairPasses?: number;
+  duplicate?: boolean;
+  followupTouch?: 2 | 3 | null;
+  objectionType?: ObjectionIntent | null;
+  objectionDraft?: string | null;
+}
+
+export interface FollowupDueItem {
+  deal: AgencyDeal;
+  touchNumber: 2 | 3;
+  daysSinceLastContact: number;
+  draftSubject: string;
+  draftBody: string;
+  replyMarkup: TelegramInlineKeyboardMarkup;
+}
+
+export interface PipelineAnalyticsReport {
+  generated_at: string;
+  total_leads: number;
+  outreach_sent: number;
+  interested_count: number;
+  reply_rate_pct: number;
+  followups_sent: number;
+  objections_handled: number;
+  snoozed_count: number;
+  opt_out_count: number;
+  revisions_completed: number;
+  active_pipeline_inr: number;
+  collected_revenue_inr: number;
+  top_niche: string;
 }
 
 // ============================================================================
@@ -1357,6 +1418,7 @@ export interface DiscoveredProspect {
   lat: number | null;
   lon: number | null;
   googleMapsUrl: string;
+  leadScore?: number;
   source: 'openstreetmap' | 'rss_demand' | 'google_places';
   trustLevel: 'EXTERNAL_UNTRUSTED';
   skippedReason?: 'DUPLICATE_CRM' | 'HARD_OPT_OUT' | null;
@@ -1387,6 +1449,7 @@ export interface WebsiteAuditResult {
   fitScore: number;
   qualifiedForOwnerQueue: boolean;
   painPointHook: string;
+  structuredAudit?: StructuredWebsiteAudit;
   injectionsStripped: number;
   bytesRead: number;
   trustLevel: 'EXTERNAL_UNTRUSTED';

@@ -256,6 +256,14 @@ export async function syncGmailReplies(
       };
       await orchestrator.storage.upsertMemory(dedupEntry);
 
+      // Persist Gmail threadId onto deal if captured so threaded follow-ups & objection replies preserve thread continuity
+      if (msg.threadId && deal.gmailThreadId !== msg.threadId) {
+        await orchestrator.storage.upsertAgencyDeal({
+          ...deal,
+          gmailThreadId: msg.threadId,
+        });
+      }
+
       const previousStatus = deal.status;
       const replyRes = await handleClientReply(
         orchestrator,

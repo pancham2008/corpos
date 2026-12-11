@@ -85,11 +85,44 @@ export function buildGoogleMapsUrl(name: string, address: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
-function normalizeName(raw: string): string {
+const HIGH_VALUE_NICHE_RE =
+  /\b(?:dental|dentist|clinic|doctor|hospital|diagnostic|physio|salon|spa|beauty|gym|fitness|real[\s_-]*estate|property|coaching|academy|institute|tuition|architecture|interior|ca\s+firm|chartered|law\s+firm|restaurant|cafe|hotel)\b/i;
+
+const GENERIC_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'yahoo.com',
+  'yahoo.co.in',
+  'outlook.com',
+  'hotmail.com',
+  'icloud.com',
+  'proton.me',
+  'protonmail.com',
+  'live.com',
+  'rediffmail.com',
+  'example.com',
+  'example.org',
+  'example.net',
+]);
+
+const SIMPLE_EMAIL_RE = /^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]{2,}$/;
+
+export function normalizeBusinessName(raw: string): string {
   return String(raw || '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\b(?:pvt|private|ltd|limited|llp|inc|llc)\b/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function normalizeBusinessKey(name: string, city?: string | null): string {
+  const normName = normalizeBusinessName(name);
+  const normCity = normalizeBusinessName(city || '');
+  return normCity ? `${normName}::${normCity}` : normName;
+}
+
+function normalizeName(raw: string): string {
+  return normalizeBusinessName(raw);
 }
 
 function normalizePhoneDigits(raw: string | null | undefined): string {
@@ -98,11 +131,12 @@ function normalizePhoneDigits(raw: string | null | undefined): string {
   return digits.length >= 7 ? digits.slice(-10) : '';
 }
 
-function extractDomain(rawUrlOrEmail: string | null | undefined): string {
+export function extractWebsiteDomain(rawUrlOrEmail: string | null | undefined): string {
   const value = String(rawUrlOrEmail || '').trim().toLowerCase();
   if (!value) return '';
   if (value.includes('@') && !value.includes('://')) {
-    return value.split('@')[1]?.trim() || '';
+    const dom = value.split('@')[1]?.trim() || '';
+    return dom.replace(/^www\./, '');
   }
   try {
     const withScheme = /^https?:\/\//i.test(value) ? value : `https://${value}`;
@@ -112,8 +146,70 @@ function extractDomain(rawUrlOrEmail: string | null | undefined): string {
   }
 }
 
+function extractDomain(rawUrlOrEmail: string | null | undefined): string {
+  return extractWebsiteDomain(rawUrlOrEmail);
+}
+
+export interface LeadQualitySignals {
+  email?: string | null;
+  website?: string | null;
+  hasOutdatedWebsite?: boolean;
+  phone?: string | null;
+  address?: string | null;
+  lat?: number | null;
+  lon?: number | null;
+  niche?: string | null;
+  googleMapsUrl?: string | null;
+}
+
+/**
+ * Raghav (sales-prospector) deterministic 0–100 Lead Quality Scoring:
+ * - Valid email/contact: +25
+ * - Missing or outdated website (highest agency buying signal): +30
+ * - Local phone / address / OSM coordinates: +20
+ * - High-value agency niche (dental/clinic/salon/gym/real-estate/coaching/etc.): +15
+ * - Google Maps search URL attached: +10
+ */
+export function scoreLeadQuality(signals: LeadQualitySignals): number {
+  let score = 0;
+
+  const email = String(signals.email || '').trim();
+  if (email && SIMPLE_EMAIL_RE.test(email)) {
+    score += 25;
+  }
+
+  const website = String(signals.website || '').trim();
+  if (!website || signals.hasOutdatedWebsite) {
+    score += 30;
+  }
+
+  const hasPhone = Boolean(normalizePhoneDigits(signals.phone));
+  const hasAddress = Boolean(String(signals.address || '').trim().length >= 3);
+  const hasCoords =
+    typeof signals.lat === 'number' &&
+    Number.isFinite(signals.lat) &&
+    typeof signals.lon === 'number' &&
+    Number.isFinite(signals.lon);
+  if (hasPhone || hasAddress || hasCoords) {
+    score += 20;
+  }
+
+  if (HIGH_VALUE_NICHE_RE.test(String(signals.niche || ''))) {
+    score += 15;
+  }
+
+  const mapsUrl = String(signals.googleMapsUrl || '').trim();
+  if (/^https:\/\/(?:www\.)?google\.com\/maps\//i.test(mapsUrl)) {
+    score += 10;
+  }
+
+  return Math.max(0, Math.min(100, score));
+}
+
 function collectSuppressionSets(orchestrator: CorpOSOrchestrator | null): {
   existingNames: Set<string>;
+  existingNameCities: Set<string>;
+  existingEmails: Set<string>;
   existingDomains: Set<string>;
   optOutDomains: Set<string>;
   optOutEmails: Set<string>;
@@ -121,6 +217,8 @@ function collectSuppressionSets(orchestrator: CorpOSOrchestrator | null): {
   optOutNames: Set<string>;
 } {
   const existingNames = new Set<string>();
+  const existingNameCities = new Set<string>();
+  const existingEmails = new Set<string>();
   const existingDomains = new Set<string>();
   const optOutDomains = new Set<string>();
   const optOutEmails = new Set<string>();
@@ -130,6 +228,8 @@ function collectSuppressionSets(orchestrator: CorpOSOrchestrator | null): {
   if (!orchestrator) {
     return {
       existingNames,
+      existingNameCities,
+      existingEmails,
       existingDomains,
       optOutDomains,
       optOutEmails,
@@ -149,7 +249,8 @@ function collectSuppressionSets(orchestrator: CorpOSOrchestrator | null): {
     );
     const email = emailMatch ? emailMatch[1].toLowerCase() : '';
     const domain = extractDomain(email);
-    if (domain) existingDomains.add(domain);
+    if (email) existingEmails.add(email);
+    if (domain && !GENERIC_EMAIL_DOMAINS.has(domain)) existingDomains.add(domain);
 
     const phoneMatches = `${lead.notes} ${lead.draftOutreach}`.match(
       /(?:\+?\d[\d\s-]{7,16}\d)/g,
@@ -171,7 +272,14 @@ function collectSuppressionSets(orchestrator: CorpOSOrchestrator | null): {
     const email = String(deal.contactEmail || '').trim().toLowerCase();
     const domain = extractDomain(email);
     if (normName) existingNames.add(normName);
-    if (domain) existingDomains.add(domain);
+    if (deal.clientBrief?.address) {
+      const cityPart = deal.clientBrief.address.split(',').pop()?.trim();
+      if (normName && cityPart) {
+        existingNameCities.add(normalizeBusinessKey(deal.clientName, cityPart));
+      }
+    }
+    if (email) existingEmails.add(email);
+    if (domain && !GENERIC_EMAIL_DOMAINS.has(domain)) existingDomains.add(domain);
 
     if (deal.optedOut || deal.status === 'HARD_OPT_OUT') {
       if (normName) optOutNames.add(normName);
@@ -189,6 +297,8 @@ function collectSuppressionSets(orchestrator: CorpOSOrchestrator | null): {
 
   return {
     existingNames,
+    existingNameCities,
+    existingEmails,
     existingDomains,
     optOutDomains,
     optOutEmails,
@@ -231,10 +341,11 @@ function formatOsmAddress(tags: Record<string, string>, fallbackCity: string): s
   return parts.length > 0 ? parts.join(', ') : fallbackCity;
 }
 
-function filterAndDedupeProspects(
+export function filterAndDedupeProspects(
   orchestrator: CorpOSOrchestrator | null,
   rawCandidates: DiscoveredProspect[],
   limit: number,
+  city = '',
 ): {
   discovered: DiscoveredProspect[];
   skippedDuplicates: number;
@@ -242,14 +353,21 @@ function filterAndDedupeProspects(
 } {
   const sets = collectSuppressionSets(orchestrator);
   const seenNames = new Set<string>();
+  const seenNameCities = new Set<string>();
+  const seenEmails = new Set<string>();
+  const seenDomains = new Set<string>();
   const discovered: DiscoveredProspect[] = [];
   let skippedDuplicates = 0;
   let skippedOptOut = 0;
 
   for (const candidate of rawCandidates) {
     const normName = normalizeName(candidate.name);
-    const domain =
-      extractDomain(candidate.website) || extractDomain(candidate.email);
+    const nameCityKey = normalizeBusinessKey(candidate.name, city || candidate.address);
+    const websiteDomain = extractDomain(candidate.website);
+    const emailDomain = extractDomain(candidate.email);
+    const domain = websiteDomain || emailDomain;
+    const nonGenericDomain =
+      websiteDomain || (emailDomain && !GENERIC_EMAIL_DOMAINS.has(emailDomain) ? emailDomain : '');
     const email = String(candidate.email || '').trim().toLowerCase();
     const phoneDigits = normalizePhoneDigits(candidate.phone);
 
@@ -264,22 +382,43 @@ function filterAndDedupeProspects(
       continue;
     }
 
-    // 2. Deduplicate against existing CRM leads & current batch
+    // 2. Deduplicate against existing CRM leads, deals & current batch
     if (
       !normName ||
       seenNames.has(normName) ||
+      (nameCityKey && (seenNameCities.has(nameCityKey) || sets.existingNameCities.has(nameCityKey))) ||
       sets.existingNames.has(normName) ||
-      (domain && sets.existingDomains.has(domain))
+      (email && (seenEmails.has(email) || sets.existingEmails.has(email))) ||
+      (nonGenericDomain &&
+        (seenDomains.has(nonGenericDomain) || sets.existingDomains.has(nonGenericDomain)))
     ) {
       skippedDuplicates++;
       continue;
     }
 
     seenNames.add(normName);
-    discovered.push(candidate);
+    if (nameCityKey) seenNameCities.add(nameCityKey);
+    if (email) seenEmails.add(email);
+    if (nonGenericDomain) seenDomains.add(nonGenericDomain);
+
+    const leadScore = scoreLeadQuality({
+      email: candidate.email,
+      website: candidate.website,
+      phone: candidate.phone,
+      address: candidate.address,
+      lat: candidate.lat,
+      lon: candidate.lon,
+      niche: candidate.category,
+      googleMapsUrl: candidate.googleMapsUrl,
+    });
+    discovered.push({
+      ...candidate,
+      leadScore,
+    });
     if (discovered.length >= limit) break;
   }
 
+  discovered.sort((a, b) => (b.leadScore ?? 0) - (a.leadScore ?? 0));
   return { discovered, skippedDuplicates, skippedOptOut };
 }
 
@@ -432,6 +571,7 @@ export async function discoverProspectsFromMap(
     orchestrator,
     rawCandidates,
     limit,
+    city,
   );
 
   if (orchestrator) {
@@ -570,6 +710,7 @@ export async function scanPublicDemandFeed(
     orchestrator,
     rawCandidates,
     limit,
+    city,
   );
 
   if (orchestrator) {
