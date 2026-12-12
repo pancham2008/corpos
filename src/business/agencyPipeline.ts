@@ -1409,7 +1409,7 @@ export function draftIndianSmbObjectionReply(input: {
         `Hi ${firstName},`,
         '',
         `Totally understand — keeping budgets practical matters for every growing business like ${client}.`,
-        `Because we operate as a ${AGENCY_POSITIONING_TAGLINE}, our Founding Client pricing is already 90% below typical Pune/India agencies (${boutique.marketRefLabel} market reference).`,
+        `Because we operate as a ${AGENCY_POSITIONING_TAGLINE}, our Founding Client pricing is already 95% below typical Pune/India agencies (${boutique.marketRefLabel} market reference).`,
         '',
         `We offer two flexible ways to keep this completely risk-free:`,
         `1. ${boutique.serviceName} (₹${formatInr(boutique.standardQuoteInr)} Standard Quote — unlock our Same-Day Confirmation Discount to ₹${formatInr(sameDayFloor)}) or Starter ${starterLanding.serviceName} (₹${formatInr(starterLanding.standardQuoteInr)}): fast mobile website with 1-click WhatsApp booking (${FREE_HOSTING_DOMAIN_NOTE}).`,

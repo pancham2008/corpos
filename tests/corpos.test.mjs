@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.7.0 Automated Security & Architecture Test Suite (132 Tests)
+ * CorpOS v4.7.0 Automated Security & Architecture Test Suite (133 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -121,6 +121,7 @@ import {
 } from '../src/agency/clientOnboarding.ts';
 import { buildWorkPreviewClientEmail } from '../src/agency/deliverableGenerator.ts';
 import {
+  AGENCY_POSITIONING_TAGLINE,
   AGENCY_PRICING_CATALOG,
   evaluateNegotiationOffer,
   formatPricingRateCard,
@@ -131,11 +132,13 @@ import {
   prepareOutreachForLeadOrDeal,
 } from '../src/agency/omnichannelOutreach.ts';
 import {
+  buildMultiPageWebsiteWithWebStudio,
   buildWebsiteWithWebStudio,
   runAditiUxBlueprint,
   runDevanshRohanBuild,
   runExecutableHtmlQa,
   runMeeraCopyEngine,
+  slugifyServiceName,
 } from '../src/agency/web-studio.mjs';
 import {
   addSampleProject,
@@ -12718,22 +12721,27 @@ test('126. Meenakshi Free LLM Distiller (injected llmDistiller + mocked ModelGat
   }
 });
 
-test('127. Official 90%-Off Indian SMB Rate Card (all 7 services), Bargaining Engine (AUTO_APPROVED_DISCOUNT vs ASI09 REQUIRES_OWNER_APPROVAL), Ananya/Priya/UPI wiring, CLI `pricing` & Telegram `/pricing`', async () => {
+test('127. Official 95%-Off Indian SMB Rate Card (all 8 services), Bargaining Engine (AUTO_APPROVED_DISCOUNT vs ASI09 REQUIRES_OWNER_APPROVAL), Ananya/Priya/UPI wiring, CLI `pricing` & Telegram `/pricing`', async () => {
   const { dir, dbPath } = makeTempDbPath('t127-pricing-catalog');
   const storage = new SqliteStorageAdapter(dbPath);
   await storage.init();
 
   try {
-    // 1. Verify all 7 services exist with exact Standard Quote, Bargain Range, Hard Floor & Billing
-    assert.equal(AGENCY_PRICING_CATALOG.length, 7);
+    // 1. Verify all 8 services exist with exact 95%-Off Standard Quote, Bargain Range, Hard Floor & Billing
+    assert.equal(AGENCY_PRICING_CATALOG.length, 8);
+    assert.equal(
+      AGENCY_POSITIONING_TAGLINE,
+      '100% AI-Powered Agency — 95% Off Market Rates, Zero Office Overhead, Live Preview First',
+    );
     const expected = [
-      ['boutique_website', 3500, 500, 600, 2900, 'one_time', 2500],
-      ['website_redesign', 2500, 300, 500, 2000, 'one_time', undefined],
-      ['whatsapp_email_followup', 1800, 300, 500, 1300, 'one_time', undefined],
-      ['landing_page', 1500, 200, 300, 1200, 'one_time', undefined],
-      ['gmb_local_seo', 1200, 200, 300, 900, 'one_time', undefined],
-      ['monthly_care', 1000, 200, 200, 800, 'monthly', undefined],
-      ['audit_report', 500, 100, 200, 300, 'one_time', undefined],
+      ['multipage_website', 4500, 500, 1000, 3000, 'one_time', undefined],
+      ['boutique_website', 1750, 250, 500, 1250, 'one_time', undefined],
+      ['website_redesign', 1250, 250, 250, 1000, 'one_time', undefined],
+      ['whatsapp_email_followup', 900, 150, 150, 750, 'one_time', undefined],
+      ['landing_page', 750, 150, 150, 600, 'one_time', undefined],
+      ['gmb_local_seo', 600, 100, 100, 500, 'one_time', undefined],
+      ['monthly_care', 500, 100, 100, 400, 'monthly', undefined],
+      ['audit_report', 300, 50, 100, 200, 'one_time', undefined],
     ];
 
     for (const [id, std, bMin, bMax, floor, billing, emergency] of expected) {
@@ -12749,27 +12757,46 @@ test('127. Official 90%-Off Indian SMB Rate Card (all 7 services), Bargaining En
     assert.equal(getPricingService('audit_report')?.freeHookOnWebsiteDeal, true);
 
     // 2. Negotiation Engine: Standard Quote, Auto-Approved within Hard Floor, and Below-Floor ASI09 Escalation
-    const stdEval = evaluateNegotiationOffer('boutique_website', 3500, {
+    const mpStd = evaluateNegotiationOffer('multipage_website', 4500, {
+      clientName: 'Arogya Dental Pune',
+    });
+    assert.equal(mpStd.decision, 'STANDARD_QUOTE');
+    assert.equal(mpStd.approvedQuoteInr, 4500);
+    const mpAuto = evaluateNegotiationOffer('multipage_website', 3500, {
+      clientName: 'Arogya Dental Pune',
+    });
+    assert.equal(mpAuto.decision, 'AUTO_APPROVED_DISCOUNT');
+    assert.equal(mpAuto.approvedQuoteInr, 3500);
+    assert.equal(mpAuto.discountInr, 1000);
+    const mpBelow = evaluateNegotiationOffer('multipage_website', 2500, {
+      clientName: 'Arogya Dental Pune',
+      dealId: 'deal-mp-127',
+    });
+    assert.equal(mpBelow.decision, 'REQUIRES_OWNER_APPROVAL');
+    assert.equal(mpBelow.requiresOwnerApproval, true);
+    assert.equal(mpBelow.approvedQuoteInr, null);
+
+    const stdEval = evaluateNegotiationOffer('boutique_website', 1750, {
       clientName: 'Arogya Dental Pune',
     });
     assert.equal(stdEval.decision, 'STANDARD_QUOTE');
     assert.equal(stdEval.requiresOwnerApproval, false);
-    assert.equal(stdEval.approvedQuoteInr, 3500);
+    assert.equal(stdEval.approvedQuoteInr, 1750);
     assert.equal(/\bcheap\b/i.test(stdEval.counterOfferScript), false, 'Must NEVER use the word cheap');
-    assert.match(stdEval.counterOfferScript, /AI-automated agency pricing|AI-Powered Agency/i);
+    assert.match(stdEval.counterOfferScript, /95% Off Market Rates|AI-automated agency pricing/i);
 
-    const autoEval = evaluateNegotiationOffer('boutique_website', 2900, {
+    const autoEval = evaluateNegotiationOffer('boutique_website', 1250, {
       clientName: 'Arogya Dental Pune',
     });
     assert.equal(autoEval.decision, 'AUTO_APPROVED_DISCOUNT');
     assert.equal(autoEval.requiresOwnerApproval, false);
-    assert.equal(autoEval.approvedQuoteInr, 2900);
-    assert.equal(autoEval.discountInr, 600);
+    assert.equal(autoEval.approvedQuoteInr, 1250);
+    assert.equal(autoEval.discountInr, 500);
     assert.match(autoEval.ananyaScript, /Same-Day Confirmation Discount/i);
     assert.match(autoEval.priyaScript, /Same-Day Confirmation Discount/i);
     assert.equal(/\bcheap\b/i.test(autoEval.ananyaScript), false);
 
-    const belowFloor = evaluateNegotiationOffer('boutique_website', 2400, {
+    const belowFloor = evaluateNegotiationOffer('boutique_website', 1000, {
       clientName: 'Arogya Dental Pune',
       dealId: 'deal-price-127',
     });
@@ -12778,15 +12805,15 @@ test('127. Official 90%-Off Indian SMB Rate Card (all 7 services), Bargaining En
     assert.equal(belowFloor.approvedQuoteInr, null);
     assert.match(belowFloor.ownerApprovalCardText || '', /Below-Floor Discount Request/i);
     const belowBtns = belowFloor.ownerApprovalKeyboard?.inline_keyboard?.flat() || [];
-    assert.ok(belowBtns.some((b) => b.callback_data === 'price_approve:boutique_website:2400:deal-price-127'));
-    assert.ok(belowBtns.some((b) => b.callback_data === 'price_reject:boutique_website:2400:deal-price-127'));
+    assert.ok(belowBtns.some((b) => b.callback_data === 'price_approve:boutique_website:1000:deal-price-127'));
+    assert.ok(belowBtns.some((b) => b.callback_data === 'price_reject:boutique_website:1000:deal-price-127'));
 
     // 3. Priya quote reply & onboarding email + UPI invoice email include Free Hosting ₹0 note
     const priyaQuote = buildPriyaQuoteReply({
       firstName: 'Dr. Kulkarni',
       clientName: 'Arogya Dental Pune',
       serviceId: 'boutique_website',
-      requestedInr: 3000,
+      requestedInr: 1500,
     });
     assert.equal(priyaQuote.negotiation.decision, 'AUTO_APPROVED_DISCOUNT');
     assert.match(priyaQuote.body, /Same-Day Confirmation Discount/i);
@@ -12802,12 +12829,12 @@ test('127. Official 90%-Off Indian SMB Rate Card (all 7 services), Bargaining En
       firstName: 'Dr. Kulkarni',
       clientName: 'Arogya Dental Pune',
       niche: 'Dental Clinic',
-      scopeSummary: 'Boutique Business Website',
-      invoice: { invoiceId: 'inv-127', amountInr: 3500, dueDate: '2026-12-20' },
+      scopeSummary: 'Boutique Business Website (Single-Page)',
+      invoice: { invoiceId: 'inv-127', amountInr: 1750, dueDate: '2026-12-20' },
       previewFilename: 'arogya-preview.html',
       upiId: 'owner@upi',
       payeeName: 'Praduman',
-      paymentLink: 'upi://pay?pa=owner@upi&am=3500&cu=INR',
+      paymentLink: 'upi://pay?pa=owner@upi&am=1750&cu=INR',
     });
     assert.match(upiEmail.textBody, /Free hosting ₹0; custom \.in\/\.com domain at-actual if needed/i);
     assert.match(upiEmail.htmlBody, /Free hosting &#8377;0; custom \.in\/\.com domain at-actual if needed/i);
@@ -12835,7 +12862,7 @@ test('127. Official 90%-Off Indian SMB Rate Card (all 7 services), Bargaining En
         clientName: 'Arogya Dental Pune',
         contactName: 'Dr. Kulkarni',
         contactEmail: 'kulkarni@arogyadental.in',
-        amountInr: 3500,
+        amountInr: 1750,
       },
       { env: tgEnv, fetchImpl: mockTgFetch },
     );
@@ -12848,13 +12875,13 @@ test('127. Official 90%-Off Indian SMB Rate Card (all 7 services), Bargaining En
     const belowRes = await processClientReply(
       orch,
       disc.deal.dealId,
-      'Your quote is too expensive for our budget, can you do it for ₹2000?',
+      'Your quote is too expensive for our budget, can you do it for ₹900?',
       { env: tgEnv, fetchImpl: mockTgFetch },
     );
     assert.equal(belowRes.classification?.intent, 'OBJECTION_PRICE');
     assert.match(belowRes.ownerPrompt || '', /Below-Floor Discount Request/i);
     assert.ok(
-      belowRes.replyMarkup?.inline_keyboard?.flat().some((b) => b.callback_data?.startsWith('price_approve:boutique_website:2000:')),
+      belowRes.replyMarkup?.inline_keyboard?.flat().some((b) => b.callback_data?.startsWith('price_approve:boutique_website:900:')),
       'Below-floor objection must attach ASI09 price_approve inline button',
     );
 
@@ -12868,8 +12895,11 @@ test('127. Official 90%-Off Indian SMB Rate Card (all 7 services), Bargaining En
       { env: tgEnv, fetchImpl: mockTgFetch },
     );
     assert.equal(tgPricing.accepted, true);
-    assert.match(tgPricing.replyText, /Boutique Business Website/);
-    assert.match(tgPricing.replyText, /₹3,500/);
+    assert.match(tgPricing.replyText, /95%-Off/);
+    assert.match(tgPricing.replyText, /Multi-Page Business Website \(10–15 Pages\)/);
+    assert.match(tgPricing.replyText, /₹4,500/);
+    assert.match(tgPricing.replyText, /Boutique Business Website \(Single-Page\)/);
+    assert.match(tgPricing.replyText, /₹1,750/);
     assert.match(tgPricing.replyText, /Free hosting ₹0/);
 
     // CLI `node cli.mjs pricing`
@@ -13327,6 +13357,167 @@ test('132. Kavya Website Auditor enforces 4-tier SEO Impact/Evidence/Fix finding
   assert.equal(staticRes.structuredAudit.schema_status, 'STATIC_JSONLD_DETECTED');
   assert.match(staticRes.structuredAudit.schema_note || '', /Static JSON-LD/i);
   assert.equal((staticRes.structuredAudit.seo_findings || []).length, 0, 'Well-formed static HTML should have zero static SEO findings');
+});
+
+test('133. Web Studio Multi-Page Builder (10–15 interlinked pages), Title-Case niche + city_address polish, Zoya 100/100 QA, and CLI `studio build-multipage`', async () => {
+  const { dir, dbPath } = makeTempDbPath('t133-multipage-studio');
+  const outDir = path.join(dir, 'arogya-multipage');
+
+  try {
+    // 1. Single-page polish check: lowercase niche -> Title Case & city_address alias renders in Hero Card & Contact
+    const single = buildWebsiteWithWebStudio({
+      deal: {
+        dealId: 'deal-single-133',
+        clientName: 'Arogya Smile Studio',
+        niche: 'dental clinic',
+        revisionCount: 0,
+      },
+      clientBrief: {
+        business_name: 'Arogya Smile Studio',
+        owner_name: 'Dr. Amit Kulkarni',
+        owner_qualification: 'BDS, MDS',
+        city_address: 'Shop 12, FC Road, Shivajinagar, Pune',
+        whatsapp_number: '9822012345',
+        services: ['Painless Root Canal (₹3500)', 'Dental Implants (₹18000)'],
+      },
+      mode: 'final',
+    });
+    assert.equal(single.qa.passed, true, `Single-page QA defects: ${JSON.stringify(single.qa.defects)}`);
+    assert.equal(single.qa.score, 100);
+    assert.match(single.html, /<title>Arogya Smile Studio \| Dental Clinic<\/title>/);
+    assert.match(single.html, /class="eyebrow">Dental Clinic/i);
+    assert.match(single.html, /Dental Clinic serving Shivajinagar, Pune/);
+    assert.match(single.html, /Shop 12, FC Road, Shivajinagar, Pune/);
+
+    // 2. Multi-page builder (8 core pages + 5 per-service pages = 13 pages, inside 10–15)
+    const services = [
+      'Painless Root Canal (₹3500)',
+      'Dental Implants (₹18000)',
+      'Teeth Whitening (₹4000)',
+      'Clear Aligners',
+      'Kids Dentistry',
+    ];
+    const multi = buildMultiPageWebsiteWithWebStudio({
+      deal: {
+        dealId: 'deal-multi-133',
+        clientName: 'Arogya Smile Studio',
+        niche: 'dental clinic',
+        revisionCount: 0,
+      },
+      clientBrief: {
+        business_name: 'Arogya Smile Studio',
+        owner_name: 'Dr. Amit Kulkarni',
+        owner_qualification: 'BDS, MDS',
+        city_address: 'Shop 12, FC Road, Shivajinagar, Pune',
+        whatsapp_number: '9822012345',
+        services,
+      },
+      mode: 'final',
+    });
+
+    assert.equal(multi.pageCount, 13, 'Expected 8 core + 5 service pages = 13 pages');
+    assert.ok(multi.pageCount >= 10 && multi.pageCount <= 15);
+    assert.equal(multi.manifest.length, multi.pageCount);
+
+    const expectedCore = [
+      'index.html',
+      'about.html',
+      'services.html',
+      'pricing.html',
+      'gallery.html',
+      'reviews.html',
+      'faq.html',
+      'contact.html',
+    ];
+    for (const coreFile of expectedCore) {
+      assert.ok(multi.pages[coreFile], `Missing core page: ${coreFile}`);
+    }
+    const expectedServiceFiles = [
+      'service-painless-root-canal.html',
+      'service-dental-implants.html',
+      'service-teeth-whitening.html',
+      'service-clear-aligners.html',
+      'service-kids-dentistry.html',
+    ];
+    for (const svcFile of expectedServiceFiles) {
+      assert.ok(multi.pages[svcFile], `Missing service detail page: ${svcFile}`);
+      assert.match(multi.pages[svcFile], /aria-current="page"/, `${svcFile} should highlight active nav`);
+      assert.match(multi.pages[svcFile], /https:\/\/wa\.me\/919822012345/, `${svcFile} should include WhatsApp CTA`);
+    }
+    assert.equal(slugifyServiceName('Painless Root Canal'), 'painless-root-canal');
+
+    // Verify Niche Title-Case & city_address in Home + Contact
+    assert.match(multi.pages['index.html'], /<title>Arogya Smile Studio \| Dental Clinic<\/title>/);
+    assert.match(multi.pages['index.html'], /class="eyebrow">Dental Clinic/i);
+    assert.match(multi.pages['index.html'], /Shop 12, FC Road, Shivajinagar, Pune/);
+    assert.match(multi.pages['contact.html'], /Shop 12, FC Road, Shivajinagar, Pune/);
+    assert.match(multi.pages['index.html'], /Fraunces/);
+    assert.match(multi.pages['index.html'], /Plus Jakarta Sans/);
+
+    // Verify ZERO broken internal `.html` links across all generated pages
+    const pageSet = new Set(multi.manifest);
+    const hrefRe = /href=["']([^"'#?]+\.html)(?:[#?][^"']*)?["']/gi;
+    let totalInternalLinksChecked = 0;
+    for (const [filename, html] of Object.entries(multi.pages)) {
+      let m;
+      hrefRe.lastIndex = 0;
+      while ((m = hrefRe.exec(html)) !== null) {
+        const target = m[1].replace(/^\.\//, '');
+        if (!/^https?:\/\//i.test(target)) {
+          totalInternalLinksChecked += 1;
+          assert.ok(pageSet.has(target), `Broken internal link in ${filename} -> ${target}`);
+        }
+      }
+    }
+    assert.ok(totalInternalLinksChecked >= 100, 'Expected rich interlinking across all generated pages');
+
+    // Verify Zoya QA passes 100/100
+    assert.equal(multi.qa.passed, true, `Multi-page QA defects: ${JSON.stringify(multi.qa.defects)}`);
+    assert.equal(multi.qa.score, 100);
+    assert.equal(multi.qa.brokenInternalLinks.length, 0);
+
+    // 3. CLI `node cli.mjs studio build-multipage` writes all pages cleanly to `--out`
+    const captured = [];
+    const origLog = console.log;
+    console.log = (...args) => captured.push(args.join(' '));
+    try {
+      await runCli(
+        [
+          'studio',
+          'build-multipage',
+          '--company',
+          'Arogya Smile Studio',
+          '--niche',
+          'dental clinic',
+          '--owner',
+          'Dr. Amit Kulkarni',
+          '--qual',
+          'BDS, MDS',
+          '--city',
+          'Kothrud, Pune',
+          '--whatsapp',
+          '9822012345',
+          '--out',
+          outDir,
+        ],
+        { dbPath, env: {} },
+      );
+    } finally {
+      console.log = origLog;
+    }
+    const cliOut = captured.join('\n');
+    assert.match(cliOut, /CorpOS Web Studio Multi-Page Build Complete/);
+    assert.match(cliOut, /Arogya Smile Studio \(Dental Clinic\)/);
+    assert.match(cliOut, /Zoya QA:\s+100\/100 \(PASSED\)/);
+
+    const writtenFiles = fs.readdirSync(outDir).filter((f) => f.endsWith('.html'));
+    assert.ok(writtenFiles.length >= 10 && writtenFiles.length <= 15, `Expected 10-15 written HTML files, got ${writtenFiles.length}`);
+    assert.ok(writtenFiles.includes('index.html'));
+    assert.ok(writtenFiles.includes('contact.html'));
+    assert.ok(writtenFiles.some((f) => f.startsWith('service-')));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 

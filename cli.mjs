@@ -37,6 +37,7 @@
  *   corpos bench
  */
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -103,6 +104,10 @@ import {
   getPricingService,
 } from './src/core/pricingCatalog.ts';
 import { prepareOutreachForLeadOrDeal } from './src/agency/omnichannelOutreach.ts';
+import {
+  buildMultiPageWebsiteWithWebStudio,
+  slugifyServiceName,
+} from './src/agency/web-studio.mjs';
 import {
   approveSopUpgrade,
   listSopUpgradeProposals,
@@ -1922,6 +1927,79 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       console.log(
         `Channel: ${outRes.plan.primary_channel} | Target: ${outRes.targetType}:${outRes.targetId} | Telegram Sent: ${outRes.telegramSent}`,
       );
+      return;
+    }
+
+    if (cmd === 'studio') {
+      const sub = (positionalArgs[0] || '').toLowerCase();
+      if (sub !== 'build-multipage') {
+        throw new Error(
+          'Usage: node cli.mjs studio build-multipage --company "<name>" --niche "<niche>" [--owner "<name>"] [--qual "<qual>"] [--city "<city>"] [--whatsapp "<phone>"] [--services "<s1,s2,...>"] [--out "<dir>"]',
+        );
+      }
+      let rest = positionalArgs.slice(1);
+      const takeFlag = (flag) => {
+        const parsed = extractFlagValue(rest, flag);
+        rest = parsed.remaining;
+        return parsed.value;
+      };
+      const company = (takeFlag('--company') || '').trim();
+      const niche = (takeFlag('--niche') || '').trim();
+      const owner = (takeFlag('--owner') || '').trim() || null;
+      const qual = (takeFlag('--qual') || '').trim() || null;
+      const city = (takeFlag('--city') || '').trim() || null;
+      const whatsapp = (takeFlag('--whatsapp') || '').trim() || null;
+      const servicesRaw = (takeFlag('--services') || '').trim();
+      const outFlag = (takeFlag('--out') || '').trim();
+
+      if (!company || !niche) {
+        throw new Error(
+          'Usage: node cli.mjs studio build-multipage --company "<name>" --niche "<niche>" [--owner "<name>"] [--qual "<qual>"] [--city "<city>"] [--whatsapp "<phone>"] [--out "<dir>"]',
+        );
+      }
+
+      const services = servicesRaw
+        ? servicesRaw
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+      const companySlug = slugifyServiceName(company);
+      const outDir = path.resolve(outFlag || path.join('output', `${companySlug}-multipage`));
+
+      const result = buildMultiPageWebsiteWithWebStudio({
+        deal: {
+          dealId: `studio-${companySlug}`,
+          clientName: company,
+          niche,
+          revisionCount: 0,
+        },
+        clientBrief: {
+          business_name: company,
+          owner_name: owner,
+          owner_qualification: qual,
+          city_address: city,
+          whatsapp_number: whatsapp,
+          services,
+        },
+        mode: 'final',
+      });
+
+      fs.mkdirSync(outDir, { recursive: true });
+      for (const [filename, html] of Object.entries(result.pages)) {
+        fs.writeFileSync(path.join(outDir, filename), html, 'utf8');
+      }
+
+      console.log(`=== CorpOS Web Studio Multi-Page Build Complete ===`);
+      console.log(`Business:     ${result.copySpec.businessName} (${result.copySpec.niche})`);
+      console.log(`Output Dir:   ${outDir}`);
+      console.log(`Pages Built:  ${result.pageCount} (${result.manifest.join(', ')})`);
+      console.log(
+        `Zoya QA:      ${result.qa.score}/100 (${result.qa.passed ? 'PASSED' : `FAILED: ${result.qa.defects.join(', ')}`})`,
+      );
+      if (!result.qa.passed) {
+        process.exitCode = 1;
+      }
       return;
     }
 

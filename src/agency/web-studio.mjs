@@ -165,7 +165,14 @@ function sanitizeStudioNiche(raw) {
   s = s.replace(STUDIO_CLI_FLAG_STRIP_RE, ' ');
   s = s.replace(STUDIO_TRAILING_LABEL_CUT_RE, '');
   s = s.replace(/\s+/g, ' ').trim();
-  return s || 'Local Business Services';
+  return s ? toTitlePhrase(s) : 'Local Business Services';
+}
+
+function resolveBriefAddress(clientBrief) {
+  if (!clientBrief || typeof clientBrief !== 'object') return null;
+  const raw = clientBrief.address || clientBrief.city_address || clientBrief.location || '';
+  const cleaned = sanitizeStudioField(raw, 180);
+  return cleaned || null;
 }
 
 function isCleanStudioServiceTitle(raw, ownerName = null) {
@@ -195,6 +202,7 @@ function sanitizeBriefForStudio(clientBrief) {
   const ownerQualification = clientBrief.owner_qualification
     ? sanitizeStudioField(clientBrief.owner_qualification, 80)
     : null;
+  const resolvedAddress = resolveBriefAddress(clientBrief);
   return {
     ...clientBrief,
     business_name: clientBrief.business_name ? sanitizeStudioField(clientBrief.business_name, 100) : '',
@@ -203,7 +211,8 @@ function sanitizeBriefForStudio(clientBrief) {
     business_timings: clientBrief.business_timings
       ? sanitizeStudioField(clientBrief.business_timings, 120)
       : null,
-    address: clientBrief.address ? sanitizeStudioField(clientBrief.address, 180) : null,
+    address: resolvedAddress,
+    ...(clientBrief.city_address !== undefined ? { city_address: resolvedAddress } : {}),
     brand_colors: clientBrief.brand_colors
       ? sanitizeStudioField(clientBrief.brand_colors, 60)
       : null,
@@ -635,7 +644,7 @@ function applyDynamicColorOverrides(basePalette, sources) {
  */
 export function runAditiUxBlueprint({ deal, clientBrief = null, revisionNotes = [], dealEvents = [] }) {
   const businessName = sanitizeClientCopy(clientBrief?.business_name || deal?.clientName || 'Your Business');
-  const niche = sanitizeClientCopy(deal?.niche || 'Local Business Services');
+  const niche = sanitizeStudioNiche(deal?.niche || 'Local Business Services');
   const industryKey = detectIndustryKey(niche, businessName);
   const basePalette = INDUSTRY_PALETTES[industryKey] || INDUSTRY_PALETTES.default;
   const typography = INDUSTRY_TYPOGRAPHY[industryKey] || INDUSTRY_TYPOGRAPHY.default;
@@ -1318,14 +1327,14 @@ function buildVisitJourney({ industryKey, businessName, timings }) {
  * and `revisionNotes` — including clean INR price badges, locality context, non-hallucinated
  * `leaderProfile`, and a 3-step `visitJourney` with ZERO raw email or placeholder leakage.
  */
-export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [], uxSpec }) {
+export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [], uxSpec, maxServices = 6 }) {
   const safeDeal = sanitizeDealForStudio(deal);
   const safeBrief = sanitizeBriefForStudio(clientBrief);
   const businessName = sanitizeStudioField(safeBrief?.business_name || safeDeal?.clientName || 'Your Business', 100) || 'Your Business';
   const niche = sanitizeStudioNiche(safeDeal?.niche || 'Local Business Services');
   const industryKey = uxSpec?.industryKey || detectIndustryKey(niche, businessName);
   const timings = sanitizeStudioField(safeBrief?.business_timings || '', 120);
-  const address = sanitizeStudioField(safeBrief?.address || '', 180);
+  const address = resolveBriefAddress(safeBrief) || '';
   const locality = extractCleanLocality(address);
   const ownerName = sanitizeStudioField(safeBrief?.owner_name || '', 80);
   const ownerQual = sanitizeStudioField(safeBrief?.owner_qualification || '', 80);
@@ -1348,8 +1357,9 @@ export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [
 
   const services = [];
   const usedTitles = new Set();
+  const effectiveMaxServices = Math.max(5, Number(maxServices) || 6);
 
-  for (let i = 0; i < mergedServiceRaw.length && services.length < 6; i += 1) {
+  for (let i = 0; i < mergedServiceRaw.length && services.length < effectiveMaxServices; i += 1) {
     const parsed = parseServiceTitleAndPrice(mergedServiceRaw[i]);
     if (!parsed.title || !isCleanStudioServiceTitle(parsed.title, ownerName)) continue;
     const key = parsed.title.toLowerCase();
@@ -1747,7 +1757,7 @@ export function runDevanshRohanBuild({
   const timings =
     sanitizeStudioField(clientBrief?.business_timings || '', 120) ||
     'Mon–Sat, 10:00 AM – 8:00 PM';
-  const address = sanitizeStudioField(clientBrief?.address || '', 180);
+  const address = resolveBriefAddress(clientBrief) || '';
   const locality = sanitizeStudioField(copySpec.locality || '', 90);
   const rawMapsUrl =
     clientBrief?.google_maps_url && /^https?:\/\//i.test(String(clientBrief.google_maps_url))
@@ -4112,4 +4122,1901 @@ export function buildWebsiteWithWebStudio({
 
 function effectiveWaDigitsSafe(phone) {
   return normalizePhoneDigits(phone);
+}
+
+/**
+ * Generates a clean URL-safe filename slug for a service detail page.
+ * @param {string} title
+ * @returns {string}
+ */
+export function slugifyServiceName(title) {
+  const slug = String(title || '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return slug || 'service';
+}
+
+const MULTIPAGE_CORE_NAV = [
+  { href: 'index.html', label: 'Home' },
+  { href: 'about.html', label: 'About' },
+  { href: 'services.html', label: 'Services' },
+  { href: 'pricing.html', label: 'Pricing' },
+  { href: 'gallery.html', label: 'Gallery' },
+  { href: 'reviews.html', label: 'Reviews' },
+  { href: 'faq.html', label: 'FAQ' },
+  { href: 'contact.html', label: 'Contact' },
+];
+
+function buildMultiPageCss({ palette, typography, isPreview }) {
+  const previewCss = isPreview
+    ? `
+    .preview-banner {
+      background: #FEF3C7;
+      color: #92400E;
+      border-bottom: 1px solid #F59E0B;
+      text-align: center;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 10px 16px;
+      position: relative;
+      z-index: 60;
+    }
+    .preview-watermark {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 40;
+      overflow: hidden;
+      opacity: 0.04;
+      display: grid;
+      place-items: center;
+    }
+    .preview-watermark span {
+      font-size: clamp(38px, 7vw, 76px);
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--ink);
+      transform: rotate(-24deg);
+      white-space: nowrap;
+      user-select: none;
+    }`
+    : '';
+
+  return `
+    :root {
+      --bg: ${palette.bg};
+      --surface: ${palette.surface};
+      --surface-elevated: ${palette.surfaceElevated || palette.surface};
+      --surface-tinted: ${palette.surfaceTinted || palette.surfaceAlt};
+      --surface-alt: ${palette.surfaceAlt};
+      --primary: ${palette.primary};
+      --primary-dark: ${palette.primaryDark};
+      --soft: ${palette.soft};
+      --ink: ${palette.ink};
+      --muted: ${palette.muted};
+      --accent: ${palette.accent};
+      --border: ${palette.border};
+      --hairline: ${palette.hairline || palette.border};
+      --header-bg: ${palette.headerBg || palette.surface};
+      --hero-mesh: ${palette.heroMesh || palette.heroGradient};
+      --wa: #16A34A;
+      --wa-dark: #15803D;
+      --radius: 16px;
+      --radius-lg: 22px;
+      --shadow: ${palette.cardShadow || '0 10px 28px -18px rgba(15, 23, 42, 0.2)'};
+      --shadow-hover: ${palette.cardShadowHover || '0 22px 42px -22px rgba(15, 23, 42, 0.28)'};
+      --font-heading: ${typography.headingFont};
+      --font-body: ${typography.bodyFont};
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: var(--font-body);
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      overflow-x: hidden;
+      overflow-x: clip;
+    }
+    a { color: inherit; }
+    button { font-family: inherit; cursor: pointer; }
+    .container { max-width: 1160px; margin: 0 auto; padding: 0 24px; }${previewCss}
+    .js-reveal .reveal {
+      opacity: 0;
+      transform: translateY(16px);
+      transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1), transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .js-reveal .reveal.is-visible { opacity: 1; transform: translateY(0); }
+
+    /* Sticky Frosted Header */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: var(--header-bg);
+      border-bottom: 1px solid var(--hairline);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .header-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 74px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      font-family: var(--font-heading);
+      font-weight: 700;
+      font-size: 19px;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+      flex-shrink: 0;
+    }
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+      color: #FFFFFF;
+      display: grid;
+      place-items: center;
+      font-family: var(--font-body);
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      flex-shrink: 0;
+      box-shadow: 0 6px 16px -8px rgba(15, 23, 42, 0.45);
+    }
+    .desktop-nav {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+    .desktop-nav a {
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--muted);
+      padding: 6px 10px;
+      border-radius: 8px;
+      transition: color 0.16s ease, background 0.16s ease;
+    }
+    .desktop-nav a:hover { color: var(--primary); background: var(--surface-tinted); }
+    .desktop-nav a.is-active {
+      color: var(--primary);
+      background: var(--surface-tinted);
+      font-weight: 700;
+    }
+    .header-actions { display: flex; align-items: center; gap: 10px; }
+    .nav-toggle {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 44px;
+      height: 44px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+    }
+    .mobile-nav {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      padding: 12px 24px 20px;
+      background: var(--surface);
+      border-top: 1px solid var(--hairline);
+    }
+    .mobile-nav.is-open { display: flex; }
+    .mobile-nav a {
+      text-decoration: none;
+      font-size: 15px;
+      font-weight: 600;
+      padding: 11px 12px;
+      border-radius: 10px;
+      color: var(--ink);
+    }
+    .mobile-nav a.is-active,
+    .mobile-nav a:hover { background: var(--surface-tinted); color: var(--primary); }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 46px;
+      padding: 12px 22px;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 14.5px;
+      text-decoration: none;
+      border: 1px solid transparent;
+      transition: background 0.18s ease, transform 0.18s ease, border-color 0.18s ease;
+    }
+    .btn:active { transform: translateY(1px); }
+    .btn-primary { background: var(--primary); color: #FFFFFF; box-shadow: 0 10px 22px -12px rgba(15, 23, 42, 0.45); }
+    .btn-primary:hover { background: var(--primary-dark); transform: translateY(-1px); }
+    .btn-wa { background: var(--wa); color: #FFFFFF; box-shadow: 0 10px 22px -12px rgba(22, 163, 74, 0.65); }
+    .btn-wa:hover { background: var(--wa-dark); transform: translateY(-1px); }
+    .btn-outline { background: var(--surface); color: var(--ink); border-color: var(--border); }
+    .btn-outline:hover { border-color: var(--primary); color: var(--primary); }
+
+    /* Hero & Subpage Hero */
+    .hero {
+      padding: 72px 0 68px;
+      background: ${palette.heroMesh || palette.heroGradient}, ${palette.heroGradient};
+      border-bottom: 1px solid var(--hairline);
+    }
+    .page-hero {
+      padding: 54px 0 48px;
+      background: ${palette.heroMesh || palette.heroGradient}, ${palette.heroGradient};
+      border-bottom: 1px solid var(--hairline);
+    }
+    .breadcrumb {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+    .breadcrumb a { text-decoration: none; color: var(--primary); }
+    .breadcrumb a:hover { text-decoration: underline; }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.28fr) minmax(0, 0.88fr);
+      gap: 42px;
+      align-items: center;
+    }
+    .hero-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 18px; }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 6px 13px;
+      border-radius: 999px;
+      box-shadow: var(--shadow);
+    }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wa); }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--primary);
+      background: var(--surface-tinted);
+      border: 1px solid var(--border);
+      padding: 6px 13px;
+      border-radius: 999px;
+    }
+    .hero h1, .page-hero h1 {
+      font-family: var(--font-heading);
+      font-size: clamp(32px, 4.6vw, 52px);
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+      margin-bottom: 16px;
+      color: var(--ink);
+    }
+    .hero-sub { font-size: 17px; color: var(--muted); max-width: 640px; margin-bottom: 24px; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 28px; }
+    .trust-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      padding-top: 22px;
+      border-top: 1px solid var(--hairline);
+    }
+    .trust-stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+    }
+    .trust-value { font-family: var(--font-heading); font-size: 21px; font-weight: 700; color: var(--primary); }
+    .trust-label { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+    .hero-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 26px;
+      box-shadow: var(--shadow);
+    }
+    .hero-card-head { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+    .hero-card-badge { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--primary); }
+    .hero-card h2 { font-family: var(--font-heading); font-size: 20px; line-height: 1.25; margin-top: 2px; }
+    .hero-meta-list { list-style: none; display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; }
+    .hero-meta-list li { padding: 11px 14px; background: var(--surface-tinted); border: 1px solid var(--border); border-radius: 12px; }
+    .hero-meta-list strong { display: block; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 3px; }
+    .hero-meta-list span { font-size: 14px; font-weight: 600; color: var(--ink); }
+
+    /* Sections */
+    .section { padding: 72px 0; }
+    .section-tinted { background: var(--surface-tinted); border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
+    .section-alt { background: var(--surface-alt); border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
+    .section-head-row { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 34px; }
+    .section-head { max-width: 680px; margin-bottom: 32px; }
+    .section-head-row .section-head { margin-bottom: 0; }
+    .section-kicker { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--primary); margin-bottom: 8px; }
+    .section-title { font-family: var(--font-heading); font-size: clamp(26px, 3.2vw, 38px); line-height: 1.18; letter-spacing: -0.02em; margin-bottom: 10px; }
+    .section-sub { font-size: 16px; color: var(--muted); }
+
+    /* Services Bento */
+    .service-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+    .filter-pill {
+      padding: 8px 15px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .filter-pill.is-active { background: var(--primary); color: #FFFFFF; border-color: var(--primary); }
+    .services-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+    .service-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow);
+      transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+    }
+    .service-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-hover); border-color: var(--primary); }
+    .service-card.is-hidden { display: none; }
+    .service-card--featured {
+      grid-column: span 2;
+      background: linear-gradient(145deg, var(--surface) 0%, var(--surface-tinted) 100%);
+      border-color: var(--primary);
+    }
+    .service-card-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .service-icon { width: 44px; height: 44px; border-radius: 12px; background: var(--surface-tinted); color: var(--primary); display: grid; place-items: center; border: 1px solid var(--border); }
+    .service-icon--featured { background: var(--primary); color: #FFFFFF; border-color: var(--primary); }
+    .service-badges { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+    .service-tag { font-size: 11.5px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--surface-tinted); color: var(--primary); border: 1px solid var(--border); }
+    .price-pill { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--primary); color: #FFFFFF; }
+    .service-card h3 { font-family: var(--font-heading); font-size: 20px; margin-bottom: 10px; }
+    .service-card p { font-size: 14.5px; color: var(--muted); flex: 1; }
+    .featured-ticks { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+    .featured-ticks li { display: flex; align-items: flex-start; gap: 7px; font-size: 13.5px; font-weight: 500; color: var(--ink); }
+    .featured-ticks svg { color: var(--primary); flex-shrink: 0; margin-top: 3px; }
+    .service-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--hairline); }
+    .service-detail-link { font-size: 13.5px; font-weight: 700; color: var(--primary); text-decoration: none; }
+    .service-detail-link:hover { text-decoration: underline; }
+    .btn-book-service {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-tinted);
+      color: var(--primary);
+      font-size: 13px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .btn-book-service--primary { background: var(--primary); color: #FFFFFF; border-color: var(--primary); }
+
+    /* Leader & Journey & Pillars */
+    .leader-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 36px;
+      display: grid;
+      grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
+      gap: 32px;
+      align-items: center;
+      box-shadow: var(--shadow);
+    }
+    .leader-portrait {
+      text-align: center;
+      background: var(--surface-tinted);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 26px 18px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .leader-monogram {
+      width: 82px;
+      height: 82px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+      color: #FFFFFF;
+      display: grid;
+      place-items: center;
+      font-family: var(--font-heading);
+      font-size: 28px;
+      font-weight: 700;
+    }
+    .leader-cred-pill { font-size: 12px; font-weight: 700; padding: 5px 12px; border-radius: 999px; background: var(--surface); color: var(--primary); border: 1px solid var(--border); }
+    .leader-qual { font-size: 15px; font-weight: 600; color: var(--primary); margin-bottom: 12px; }
+    .leader-quote { font-size: 16.5px; color: var(--ink); line-height: 1.7; margin-bottom: 18px; }
+    .promise-list { display: flex; flex-wrap: wrap; gap: 10px; }
+    .promise-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: 10px; background: var(--surface-tinted); color: var(--ink); border: 1px solid var(--border); }
+    .promise-badge svg { color: var(--primary); }
+    .journey-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+    .journey-step { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; box-shadow: var(--shadow); }
+    .journey-num { font-family: var(--font-heading); font-size: 32px; font-weight: 700; color: var(--primary); margin-bottom: 10px; }
+    .journey-step h3 { font-family: var(--font-heading); font-size: 19px; margin-bottom: 8px; }
+    .journey-step p { font-size: 14.5px; color: var(--muted); }
+    .about-grid, .booking-grid, .service-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 32px; align-items: start; }
+    .pillars-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .pillar-card { display: flex; gap: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px; box-shadow: var(--shadow); }
+    .pillar-check { width: 32px; height: 32px; border-radius: 10px; background: var(--surface-tinted); color: var(--primary); display: grid; place-items: center; flex-shrink: 0; }
+    .pillar-card h3 { font-size: 15.5px; margin-bottom: 4px; }
+    .pillar-card p { font-size: 13.5px; color: var(--muted); }
+
+    /* Pricing, Gallery, Testimonials, FAQ, Booking */
+    .pricing-table-grid, .gallery-grid, .testimonials-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+    .pricing-card, .gallery-card, .testimonial-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .gallery-visual {
+      height: 160px;
+      border-radius: 12px;
+      background: var(--surface-tinted);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      color: var(--primary);
+    }
+    .stars { display: inline-flex; gap: 3px; color: var(--accent); }
+    .testimonial-card blockquote { font-size: 15px; color: var(--ink); flex: 1; }
+    .testimonial-author { display: flex; align-items: center; gap: 10px; padding-top: 10px; border-top: 1px solid var(--hairline); }
+    .author-avatar { width: 38px; height: 38px; border-radius: 50%; background: var(--primary); color: #FFFFFF; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+    .author-name { font-weight: 700; font-size: 14px; }
+    .author-meta { font-size: 12.5px; color: var(--muted); }
+    .faq-list { display: flex; flex-direction: column; gap: 12px; max-width: 820px; }
+    .faq-item { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); }
+    .faq-trigger {
+      width: 100%;
+      padding: 18px 20px;
+      background: transparent;
+      border: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      text-align: left;
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .faq-panel { padding: 0 20px 18px; color: var(--muted); font-size: 14.5px; }
+    .info-panel, .form-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 28px; box-shadow: var(--shadow); }
+    .info-list { display: flex; flex-direction: column; gap: 14px; margin-top: 18px; }
+    .info-row { padding: 14px 16px; background: var(--surface-tinted); border: 1px solid var(--border); border-radius: 12px; }
+    .info-row-label { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .info-row-val { font-size: 15px; font-weight: 600; color: var(--ink); margin-top: 3px; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field-full { grid-column: 1 / -1; }
+    .field label { font-size: 13px; font-weight: 600; color: var(--ink); }
+    .field input, .field select, .field textarea {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 14.5px;
+    }
+    .field textarea { min-height: 88px; resize: vertical; }
+    .booking-feedback { display: none; margin-top: 14px; padding: 12px 14px; border-radius: 10px; font-size: 14px; }
+    .booking-feedback.is-visible { display: block; }
+    .booking-feedback.is-success { background: #DCFCE7; color: #166534; border: 1px solid #86EFAC; }
+    .booking-feedback.is-error { background: #FEE2E2; color: #991B1B; border: 1px solid #FCA5A5; }
+
+    /* Footer & Sticky Action Bar */
+    .site-footer { padding: 54px 0 36px; background: var(--surface); border-top: 1px solid var(--hairline); color: var(--muted); }
+    .footer-columns { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 0.9fr) minmax(0, 1fr); gap: 28px; padding-bottom: 30px; border-bottom: 1px solid var(--hairline); }
+    .footer-col-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink); margin-bottom: 12px; }
+    .footer-links { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+    .footer-links a { text-decoration: none; font-weight: 500; }
+    .footer-links a:hover { color: var(--primary); }
+    .footer-bottom { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 20px; font-size: 13px; }
+    .floating-wa {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 45;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--wa);
+      color: #FFFFFF;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 14px;
+      padding: 12px 18px;
+      border-radius: 999px;
+      box-shadow: 0 12px 28px rgba(22, 163, 74, 0.36);
+    }
+    .mobile-sticky-bar {
+      display: none;
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 55;
+      background: var(--header-bg);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-top: 1px solid var(--border);
+      padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .sticky-action {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 44px;
+      border-radius: 11px;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 700;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+    }
+    .sticky-action--wa { background: var(--wa); border-color: var(--wa); color: #FFFFFF; }
+    .sticky-action--primary { background: var(--primary); border-color: var(--primary); color: #FFFFFF; }
+
+    @media (max-width: 980px) {
+      .hero-grid, .about-grid, .booking-grid, .leader-card, .service-detail-grid { grid-template-columns: 1fr; }
+      .services-grid, .pricing-table-grid, .gallery-grid, .testimonials-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .service-card--featured { grid-column: span 2; }
+      .journey-grid, .footer-columns { grid-template-columns: 1fr; }
+      .desktop-nav { display: none; }
+      .nav-toggle { display: inline-flex; }
+    }
+    @media (max-width: 768px) {
+      .mobile-sticky-bar { display: grid; }
+      .floating-wa { display: none; }
+      .site-footer { padding-bottom: 96px; }
+      .services-grid, .pricing-table-grid, .gallery-grid, .testimonials-grid { grid-template-columns: 1fr; }
+      .service-card--featured { grid-column: span 1; }
+      .featured-ticks, .pillars-grid, .form-grid { grid-template-columns: 1fr; }
+      .trust-strip { grid-template-columns: 1fr; }
+      .header-cta { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+      .js-reveal .reveal { opacity: 1 !important; transform: none !important; }
+    }
+  `;
+}
+
+function buildMultiPageScript({ rawBusinessName, verifiedWaDigits, contactEmail }) {
+  return `
+    (function () {
+      var BUSINESS_NAME = ${safeInlineJson(rawBusinessName)};
+      var WA_PHONE = ${safeInlineJson(verifiedWaDigits || '')};
+      var CONTACT_EMAIL = ${safeInlineJson(contactEmail || '')};
+      var WA_BASE_URL = 'https://wa.me/';
+
+      var navToggle = document.getElementById('nav-toggle');
+      var mobileNav = document.getElementById('mobile-nav');
+      if (navToggle && mobileNav) {
+        navToggle.addEventListener('click', function () {
+          var expanded = navToggle.getAttribute('aria-expanded') === 'true';
+          navToggle.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+          mobileNav.classList.toggle('is-open', !expanded);
+        });
+      }
+
+      var filterButtons = document.querySelectorAll('.filter-pill');
+      var serviceCards = document.querySelectorAll('#services-grid .service-card');
+      for (var f = 0; f < filterButtons.length; f += 1) {
+        filterButtons[f].addEventListener('click', function (ev) {
+          var activeBtn = ev.currentTarget;
+          var mode = activeBtn.getAttribute('data-filter') || 'all';
+          for (var b = 0; b < filterButtons.length; b += 1) {
+            var isSelf = filterButtons[b] === activeBtn;
+            filterButtons[b].classList.toggle('is-active', isSelf);
+            filterButtons[b].setAttribute('aria-pressed', isSelf ? 'true' : 'false');
+          }
+          for (var c = 0; c < serviceCards.length; c += 1) {
+            var card = serviceCards[c];
+            var show = true;
+            if (mode === 'popular') show = card.getAttribute('data-popular') === 'true';
+            else if (mode === 'priced') show = card.getAttribute('data-priced') === 'true';
+            card.classList.toggle('is-hidden', !show);
+          }
+        });
+      }
+
+      var serviceSelect = document.getElementById('booking-service');
+      var bookingSection = document.getElementById('booking');
+      var serviceButtons = document.querySelectorAll('button.btn-book-service');
+      for (var j = 0; j < serviceButtons.length; j += 1) {
+        serviceButtons[j].addEventListener('click', function (ev) {
+          var svc = ev.currentTarget.getAttribute('data-service') || '';
+          if (serviceSelect && svc) serviceSelect.value = svc;
+          if (bookingSection && typeof bookingSection.scrollIntoView === 'function') {
+            bookingSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        });
+      }
+
+      var faqTriggers = document.querySelectorAll('.faq-trigger');
+      for (var k = 0; k < faqTriggers.length; k += 1) {
+        faqTriggers[k].addEventListener('click', function (ev) {
+          var btn = ev.currentTarget;
+          var panelId = btn.getAttribute('aria-controls');
+          var panel = panelId ? document.getElementById(panelId) : null;
+          var isOpen = btn.getAttribute('aria-expanded') === 'true';
+          btn.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+          if (panel) panel.hidden = isOpen;
+        });
+      }
+
+      var revealEls = document.querySelectorAll('.reveal');
+      var prefersReduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (revealEls.length > 0 && !prefersReduced && typeof IntersectionObserver === 'function') {
+        document.documentElement.classList.add('js-reveal');
+        var observer = new IntersectionObserver(function (entries) {
+          for (var e = 0; e < entries.length; e += 1) {
+            if (entries[e].isIntersecting) {
+              entries[e].target.classList.add('is-visible');
+              observer.unobserve(entries[e].target);
+            }
+          }
+        }, { threshold: 0.02, rootMargin: '0px 0px 40px 0px' });
+        for (var r = 0; r < revealEls.length; r += 1) observer.observe(revealEls[r]);
+      }
+
+      var bookingForm = document.getElementById('booking-form');
+      var feedbackEl = document.getElementById('booking-feedback');
+      function showFeedback(kind, htmlMessage) {
+        if (!feedbackEl) return;
+        feedbackEl.className = 'booking-feedback is-visible ' + (kind === 'error' ? 'is-error' : 'is-success');
+        feedbackEl.innerHTML = htmlMessage;
+      }
+      function escapeInlineText(str) {
+        return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+      if (bookingForm) {
+        bookingForm.addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          var nameVal = ((document.getElementById('booking-name') || {}).value || '').trim();
+          var phoneVal = ((document.getElementById('booking-phone') || {}).value || '').trim();
+          var serviceVal = (document.getElementById('booking-service') || {}).value || '';
+          var dateVal = (document.getElementById('booking-date') || {}).value || 'Earliest Available';
+          var slotVal = (document.getElementById('booking-slot') || {}).value || 'Flexible';
+          var noteVal = ((document.getElementById('booking-note') || {}).value || '').trim();
+          if (nameVal.length < 2) {
+            showFeedback('error', 'Please enter your full name so we can confirm your booking.');
+            return;
+          }
+          if (phoneVal.replace(/[^\\d]/g, '').length < 10) {
+            showFeedback('error', 'Please enter a valid 10-digit mobile number.');
+            return;
+          }
+          var summaryLines = [
+            'Hello ' + BUSINESS_NAME + ',',
+            'I would like to book an appointment:',
+            '- Name: ' + nameVal,
+            '- Mobile: ' + phoneVal,
+            '- Service: ' + serviceVal,
+            '- Preferred Date: ' + dateVal,
+            '- Preferred Slot: ' + slotVal
+          ];
+          if (noteVal) summaryLines.push('- Note: ' + noteVal);
+          var messageText = summaryLines.join('\\n');
+          if (WA_PHONE && WA_PHONE.length >= 10) {
+            var waUrl = WA_BASE_URL + WA_PHONE + '?text=' + encodeURIComponent(messageText);
+            showFeedback('success', '<strong>Booking details ready!</strong> Opening WhatsApp for ' + escapeInlineText(serviceVal) + '. <a href="' + waUrl + '" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;font-weight:700;">Tap here if WhatsApp did not open</a>.');
+            return;
+          }
+          var fallbackCta = CONTACT_EMAIL
+            ? ' <a href="mailto:' + encodeURIComponent(CONTACT_EMAIL) + '?subject=' + encodeURIComponent('Appointment Request - ' + serviceVal) + '&body=' + encodeURIComponent(messageText) + '" style="text-decoration:underline;font-weight:700;">Send via Email</a>'
+            : '';
+          showFeedback('success', '<strong>Booking Confirmation Recorded:</strong> Thank you, ' + escapeInlineText(nameVal) + '. Your request for <strong>' + escapeInlineText(serviceVal) + '</strong> (' + escapeInlineText(dateVal) + ', ' + escapeInlineText(slotVal) + ') is ready.' + fallbackCta);
+        });
+      }
+    })();
+  `;
+}
+
+function renderMultiPageShell({
+  pageTitle,
+  metaDescription,
+  activeNavHref,
+  rawBusinessName,
+  safeBusinessName,
+  safeNiche,
+  monogram,
+  uxSpec,
+  timings,
+  address,
+  locality,
+  displayPhone,
+  verifiedWaDigits,
+  contactEmail,
+  directWaHref,
+  directCallHref,
+  isPreview,
+  versionTag,
+  servicesWithPages,
+  jsonLd,
+  mainHtml,
+  year,
+  bookAnchorHref = 'contact.html#booking',
+}) {
+  const palette = uxSpec.palette;
+  const typography = uxSpec.typography || INDUSTRY_TYPOGRAPHY.default;
+  const css = buildMultiPageCss({ palette, typography, isPreview });
+  const scriptBody = buildMultiPageScript({ rawBusinessName, verifiedWaDigits, contactEmail });
+
+  const previewMarkup = isPreview
+    ? `  <div class="preview-banner" role="banner">Preview ${escapeHtml(versionTag)} for ${safeBusinessName} &mdash; Reply to email for any edits</div>
+  <div class="preview-watermark" aria-hidden="true"><span>PREVIEW ${escapeHtml(versionTag)} &bull; ${safeBusinessName}</span></div>`
+    : '';
+
+  const desktopNavHtml = MULTIPAGE_CORE_NAV.map(
+    (item) =>
+      `<a href="${item.href}"${item.href === activeNavHref ? ' class="is-active" aria-current="page"' : ''}>${escapeHtml(item.label)}</a>`,
+  ).join('\n        ');
+
+  const mobileNavHtml = MULTIPAGE_CORE_NAV.map(
+    (item) =>
+      `<a href="${item.href}"${item.href === activeNavHref ? ' class="is-active" aria-current="page"' : ''}>${escapeHtml(item.label)}</a>`,
+  ).join('\n      ');
+
+  const headerPrimaryCtaHref = verifiedWaDigits ? escapeHtml(directWaHref) : bookAnchorHref;
+  const headerPrimaryCtaTarget = verifiedWaDigits ? ' target="_blank" rel="noopener noreferrer"' : '';
+
+  const footerServiceLinks = servicesWithPages
+    .slice(0, 6)
+    .map((svc) => `<a href="${escapeHtml(svc.filename)}">${escapeHtml(svc.title)}</a>`)
+    .join('\n            ');
+
+  const floatingWaHtml = verifiedWaDigits
+    ? `  <a class="floating-wa" href="${escapeHtml(directWaHref)}" target="_blank" rel="noopener noreferrer" aria-label="Chat on WhatsApp with ${safeBusinessName}">
+    <span>WhatsApp</span>
+  </a>`
+    : '';
+
+  const mobileStickyBarHtml = `  <nav class="mobile-sticky-bar" aria-label="Quick Mobile Actions">
+    <a class="sticky-action" href="${escapeHtml(directCallHref)}"><span>Call</span></a>
+    <a class="sticky-action sticky-action--wa" href="${escapeHtml(directWaHref)}"${verifiedWaDigits ? ' target="_blank" rel="noopener noreferrer"' : ''}><span>WhatsApp</span></a>
+    <a class="sticky-action sticky-action--primary" href="${escapeHtml(bookAnchorHref)}"><span>Book Slot</span></a>
+  </nav>`;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="${escapeHtml(metaDescription)}" />
+  <title>${escapeHtml(pageTitle)}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="${escapeHtml(typography.googleFontsHref)}" />
+  <script type="application/ld+json">${safeInlineJson(jsonLd)}</script>
+  <style>${css}</style>
+</head>
+<body>
+${previewMarkup}
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html">
+        <span class="brand-mark" aria-hidden="true">${monogram}</span>
+        <span>${safeBusinessName}</span>
+      </a>
+      <nav class="desktop-nav" aria-label="Primary Navigation">
+        ${desktopNavHtml}
+      </nav>
+      <div class="header-actions">
+        <a class="btn ${verifiedWaDigits ? 'btn-wa' : 'btn-primary'} header-cta" href="${headerPrimaryCtaHref}"${headerPrimaryCtaTarget}>${verifiedWaDigits ? 'WhatsApp Booking' : 'Book Now'}</a>
+        <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="mobile-nav" aria-label="Toggle navigation menu">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+    <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile Navigation">
+      ${mobileNavHtml}
+    </nav>
+  </header>
+  <main id="top">
+${mainHtml}
+  </main>
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-columns">
+        <div>
+          <a class="brand" href="index.html" style="margin-bottom:10px;">
+            <span class="brand-mark" aria-hidden="true">${monogram}</span>
+            <span>${safeBusinessName}</span>
+          </a>
+          <p style="max-width:320px;margin-top:8px;">${safeNiche}${locality ? ` serving ${escapeHtml(locality)}` : ''}. Punctual care, transparent estimates, and direct WhatsApp slot confirmation.</p>
+        </div>
+        <div>
+          <div class="footer-col-title">Pages</div>
+          <div class="footer-links">
+            <a href="index.html">Home</a>
+            <a href="about.html">About</a>
+            <a href="services.html">Services</a>
+            <a href="pricing.html">Pricing</a>
+            <a href="gallery.html">Gallery</a>
+            <a href="reviews.html">Reviews</a>
+            <a href="faq.html">FAQ</a>
+            <a href="contact.html">Contact</a>
+          </div>
+        </div>
+        <div>
+          <div class="footer-col-title">Featured Services</div>
+          <div class="footer-links">
+            ${footerServiceLinks}
+          </div>
+        </div>
+        <div>
+          <div class="footer-col-title">Hours &amp; Location</div>
+          <p>${escapeHtml(timings)}</p>
+          ${address ? `<p style="margin-top:6px;">${escapeHtml(address)}</p>` : ''}
+          ${displayPhone ? `<p style="margin-top:6px;font-weight:600;color:var(--ink);">${escapeHtml(displayPhone)}</p>` : ''}
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <div>&copy; ${year} ${safeBusinessName}. All rights reserved.</div>
+        <div><a href="contact.html" style="text-decoration:none;font-weight:600;color:var(--primary);">Book an Appointment &rarr;</a></div>
+      </div>
+    </div>
+  </footer>
+${floatingWaHtml}
+${mobileStickyBarHtml}
+  <script>${scriptBody}</script>
+</body>
+</html>
+`;
+}
+
+function renderSharedBookingSection({
+  copySpec,
+  servicesWithPages,
+  selectedServiceTitle = '',
+  timings,
+  address,
+  mapsUrl,
+  verifiedWaDigits,
+  displayPhone,
+  directWaHref,
+  contactEmail,
+  safeBusinessName,
+}) {
+  const bookingCtaLabel = verifiedWaDigits ? 'Send Booking via WhatsApp' : 'Confirm Appointment Request';
+  const serviceOptionsHtml = servicesWithPages
+    .map((svc) => {
+      const isSelected = selectedServiceTitle && svc.title === selectedServiceTitle ? ' selected' : '';
+      return `<option value="${escapeHtml(svc.title)}"${isSelected}>${escapeHtml(svc.title)}${svc.priceBadge ? ` (${escapeHtml(svc.priceBadge)})` : ''}</option>`;
+    })
+    .join('\n                  ');
+
+  return `
+    <section class="section" id="booking">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Instant Scheduling</div>
+          <h2 class="section-title">${escapeHtml(copySpec.bookingHeading)}</h2>
+          <p class="section-sub">${escapeHtml(copySpec.bookingSubheading)}</p>
+        </div>
+        <div class="booking-grid">
+          <div class="info-panel">
+            <h3>Visit &amp; Contact Information</h3>
+            <p class="section-sub" style="margin-top:6px;font-size:14px;">Reach our front desk directly for appointments, availability, or directions.</p>
+            <div class="info-list">
+              <div class="info-row">
+                <div class="info-row-label">Working Hours</div>
+                <div class="info-row-val">${escapeHtml(timings)}</div>
+              </div>
+              ${
+                address
+                  ? `<div class="info-row">
+                <div class="info-row-label">Location</div>
+                <div class="info-row-val">${escapeHtml(address)}</div>
+                ${
+                  mapsUrl
+                    ? `<div style="margin-top:10px;"><a class="btn btn-outline" href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener noreferrer" style="min-height:38px;padding:7px 14px;font-size:13px;">Open in Google Maps &rarr;</a></div>`
+                    : ''
+                }
+              </div>`
+                  : ''
+              }
+              ${
+                verifiedWaDigits
+                  ? `<div class="info-row">
+                <div class="info-row-label">Direct WhatsApp &amp; Phone</div>
+                <div class="info-row-val">${escapeHtml(displayPhone)}</div>
+                <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;">
+                  <a class="btn btn-wa" href="${escapeHtml(directWaHref)}" target="_blank" rel="noopener noreferrer" style="min-height:38px;padding:7px 14px;font-size:13px;">Chat on WhatsApp</a>
+                  <a class="btn btn-outline" href="tel:+${escapeHtml(verifiedWaDigits)}" style="min-height:38px;padding:7px 14px;font-size:13px;">Call Now</a>
+                </div>
+              </div>`
+                  : `<div class="info-row">
+                <div class="info-row-label">Direct Contact Desk</div>
+                <div class="info-row-val">${contactEmail ? escapeHtml(contactEmail) : safeBusinessName}</div>
+              </div>`
+              }
+            </div>
+          </div>
+          <div class="form-panel">
+            <form id="booking-form" novalidate>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="booking-name">Full Name *</label>
+                  <input id="booking-name" name="name" type="text" placeholder="Enter your full name" required autocomplete="name" />
+                </div>
+                <div class="field">
+                  <label for="booking-phone">Mobile Number *</label>
+                  <input id="booking-phone" name="phone" type="tel" placeholder="10-digit mobile number" required autocomplete="tel" />
+                </div>
+                <div class="field field-full">
+                  <label for="booking-service">Select Service *</label>
+                  <select id="booking-service" name="service" required>
+                    ${serviceOptionsHtml}
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="booking-date">Preferred Date</label>
+                  <input id="booking-date" name="date" type="date" />
+                </div>
+                <div class="field">
+                  <label for="booking-slot">Preferred Time Slot</label>
+                  <select id="booking-slot" name="slot">
+                    <option value="Morning (10:00 AM - 1:00 PM)">Morning (10:00 AM - 1:00 PM)</option>
+                    <option value="Afternoon (2:00 PM - 5:00 PM)">Afternoon (2:00 PM - 5:00 PM)</option>
+                    <option value="Evening (5:00 PM - 8:00 PM)">Evening (5:00 PM - 8:00 PM)</option>
+                  </select>
+                </div>
+                <div class="field field-full">
+                  <label for="booking-note">Optional Note</label>
+                  <textarea id="booking-note" name="note" placeholder="Share any specific question or preference"></textarea>
+                </div>
+                <div class="field field-full">
+                  <button type="submit" class="btn ${verifiedWaDigits ? 'btn-wa' : 'btn-primary'}" style="width:100%;">${escapeHtml(bookingCtaLabel)}</button>
+                </div>
+              </div>
+              <div id="booking-feedback" class="booking-feedback" role="status" aria-live="polite"></div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>`;
+}
+
+/**
+ * Validates every generated `.html` page in a multi-page bundle + checks that
+ * every relative `.html` href resolves to a real generated page (0 broken internal links).
+ */
+function runMultiPageHtmlQa(pages, qaContext) {
+  const manifest = Object.keys(pages);
+  const pageSet = new Set(manifest);
+  const brokenInternalLinks = [];
+  const pageDefects = {};
+  const pageScores = {};
+
+  // Full 16-point Boutique 2026 QA on index.html
+  const indexQa = runExecutableHtmlQa(pages['index.html'] || '', qaContext);
+  pageScores['index.html'] = indexQa.score;
+  if (indexQa.defects.length > 0) {
+    pageDefects['index.html'] = [...indexQa.defects];
+  }
+
+  const hrefRe = /href=["']([^"'#?]+\.html)(?:[#?][^"']*)?["']/gi;
+  for (const filename of manifest) {
+    const html = String(pages[filename] || '');
+    let m;
+    hrefRe.lastIndex = 0;
+    while ((m = hrefRe.exec(html)) !== null) {
+      const target = m[1].replace(/^\.\//, '');
+      if (!/^https?:\/\//i.test(target) && !pageSet.has(target)) {
+        brokenInternalLinks.push({ from: filename, href: m[1] });
+      }
+    }
+
+    if (filename === 'index.html') continue;
+
+    // Validate structural + JS + zero-leakage + watermark + typography hygiene on every secondary page
+    const subQa = runExecutableHtmlQa(html, { ...qaContext, ownerName: null });
+    const criticalSubDefects = subQa.defects.filter(
+      (d) =>
+        d !== 'INSUFFICIENT_DEPTH_OR_SECTIONS' &&
+        d !== 'MISSING_ASYMMETRIC_BENTO' &&
+        d !== 'MISSING_LEADER_OR_JOURNEY',
+    );
+    pageScores[filename] =
+      criticalSubDefects.length === 0 ? 100 : Math.max(0, 100 - criticalSubDefects.length * 15);
+    if (criticalSubDefects.length > 0) {
+      pageDefects[filename] = criticalSubDefects;
+    }
+  }
+
+  const allDefects = [...indexQa.defects];
+  if (brokenInternalLinks.length > 0) {
+    allDefects.push('BROKEN_INTERNAL_LINKS');
+  }
+  for (const [file, defs] of Object.entries(pageDefects)) {
+    if (file === 'index.html') continue;
+    for (const d of defs) {
+      allDefects.push(`${file}:${d}`);
+    }
+  }
+
+  const uniqueDefects = [...new Set(allDefects)];
+  const passed = uniqueDefects.length === 0 && brokenInternalLinks.length === 0;
+  const score = passed ? 100 : Math.max(0, 100 - uniqueDefects.length * 15);
+
+  return {
+    passed,
+    score,
+    defects: uniqueDefects,
+    brokenInternalLinks,
+    pageScores,
+    totalPages: manifest.length,
+    indexQa,
+  };
+}
+
+/**
+ * Multi-Page 2026 Boutique Agency Website Builder (10–15 Interlinked Static HTML5 Pages).
+ *
+ * Generates:
+ *   - 8 Core Pages: `index.html`, `about.html`, `services.html`, `pricing.html`,
+ *     `gallery.html`, `reviews.html`, `faq.html`, `contact.html`
+ *   - Dynamic Per-Service Detail Pages (`service-<slug>.html`) for EVERY service in `clientBrief.services`
+ *     (padded with industry defaults if fewer than 2 services were provided, yielding 10–15 pages total).
+ *
+ * @param {{
+ *   deal: any,
+ *   clientBrief?: any,
+ *   revisionNotes?: any[],
+ *   dealEvents?: any[],
+ *   mode?: 'preview' | 'final',
+ *   whatsappPhone?: string | null,
+ *   onStageEvent?: ((event: { agentId: string, eventType: string, payload: Record<string, unknown> }) => void) | null,
+ * }} params
+ */
+export function buildMultiPageWebsiteWithWebStudio({
+  deal,
+  clientBrief = null,
+  revisionNotes = [],
+  dealEvents = [],
+  mode = 'final',
+  whatsappPhone = null,
+  onStageEvent = null,
+}) {
+  const stageEvents = [];
+  const emitStage = (agentId, eventType, payload) => {
+    const ev = { agentId, eventType, payload };
+    stageEvents.push(ev);
+    if (typeof onStageEvent === 'function') onStageEvent(ev);
+  };
+
+  const cleanDeal = sanitizeDealForStudio(deal);
+  const cleanBrief = sanitizeBriefForStudio(clientBrief);
+
+  // Stage 1 — Aditi UX Spec
+  const uxSpec = runAditiUxBlueprint({
+    deal: cleanDeal,
+    clientBrief: cleanBrief,
+    revisionNotes,
+    dealEvents,
+  });
+  emitStage('prod-ux', 'UX_SPEC_CREATED', {
+    industryKey: uxSpec.industryKey,
+    themeMode: uxSpec.themeMode,
+    primaryColor: uxSpec.palette.primary,
+    headingFont: uxSpec.typography?.headingName || 'Fraunces',
+    multipage: true,
+  });
+
+  // Stage 2 — Meera Copy Spec (preserve EVERY clean service in clientBrief.services up to 7+ so 8 + services = 10–15 pages)
+  const briefServiceCount = Array.isArray(cleanBrief?.services) ? cleanBrief.services.length : 0;
+  const copySpec = runMeeraCopyEngine({
+    deal: cleanDeal,
+    clientBrief: cleanBrief,
+    revisionNotes,
+    uxSpec,
+    maxServices: Math.max(7, briefServiceCount),
+  });
+  emitStage('sales-copywriter', 'COPY_CREATED', {
+    businessName: copySpec.businessName,
+    serviceCount: copySpec.services.length,
+    multipage: true,
+  });
+
+  // Assign deterministic unique filenames (`service-<slug>.html`) for every service
+  const usedSlugs = new Set();
+  const servicesWithPages = copySpec.services.map((svc) => {
+    const baseSlug = slugifyServiceName(svc.title);
+    let slug = baseSlug;
+    let suffix = 2;
+    while (usedSlugs.has(slug)) {
+      slug = `${baseSlug}-${suffix}`;
+      suffix += 1;
+    }
+    usedSlugs.add(slug);
+    return {
+      ...svc,
+      slug,
+      filename: `service-${slug}.html`,
+    };
+  });
+
+  const isPreview = mode === 'preview';
+  const revCount = Math.max(0, Math.round(Number(cleanDeal?.revisionCount || 0)));
+  const versionTag = `v${revCount + 1}`;
+  const rawBusinessName = copySpec.businessName || 'Your Business';
+  const safeBusinessName = escapeHtml(rawBusinessName);
+  const rawNiche = sanitizeStudioNiche(copySpec.niche || 'Local Business Services');
+  const safeNiche = escapeHtml(rawNiche);
+  const monogram = escapeHtml(getInitialsMonogram(rawBusinessName));
+
+  const verifiedWaDigits =
+    normalizePhoneDigits(cleanBrief?.whatsapp_number) ||
+    normalizePhoneDigits(whatsappPhone) ||
+    normalizePhoneDigits(cleanBrief?.phone_number) ||
+    null;
+  const displayPhone = verifiedWaDigits ? formatPhoneDisplay(verifiedWaDigits) : '';
+  const contactEmail = sanitizeClientCopy(cleanDeal?.contactEmail || '');
+  const timings =
+    sanitizeStudioField(cleanBrief?.business_timings || '', 120) || 'Mon–Sat, 10:00 AM – 8:00 PM';
+  const address = resolveBriefAddress(cleanBrief) || '';
+  const locality = sanitizeStudioField(copySpec.locality || '', 90);
+  const rawMapsUrl =
+    cleanBrief?.google_maps_url && /^https?:\/\//i.test(String(cleanBrief.google_maps_url))
+      ? String(cleanBrief.google_maps_url).trim()
+      : null;
+  const mapsUrl = rawMapsUrl && !STUDIO_CLI_FLAG_RE.test(rawMapsUrl) ? rawMapsUrl : null;
+  const defaultWaText = encodeURIComponent(
+    `Hello ${rawBusinessName}, I would like to book an appointment.`,
+  );
+  const directWaHref = verifiedWaDigits
+    ? `https://wa.me/${verifiedWaDigits}?text=${defaultWaText}`
+    : 'contact.html#booking';
+  const directCallHref = verifiedWaDigits ? `tel:+${verifiedWaDigits}` : 'contact.html#booking';
+  const year = new Date().getFullYear();
+
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': uxSpec.industryKey === 'dental_medical' ? 'MedicalBusiness' : 'LocalBusiness',
+    name: rawBusinessName,
+    description: copySpec.subheadline,
+    ...(verifiedWaDigits ? { telephone: `+${verifiedWaDigits}` } : {}),
+    ...(contactEmail ? { email: contactEmail } : {}),
+    ...(address ? { address: { '@type': 'PostalAddress', streetAddress: address } } : {}),
+    ...(timings ? { openingHours: timings } : {}),
+  };
+
+  const leader = copySpec.leaderProfile;
+  const journeySteps = copySpec.visitJourney.slice(0, 3);
+
+  const renderServiceCards = (items, useInlineBookBtn) =>
+    items
+      .map((svc, idx) => {
+        const isFeatured = idx === 0;
+        const isPopular = idx < 3 || /popular|featured|signature|most|specialist/i.test(String(svc.tag || ''));
+        const priceBadgeHtml = svc.priceBadge
+          ? `<span class="price-pill">${escapeHtml(svc.priceBadge)}</span>`
+          : '';
+        const highlightsHtml =
+          isFeatured && Array.isArray(svc.featuredHighlights) && svc.featuredHighlights.length > 0
+            ? `<ul class="featured-ticks">
+                ${svc.featuredHighlights
+                  .slice(0, 2)
+                  .map(
+                    (item) =>
+                      `<li><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>${escapeHtml(item)}</span></li>`,
+                  )
+                  .join('\n                ')}
+              </ul>`
+            : '';
+
+        const actionEl = useInlineBookBtn
+          ? `<button type="button" class="btn-book-service${isFeatured ? ' btn-book-service--primary' : ''}" data-service="${escapeHtml(svc.title)}">Book Now &rarr;</button>`
+          : `<a class="btn-book-service${isFeatured ? ' btn-book-service--primary' : ''}" href="contact.html#booking">Book Now &rarr;</a>`;
+
+        return `
+          <article class="service-card${isFeatured ? ' service-card--featured' : ''}" data-popular="${isPopular ? 'true' : 'false'}" data-priced="${svc.priceBadge ? 'true' : 'false'}">
+            <div class="service-card-top">
+              <div class="service-icon${isFeatured ? ' service-icon--featured' : ''}">${renderServiceIconSvg(svc.iconKey)}</div>
+              <div class="service-badges">
+                ${priceBadgeHtml}
+                <span class="service-tag">${escapeHtml(svc.tag || `0${idx + 1}`)}</span>
+              </div>
+            </div>
+            <h3><a href="${escapeHtml(svc.filename)}" style="text-decoration:none;">${escapeHtml(svc.title)}</a></h3>
+            <p>${escapeHtml(svc.description)}</p>
+            ${highlightsHtml}
+            <div class="service-card-foot">
+              <a class="service-detail-link" href="${escapeHtml(svc.filename)}">View Details &rarr;</a>
+              ${actionEl}
+            </div>
+          </article>`;
+      })
+      .join('\n');
+
+  const trustStatsHtml = copySpec.trustMetrics
+    .slice(0, 3)
+    .map(
+      (stat) => `
+            <div class="trust-stat">
+              <div class="trust-value">${escapeHtml(stat.value)}</div>
+              <div class="trust-label">${escapeHtml(stat.label)}</div>
+            </div>`,
+    )
+    .join('\n');
+
+  const leaderPromisesHtml = (leader.promises || [])
+    .slice(0, 3)
+    .map(
+      (promise) => `<span class="promise-badge"><span>${escapeHtml(promise)}</span></span>`,
+    )
+    .join('\n              ');
+
+  const leaderSectionHtml = `
+    <section class="section section-tinted" id="leader">
+      <div class="container">
+        <div class="leader-card reveal">
+          <div class="leader-portrait">
+            <div class="leader-monogram" aria-hidden="true">${escapeHtml(leader.monogram)}</div>
+            <span class="leader-cred-pill">${escapeHtml(leader.eyebrow)}</span>
+            <div style="font-size:13px;color:var(--muted);">${locality ? escapeHtml(locality) : safeBusinessName}</div>
+          </div>
+          <div>
+            <div class="section-kicker">${escapeHtml(leader.eyebrow)}</div>
+            <h2 class="section-title">${escapeHtml(leader.name)}</h2>
+            <div class="leader-qual">${escapeHtml(leader.qualification)}</div>
+            <p class="leader-quote">&ldquo;${escapeHtml(leader.quote)}&rdquo;</p>
+            <div class="promise-list">
+              ${leaderPromisesHtml}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>`;
+
+  const journeySectionHtml = `
+    <section class="section" id="journey">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">How Your Visit Works</div>
+          <h2 class="section-title">Three Simple Steps to a Stress-Free Visit</h2>
+          <p class="section-sub">Clear scheduling, instant WhatsApp confirmation, and transparent guidance from start to finish.</p>
+        </div>
+        <div class="journey-grid">
+          ${journeySteps
+            .map(
+              (item) => `
+          <article class="journey-step reveal">
+            <div class="journey-num" aria-hidden="true">${escapeHtml(item.step)}</div>
+            <h3>${escapeHtml(item.title)}</h3>
+            <p>${escapeHtml(item.desc)}</p>
+          </article>`,
+            )
+            .join('\n')}
+        </div>
+      </div>
+    </section>`;
+
+  const renderFaqAccordion = (faqItems) =>
+    faqItems
+      .map(
+        (faq, idx) => `
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-panel-${idx + 1}" id="faq-btn-${idx + 1}">
+              <span>${escapeHtml(faq.q)}</span>
+              <svg class="faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div class="faq-panel" id="faq-panel-${idx + 1}" role="region" aria-labelledby="faq-btn-${idx + 1}" hidden>
+              <p>${escapeHtml(faq.a)}</p>
+            </div>
+          </div>`,
+      )
+      .join('\n');
+
+  const testimonialsCardsHtml = copySpec.testimonials
+    .map(
+      (t) => `
+          <article class="testimonial-card">
+            ${renderFiveStarsSvg()}
+            <blockquote>&ldquo;${escapeHtml(t.quote)}&rdquo;</blockquote>
+            <div class="testimonial-author">
+              <div class="author-avatar" aria-hidden="true">${escapeHtml(getInitialsMonogram(t.author))}</div>
+              <div>
+                <div class="author-name">${escapeHtml(t.author)}</div>
+                <div class="author-meta">${escapeHtml(t.meta)}</div>
+              </div>
+            </div>
+          </article>`,
+    )
+    .join('\n');
+
+  const sharedBookingHtml = renderSharedBookingSection({
+    copySpec,
+    servicesWithPages,
+    timings,
+    address,
+    mapsUrl,
+    verifiedWaDigits,
+    displayPhone,
+    directWaHref,
+    contactEmail,
+    safeBusinessName,
+  });
+
+  const shellBase = {
+    rawBusinessName,
+    safeBusinessName,
+    safeNiche,
+    monogram,
+    uxSpec,
+    timings,
+    address,
+    locality,
+    displayPhone,
+    verifiedWaDigits,
+    contactEmail,
+    directWaHref,
+    directCallHref,
+    isPreview,
+    versionTag,
+    servicesWithPages,
+    jsonLd,
+    year,
+  };
+
+  /** @type {Record<string, string>} */
+  const pages = {};
+
+  // 1. index.html — Full Boutique 2026 Home Page
+  pages['index.html'] = renderMultiPageShell({
+    ...shellBase,
+    pageTitle: `${rawBusinessName} | ${rawNiche}`,
+    metaDescription: copySpec.subheadline,
+    activeNavHref: 'index.html',
+    bookAnchorHref: '#booking',
+    mainHtml: `
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="hero-badges">
+            <div class="status-pill"><span class="status-dot" aria-hidden="true"></span>Accepting Appointments Today &bull; Instant WhatsApp Confirmation</div>
+            <div class="eyebrow">${escapeHtml(copySpec.eyebrow)}</div>
+          </div>
+          <h1>${escapeHtml(copySpec.headline)}</h1>
+          <p class="hero-sub">${escapeHtml(copySpec.subheadline)}</p>
+          <div class="cta-row">
+            <a class="btn ${verifiedWaDigits ? 'btn-wa' : 'btn-primary'}" href="#booking">${escapeHtml(copySpec.primaryCta)}</a>
+            <a class="btn btn-outline" href="services.html">${escapeHtml(copySpec.secondaryCta)}</a>
+          </div>
+          <div class="trust-strip">
+${trustStatsHtml}
+          </div>
+        </div>
+        <aside class="hero-card" aria-label="Quick Visit Details">
+          <div class="hero-card-head">
+            ${renderHeroCrestSvg(uxSpec.industryKey)}
+            <div>
+              <div class="hero-card-badge">Direct Appointment Desk</div>
+              <h2>Plan Your Visit at ${safeBusinessName}</h2>
+            </div>
+          </div>
+          <ul class="hero-meta-list">
+            <li><strong>Working Hours</strong><span>${escapeHtml(timings)}</span></li>
+            ${address ? `<li><strong>Location</strong><span>${escapeHtml(address)}</span></li>` : ''}
+            ${verifiedWaDigits ? `<li><strong>WhatsApp Desk</strong><span>${escapeHtml(displayPhone)}</span></li>` : ''}
+          </ul>
+          <a class="btn btn-primary" href="contact.html" style="width:100%;">Visit Contact &amp; Booking Desk &rarr;</a>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section" id="services">
+      <div class="container">
+        <div class="section-head-row">
+          <div class="section-head">
+            <div class="section-kicker">Featured Services</div>
+            <h2 class="section-title">Explore Services at ${safeBusinessName}</h2>
+            <p class="section-sub">Open any service below for full treatment details, FAQs, and instant WhatsApp scheduling.</p>
+          </div>
+          <a class="btn btn-outline" href="services.html">View All ${servicesWithPages.length} Services &rarr;</a>
+        </div>
+        <div class="services-grid" id="services-grid">
+${renderServiceCards(servicesWithPages, true)}
+        </div>
+      </div>
+    </section>
+${leaderSectionHtml}
+${journeySectionHtml}
+    <section class="section section-alt" id="reviews">
+      <div class="container">
+        <div class="section-head-row">
+          <div class="section-head">
+            <div class="section-kicker">Client Stories</div>
+            <h2 class="section-title">What Local Clients Say About ${safeBusinessName}</h2>
+          </div>
+          <a class="btn btn-outline" href="reviews.html">Read More Stories &rarr;</a>
+        </div>
+        <div class="testimonials-grid reveal">
+${testimonialsCardsHtml}
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="section-head-row">
+          <div class="section-head">
+            <div class="section-kicker">Common Questions</div>
+            <h2 class="section-title">Frequently Asked Questions</h2>
+          </div>
+          <a class="btn btn-outline" href="faq.html">View All FAQs &rarr;</a>
+        </div>
+        <div class="faq-list">
+${renderFaqAccordion(copySpec.faqs.slice(0, 5))}
+        </div>
+      </div>
+    </section>
+${sharedBookingHtml}`,
+  });
+
+  // 2. about.html
+  pages['about.html'] = renderMultiPageShell({
+    ...shellBase,
+    pageTitle: `About ${rawBusinessName} | ${rawNiche}`,
+    metaDescription: copySpec.aboutStory,
+    activeNavHref: 'about.html',
+    mainHtml: `
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="Breadcrumb"><a href="index.html">Home</a><span>/</span><span>About</span></nav>
+        <div class="eyebrow" style="margin-bottom:14px;">${safeNiche}${locality ? ` &bull; ${escapeHtml(locality)}` : ''}</div>
+        <h1>${escapeHtml(copySpec.aboutTitle)}</h1>
+        <p class="hero-sub">${escapeHtml(copySpec.aboutStory)}</p>
+        <div class="cta-row">
+          <a class="btn ${verifiedWaDigits ? 'btn-wa' : 'btn-primary'}" href="contact.html">Schedule a Visit</a>
+          <a class="btn btn-outline" href="services.html">Explore Services</a>
+        </div>
+      </div>
+    </section>
+${leaderSectionHtml}
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Our Standards</div>
+          <h2 class="section-title">Four Commitments Behind Every Appointment</h2>
+        </div>
+        <div class="pillars-grid">
+          ${copySpec.whyChooseUs
+            .map(
+              (p) => `
+          <div class="pillar-card">
+            <div class="pillar-check" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg></div>
+            <div><h3>${escapeHtml(p.title)}</h3><p>${escapeHtml(p.desc)}</p></div>
+          </div>`,
+            )
+            .join('\n')}
+        </div>
+      </div>
+    </section>
+${journeySectionHtml}`,
+  });
+
+  // 3. services.html
+  const hasAnyPriced = servicesWithPages.some((s) => Boolean(s.priceBadge));
+  pages['services.html'] = renderMultiPageShell({
+    ...shellBase,
+    pageTitle: `Services | ${rawBusinessName} (${rawNiche})`,
+    metaDescription: `Explore all ${servicesWithPages.length} specialized services offered by ${rawBusinessName}.`,
+    activeNavHref: 'services.html',
+    mainHtml: `
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="Breadcrumb"><a href="index.html">Home</a><span>/</span><span>Services</span></nav>
+        <div class="eyebrow" style="margin-bottom:14px;">${safeNiche}</div>
+        <h1>Complete Services Directory at ${safeBusinessName}</h1>
+        <p class="hero-sub">Select any service card to view full treatment details, step-by-step expectations, FAQs, and transparent estimates.</p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="container">
+        <div class="section-head-row">
+          <div class="section-head">
+            <div class="section-kicker">${servicesWithPages.length} Dedicated Services</div>
+            <h2 class="section-title">Tailored Care &amp; Transparent Guidance</h2>
+          </div>
+          <div class="service-filters" role="group" aria-label="Filter services">
+            <button type="button" class="filter-pill is-active" data-filter="all" aria-pressed="true">All Services</button>
+            <button type="button" class="filter-pill" data-filter="popular" aria-pressed="false">Most Popular</button>
+            ${hasAnyPriced ? '<button type="button" class="filter-pill" data-filter="priced" aria-pressed="false">With Pricing</button>' : ''}
+          </div>
+        </div>
+        <div class="services-grid" id="services-grid">
+${renderServiceCards(servicesWithPages, false)}
+        </div>
+      </div>
+    </section>`,
+  });
+
+  // 4. pricing.html
+  pages['pricing.html'] = renderMultiPageShell({
+    ...shellBase,
+    pageTitle: `Transparent Pricing | ${rawBusinessName}`,
+    metaDescription: `Upfront estimates and transparent service guidance at ${rawBusinessName}.`,
+    activeNavHref: 'pricing.html',
+    mainHtml: `
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="Breadcrumb"><a href="index.html">Home</a><span>/</span><span>Pricing</span></nav>
+        <div class="eyebrow" style="margin-bottom:14px;">Upfront Estimates &bull; Zero Hidden Fees</div>
+        <h1>Transparent Pricing at ${safeBusinessName}</h1>
+        <p class="hero-sub">Every consultation begins with plain-language options and a clear written estimate before any treatment or service starts.</p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="container">
+        <div class="pricing-table-grid">
+          ${servicesWithPages
+            .map(
+              (svc) => `
+          <article class="pricing-card">
+            <div class="service-card-top">
+              <span class="service-tag">${escapeHtml(svc.tag || 'Standard Care')}</span>
+              <span class="price-pill">${escapeHtml(svc.priceBadge || 'Custom Estimate')}</span>
+            </div>
+            <h3>${escapeHtml(svc.title)}</h3>
+            <p style="font-size:14px;color:var(--muted);flex:1;">${escapeHtml(svc.description)}</p>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;">
+              <a class="service-detail-link" href="${escapeHtml(svc.filename)}">Full Details &rarr;</a>
+              <a class="btn-book-service" href="contact.html#booking">Request Quote</a>
+            </div>
+          </article>`,
+            )
+            .join('\n')}
+        </div>
+      </div>
+    </section>`,
+  });
+
+  // 5. gallery.html
+  const galleryItems = [
+    { title: 'Welcoming Reception & Waiting Lounge', caption: 'Calm, spotless check-in designed for punctual, zero-stress visits.', icon: 'spark' },
+    { title: 'Modern Equipment & Precision Suite', caption: 'Updated diagnostic and service setup maintained to strict hygiene standards.', icon: 'shield' },
+    { title: 'Private 1-on-1 Consultation Room', caption: 'Unhurried discussions covering options, timelines, and upfront estimates.', icon: 'star' },
+    { title: 'Sterilization & Safety Standards', caption: 'Multi-stage sanitization protocols followed consistently before every slot.', icon: 'check' },
+    { title: 'Family-Friendly Comfort Care', caption: 'Gentle approach tailored for first-time visitors, seniors, and families.', icon: 'heart' },
+    { title: `Convenient ${locality || 'Local'} Access`, caption: address ? `Located at ${address}.` : 'Easy local access with direct WhatsApp guidance and directions.', icon: 'spark' },
+  ];
+  pages['gallery.html'] = renderMultiPageShell({
+    ...shellBase,
+    pageTitle: `Gallery & Space | ${rawBusinessName}`,
+    metaDescription: `Inside ${rawBusinessName} — hygiene standards, consultation suites, and modern care environment.`,
+    activeNavHref: 'gallery.html',
+    mainHtml: `
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="Breadcrumb"><a href="index.html">Home</a><span>/</span><span>Gallery</span></nav>
+        <div class="eyebrow" style="margin-bottom:14px;">Inside ${safeBusinessName}</div>
+        <h1>Space, Standards &amp; Visit Experience</h1>
+        <p class="hero-sub">A look at the standards, hygiene discipline, and welcoming atmosphere waiting for you at ${safeBusinessName}.</p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="container">
+        <div class="gallery-grid">
+          ${galleryItems
+            .map(
+              (item) => `
+          <article class="gallery-card">
+            <div class="gallery-visual">${renderServiceIconSvg(item.icon)}</div>
+            <h3>${escapeHtml(item.title)}</h3>
+            <p style="font-size:14px;color:var(--muted);">${escapeHtml(item.caption)}</p>
+          </article>`,
+            )
+            .join('\n')}
+        </div>
+      </div>
+    </section>`,
+  });
+
+  // 6. reviews.html
+  pages['reviews.html'] = renderMultiPageShell({
+    ...shellBase,
+    pageTitle: `Client Reviews | ${rawBusinessName}`,
+    metaDescription: `Read local patient and client feedback for ${rawBusinessName}.`,
+    activeNavHref: 'reviews.html',
+    mainHtml: `
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="Breadcrumb"><a href="index.html">Home</a><span>/</span><span>Reviews</span></nav>
+        <div class="eyebrow" style="margin-bottom:14px;">Verified Local Trust</div>
+        <h1>Client Stories &amp; Feedback</h1>
+        <p class="hero-sub">Hear how families and local clients experience care, punctuality, and communication at ${safeBusinessName}.</p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="container">
+        <div class="testimonials-grid">
+${testimonialsCardsHtml}
+        </div>
+        <div style="margin-top:36px;text-align:center;">
+          <a class="btn ${verifiedWaDigits ? 'btn-wa' : 'btn-primary'}" href="contact.html">Book Your Visit Today &rarr;</a>
+        </div>
+      </div>
+    </section>`,
+  });
+
+  // 7. faq.html
+  const expandedFaqs = [
+    ...copySpec.faqs,
+    ...servicesWithPages.slice(0, 3).map((svc) => ({
+      q: `How do I prepare for ${svc.title} at ${rawBusinessName}?`,
+      a: `Book your slot online or via WhatsApp and our desk will share simple preparation steps, expected duration, and transparent estimates${svc.priceBadge ? ` (starting ${svc.priceBadge})` : ''} before your visit.`,
+    })),
+  ];
+  pages['faq.html'] = renderMultiPageShell({
+    ...shellBase,
+    pageTitle: `FAQ | ${rawBusinessName}`,
+    metaDescription: `Frequently asked questions about appointments, timings, pricing, and services at ${rawBusinessName}.`,
+    activeNavHref: 'faq.html',
+    mainHtml: `
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="Breadcrumb"><a href="index.html">Home</a><span>/</span><span>FAQ</span></nav>
+        <div class="eyebrow" style="margin-bottom:14px;">Helpful Answers</div>
+        <h1>Frequently Asked Questions</h1>
+        <p class="hero-sub">Everything you need to know about scheduling, timings, estimates, and visiting ${safeBusinessName}.</p>
+      </div>
+    </section>
+    <section class="section">
+      <div class="container">
+        <div class="faq-list">
+${renderFaqAccordion(expandedFaqs)}
+        </div>
+        <div style="margin-top:32px;">
+          <a class="btn btn-primary" href="contact.html">Still have a question? Contact Our Desk &rarr;</a>
+        </div>
+      </div>
+    </section>`,
+  });
+
+  // 8. contact.html
+  pages['contact.html'] = renderMultiPageShell({
+    ...shellBase,
+    pageTitle: `Contact & Booking | ${rawBusinessName}`,
+    metaDescription: `Book an appointment or reach ${rawBusinessName}${address ? ` at ${address}` : ''}.`,
+    activeNavHref: 'contact.html',
+    bookAnchorHref: '#booking',
+    mainHtml: `
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="Breadcrumb"><a href="index.html">Home</a><span>/</span><span>Contact</span></nav>
+        <div class="eyebrow" style="margin-bottom:14px;">Direct Appointment Desk</div>
+        <h1>Visit or Message ${safeBusinessName}</h1>
+        <p class="hero-sub">Pick your preferred service and slot below for prompt confirmation${address ? ` at ${address}` : ''}.</p>
+      </div>
+    </section>
+${sharedBookingHtml}`,
+  });
+
+  // 9..15+. Dynamic Per-Service Detail Pages (`service-<slug>.html`)
+  for (const svc of servicesWithPages) {
+    const svcWaText = encodeURIComponent(
+      `Hello ${rawBusinessName}, I would like to book ${svc.title}.`,
+    );
+    const svcWaHref = verifiedWaDigits
+      ? `https://wa.me/${verifiedWaDigits}?text=${svcWaText}`
+      : '#booking';
+    const relatedServices = servicesWithPages.filter((other) => other.filename !== svc.filename).slice(0, 3);
+    const svcFaqs = [
+      {
+        q: `What happens during a ${svc.title} visit at ${rawBusinessName}?`,
+        a: `Every ${svc.title} appointment starts with an unhurried assessment, plain-language explanation of your options, and clear upfront confirmation before beginning.`,
+      },
+      {
+        q: `How transparent is the pricing for ${svc.title}?`,
+        a: svc.priceBadge
+          ? `${svc.title} starts at ${svc.priceBadge}, and our team shares a clear written estimate tailored to your exact case prior to starting.`
+          : `We share a clear written estimate before starting ${svc.title} so there are never any hidden charges.`,
+      },
+      {
+        q: `How quickly can I book ${svc.title}?`,
+        a: `Use the booking form below or message us on WhatsApp for priority same-day or next-day slots during ${timings}.`,
+      },
+    ];
+
+    const serviceBookingHtml = renderSharedBookingSection({
+      copySpec: {
+        ...copySpec,
+        bookingHeading: `Book ${svc.title} at ${rawBusinessName}`,
+        bookingSubheading: `Pre-selected for ${svc.title} — choose your date and preferred time slot below.`,
+      },
+      servicesWithPages,
+      selectedServiceTitle: svc.title,
+      timings,
+      address,
+      mapsUrl,
+      verifiedWaDigits,
+      displayPhone,
+      directWaHref: svcWaHref,
+      contactEmail,
+      safeBusinessName,
+    });
+
+    pages[svc.filename] = renderMultiPageShell({
+      ...shellBase,
+      pageTitle: `${svc.title} | ${rawBusinessName} (${rawNiche})`,
+      metaDescription: svc.description,
+      activeNavHref: 'services.html',
+      bookAnchorHref: '#booking',
+      mainHtml: `
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <a href="index.html">Home</a><span>/</span><a href="services.html">Services</a><span>/</span><span>${escapeHtml(svc.title)}</span>
+        </nav>
+        <div class="hero-badges">
+          <div class="eyebrow">${safeNiche}${locality ? ` &bull; ${escapeHtml(locality)}` : ''}</div>
+          ${svc.priceBadge ? `<span class="price-pill">Starting ${escapeHtml(svc.priceBadge)}</span>` : ''}
+        </div>
+        <h1>${escapeHtml(svc.title)}</h1>
+        <p class="hero-sub">${escapeHtml(svc.description)}</p>
+        <div class="cta-row">
+          <a class="btn ${verifiedWaDigits ? 'btn-wa' : 'btn-primary'}" href="${escapeHtml(svcWaHref)}"${verifiedWaDigits ? ' target="_blank" rel="noopener noreferrer"' : ''}>Book ${escapeHtml(svc.title)} via WhatsApp</a>
+          <a class="btn btn-outline" href="pricing.html">View Pricing Guide</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tinted" id="journey">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Step-by-Step Process</div>
+          <h2 class="section-title">What to Expect During ${escapeHtml(svc.title)}</h2>
+        </div>
+        <div class="journey-grid">
+          <article class="journey-step">
+            <div class="journey-num">01</div>
+            <h3>Consultation &amp; Assessment</h3>
+            <p>Unhurried evaluation of your goals and clear upfront explanation before starting ${escapeHtml(svc.title)}.</p>
+          </article>
+          <article class="journey-step">
+            <div class="journey-num">02</div>
+            <h3>Gentle, Modern Delivery</h3>
+            <p>Performed by our experienced ${safeBusinessName} team using clean protocols and attentive care.</p>
+          </article>
+          <article class="journey-step">
+            <div class="journey-num">03</div>
+            <h3>Post-Visit Guidance</h3>
+            <p>Clear aftercare tips and responsive WhatsApp follow-up whenever you have questions.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Service FAQs</div>
+          <h2 class="section-title">Common Questions About ${escapeHtml(svc.title)}</h2>
+        </div>
+        <div class="faq-list">
+${renderFaqAccordion(svcFaqs)}
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-head-row">
+          <div class="section-head">
+            <div class="section-kicker">Explore More</div>
+            <h2 class="section-title">Related Services at ${safeBusinessName}</h2>
+          </div>
+          <a class="btn btn-outline" href="services.html">All Services &rarr;</a>
+        </div>
+        <div class="services-grid">
+          ${relatedServices
+            .map(
+              (rel) => `
+          <article class="service-card">
+            <div class="service-card-top">
+              <div class="service-icon">${renderServiceIconSvg(rel.iconKey)}</div>
+              ${rel.priceBadge ? `<span class="price-pill">${escapeHtml(rel.priceBadge)}</span>` : `<span class="service-tag">${escapeHtml(rel.tag || 'Service')}</span>`}
+            </div>
+            <h3><a href="${escapeHtml(rel.filename)}" style="text-decoration:none;">${escapeHtml(rel.title)}</a></h3>
+            <p>${escapeHtml(rel.description)}</p>
+            <div class="service-card-foot">
+              <a class="service-detail-link" href="${escapeHtml(rel.filename)}">View Details &rarr;</a>
+            </div>
+          </article>`,
+            )
+            .join('\n')}
+        </div>
+      </div>
+    </section>
+${serviceBookingHtml}`,
+    });
+  }
+
+  const manifest = Object.keys(pages);
+  emitStage('eng-frontend', 'FRONTEND_BUILT', {
+    mode,
+    multipage: true,
+    pageCount: manifest.length,
+    manifest,
+    coAuthor: 'eng-dev',
+  });
+
+  // Stage 4 — Zoya Multi-Page Executable QA
+  const qa = runMultiPageHtmlQa(pages, {
+    mode,
+    whatsappNumber: verifiedWaDigits,
+    ownerName: cleanBrief?.owner_name || null,
+  });
+  emitStage('qa-design-critic', 'QA_CRITIC_PASSED', {
+    mode,
+    multipage: true,
+    passed: qa.passed,
+    score: qa.score,
+    defects: qa.defects,
+    brokenInternalLinks: qa.brokenInternalLinks.length,
+    pageCount: manifest.length,
+  });
+
+  return {
+    pages,
+    pageCount: manifest.length,
+    manifest,
+    uxSpec,
+    copySpec,
+    qa,
+    stageEvents,
+  };
 }

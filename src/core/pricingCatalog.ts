@@ -1,9 +1,9 @@
 /**
- * CorpOS v4.7.0 Official 90%-Off Indian SMB Rate Card & Bargaining Engine (`src/core/pricingCatalog.ts`).
+ * CorpOS v4.7.0 Official 95%-Off Indian SMB Rate Card & Bargaining Engine (`src/core/pricingCatalog.ts`).
  *
- * Single source of truth for all 7 CorpOS agency services:
- *   - 90% below typical Pune/India agency pricing
- *   - Framed as "100% AI-Powered Agency — Zero Office Overhead, Live Preview First"
+ * Single source of truth for all 8 CorpOS agency services:
+ *   - 95% below typical Pune/India agency pricing (5% of market price)
+ *   - Framed as "100% AI-Powered Agency — 95% Off Market Rates, Zero Office Overhead, Live Preview First"
  *   - Never positions as "cheap"; always leads with Founding Client / AI-automated agency pricing
  *   - Enforces hard-floor guardrails: discounts within [hard_floor_inr .. standard_quote_inr] are
  *     auto-approved as a "Same-Day Confirmation Discount"; anything strictly below `hard_floor_inr`
@@ -13,6 +13,7 @@
 import type { TelegramInlineKeyboardMarkup } from './types.ts';
 
 export type AgencyServiceId =
+  | 'multipage_website'
   | 'boutique_website'
   | 'website_redesign'
   | 'whatsapp_email_followup'
@@ -67,26 +68,37 @@ export interface NegotiationEvaluation {
 }
 
 export const AGENCY_POSITIONING_TAGLINE =
-  '100% AI-Powered Agency — Zero Office Overhead, Live Preview First';
+  '100% AI-Powered Agency — 95% Off Market Rates, Zero Office Overhead, Live Preview First';
 
 export const FREE_HOSTING_DOMAIN_NOTE =
   'Free hosting ₹0; custom .in/.com domain at-actual if needed';
 
 export const AGENCY_PRICING_CATALOG: ReadonlyArray<AgencyPricingService> = [
   {
+    serviceId: 'multipage_website',
+    serviceName: 'Multi-Page Business Website (10–15 Pages)',
+    marketRefMinInr: 60000,
+    marketRefMaxInr: 100000,
+    marketRefLabel: '₹60,000-₹1,00,000',
+    standardQuoteInr: 4500,
+    bargainDiscountMinInr: 500,
+    bargainDiscountMaxInr: 1000,
+    bargainDiscountLabel: '₹500-₹1,000',
+    hardFloorInr: 3000,
+    billing: 'one_time',
+  },
+  {
     serviceId: 'boutique_website',
-    serviceName: 'Boutique Business Website',
+    serviceName: 'Boutique Business Website (Single-Page)',
     marketRefMinInr: 25000,
     marketRefMaxInr: 35000,
     marketRefLabel: '₹25,000-₹35,000',
-    standardQuoteInr: 3500,
-    bargainDiscountMinInr: 500,
-    bargainDiscountMaxInr: 600,
-    bargainDiscountLabel: '₹500-₹600',
-    hardFloorInr: 2900,
-    emergencyFloorInr: 2500,
+    standardQuoteInr: 1750,
+    bargainDiscountMinInr: 250,
+    bargainDiscountMaxInr: 500,
+    bargainDiscountLabel: '₹250-₹500',
+    hardFloorInr: 1250,
     billing: 'one_time',
-    note: 'Emergency floor ₹2,500 requires Owner 1-Click Approval',
   },
   {
     serviceId: 'website_redesign',
@@ -94,11 +106,11 @@ export const AGENCY_PRICING_CATALOG: ReadonlyArray<AgencyPricingService> = [
     marketRefMinInr: 20000,
     marketRefMaxInr: 25000,
     marketRefLabel: '₹20,000-₹25,000',
-    standardQuoteInr: 2500,
-    bargainDiscountMinInr: 300,
-    bargainDiscountMaxInr: 500,
-    bargainDiscountLabel: '₹300-₹500',
-    hardFloorInr: 2000,
+    standardQuoteInr: 1250,
+    bargainDiscountMinInr: 250,
+    bargainDiscountMaxInr: 250,
+    bargainDiscountLabel: '₹250',
+    hardFloorInr: 1000,
     billing: 'one_time',
   },
   {
@@ -107,11 +119,11 @@ export const AGENCY_PRICING_CATALOG: ReadonlyArray<AgencyPricingService> = [
     marketRefMinInr: 15000,
     marketRefMaxInr: 15000,
     marketRefLabel: '₹15,000',
-    standardQuoteInr: 1800,
-    bargainDiscountMinInr: 300,
-    bargainDiscountMaxInr: 500,
-    bargainDiscountLabel: '₹300-₹500',
-    hardFloorInr: 1300,
+    standardQuoteInr: 900,
+    bargainDiscountMinInr: 150,
+    bargainDiscountMaxInr: 150,
+    bargainDiscountLabel: '₹150',
+    hardFloorInr: 750,
     billing: 'one_time',
   },
   {
@@ -120,11 +132,11 @@ export const AGENCY_PRICING_CATALOG: ReadonlyArray<AgencyPricingService> = [
     marketRefMinInr: 12000,
     marketRefMaxInr: 15000,
     marketRefLabel: '₹12,000-₹15,000',
-    standardQuoteInr: 1500,
-    bargainDiscountMinInr: 200,
-    bargainDiscountMaxInr: 300,
-    bargainDiscountLabel: '₹200-₹300',
-    hardFloorInr: 1200,
+    standardQuoteInr: 750,
+    bargainDiscountMinInr: 150,
+    bargainDiscountMaxInr: 150,
+    bargainDiscountLabel: '₹150',
+    hardFloorInr: 600,
     billing: 'one_time',
   },
   {
@@ -133,11 +145,11 @@ export const AGENCY_PRICING_CATALOG: ReadonlyArray<AgencyPricingService> = [
     marketRefMinInr: 10000,
     marketRefMaxInr: 10000,
     marketRefLabel: '₹10,000',
-    standardQuoteInr: 1200,
-    bargainDiscountMinInr: 200,
-    bargainDiscountMaxInr: 300,
-    bargainDiscountLabel: '₹200-₹300',
-    hardFloorInr: 900,
+    standardQuoteInr: 600,
+    bargainDiscountMinInr: 100,
+    bargainDiscountMaxInr: 100,
+    bargainDiscountLabel: '₹100',
+    hardFloorInr: 500,
     billing: 'one_time',
   },
   {
@@ -146,11 +158,11 @@ export const AGENCY_PRICING_CATALOG: ReadonlyArray<AgencyPricingService> = [
     marketRefMinInr: 8000,
     marketRefMaxInr: 10000,
     marketRefLabel: '₹8,000-₹10,000',
-    standardQuoteInr: 1000,
-    bargainDiscountMinInr: 200,
-    bargainDiscountMaxInr: 200,
-    bargainDiscountLabel: '₹200',
-    hardFloorInr: 800,
+    standardQuoteInr: 500,
+    bargainDiscountMinInr: 100,
+    bargainDiscountMaxInr: 100,
+    bargainDiscountLabel: '₹100',
+    hardFloorInr: 400,
     billing: 'monthly',
   },
   {
@@ -159,11 +171,11 @@ export const AGENCY_PRICING_CATALOG: ReadonlyArray<AgencyPricingService> = [
     marketRefMinInr: 5000,
     marketRefMaxInr: 5000,
     marketRefLabel: '₹5,000',
-    standardQuoteInr: 500,
-    bargainDiscountMinInr: 100,
-    bargainDiscountMaxInr: 200,
-    bargainDiscountLabel: '₹100-₹200',
-    hardFloorInr: 300,
+    standardQuoteInr: 300,
+    bargainDiscountMinInr: 50,
+    bargainDiscountMaxInr: 100,
+    bargainDiscountLabel: '₹50-₹100',
+    hardFloorInr: 200,
     freeHookOnWebsiteDeal: true,
     billing: 'one_time',
     note: 'Free hook when bundled with a website deal',
@@ -282,7 +294,7 @@ export function buildOpeningQuote(
 }
 
 /**
- * Evaluates a client negotiation offer against the official 90%-Off Indian SMB Rate Card:
+ * Evaluates a client negotiation offer against the official 95%-Off Indian SMB Rate Card:
  *   - >= standard_quote_inr: STANDARD_QUOTE (Founding Client opening)
  *   - [hard_floor_inr .. standard_quote_inr - 1]: AUTO_APPROVED_DISCOUNT with Same-Day Confirmation Discount script
  *   - < hard_floor_inr: REQUIRES_OWNER_APPROVAL with ASI09 1-Click Telegram Owner Approval card (NEVER auto-accepted)
@@ -378,7 +390,7 @@ export function evaluateNegotiationOffer(
 
   const holdScript = [
     `Thank you for sharing your target budget for ${clientName}.`,
-    `Because we already pass 90% savings via AI-automated agency pricing (standard rate ₹${formatInr(service.standardQuoteInr)}${billingSuffix} vs ${service.marketRefLabel} market reference, with live preview first), ₹${formatInr(normalizedRequested)} is below my standard Same-Day Confirmation Discount floor of ₹${formatInr(service.hardFloorInr)}${billingSuffix}.`,
+    `Because we already pass 95% savings via AI-automated agency pricing (standard rate ₹${formatInr(service.standardQuoteInr)}${billingSuffix} vs ${service.marketRefLabel} market reference, with live preview first), ₹${formatInr(normalizedRequested)} is below my standard Same-Day Confirmation Discount floor of ₹${formatInr(service.hardFloorInr)}${billingSuffix}.`,
     `Let me check with our founder right away and get back to you shortly — or if you'd like to lock in immediately, we can start today at ₹${formatInr(service.hardFloorInr)}${billingSuffix} (${FREE_HOSTING_DOMAIN_NOTE}).`,
   ].join(' ');
 
@@ -423,12 +435,12 @@ export function evaluateNegotiationOffer(
 }
 
 /**
- * Formats the official 90%-off Indian SMB Rate Card for CLI (`node cli.mjs pricing`)
+ * Formats the official 95%-off Indian SMB Rate Card for CLI (`node cli.mjs pricing`)
  * and Telegram (`/pricing`).
  */
 export function formatPricingRateCard(): string {
   const lines = [
-    `=== CorpOS v4.7.0 Official 90%-Off Indian SMB Rate Card ===`,
+    `=== CorpOS v4.7.0 Official 95%-Off Indian SMB Rate Card ===`,
     `Positioning: ${AGENCY_POSITIONING_TAGLINE}`,
     `Hosting Note: ${FREE_HOSTING_DOMAIN_NOTE}`,
     ``,

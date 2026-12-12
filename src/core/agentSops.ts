@@ -727,7 +727,7 @@ export const AGENT_SOP_CONTRACTS: Readonly<Record<string, AgentSopContract>> = {
       'Own Clarification-First Client Onboarding with Indian/Maharashtra/Marathi/Hindi common-sense entity parsing, strict Zero-Fabrication conversion copy framing, Rate Card quoting, and the empathetic 4-Stage Client Feedback & Revision Loop (`Collect -> Acknowledge -> Apply -> Close Loop`).',
     inputContract: [
       'Raw client email/WhatsApp replies in English, Marathi (Devanagari/Romanized), Hindi, or Hinglish',
-      'Existing AgencyDeal record (`clientBrief`, `onboardingStatus`, `revisionCount`, `revisionNotes`) and official 90%-off Indian SMB Rate Card',
+      'Existing AgencyDeal record (`clientBrief`, `onboardingStatus`, `revisionCount`, `revisionNotes`) and official 95%-off Indian SMB Rate Card',
       'Multilingual field-label lookahead boundaries and Maharashtra/Indian place-name & doctor/owner guards',
     ],
     stepByStepSop: [
@@ -760,7 +760,7 @@ export const AGENT_SOP_CONTRACTS: Readonly<Record<string, AgentSopContract>> = {
     inputContract: [
       'Structured prospect record + Kavya’s `audit_json` (`pain_points`, `primary_hook`) + Ananya’s relevant `sample_project`',
       'For Web Studio Stage 2: sanitized `ClientBrief`, `revisionNotes`, and Aditi’s `uxSpec`',
-      'Company Brain TONE/SERVICE rules, official 90%-off Rate Card, and strict outreach validation thresholds',
+      'Company Brain TONE/SERVICE rules, official 95%-off Rate Card, and strict outreach validation thresholds',
     ],
     stepByStepSop: [
       'For B2B outreach, lead every message with concrete client value (not generic agency features), personalized directly from Kavya’s real audit/research findings (`primary_hook`)—never generic flattery.',
@@ -817,7 +817,7 @@ export const AGENT_SOP_CONTRACTS: Readonly<Record<string, AgentSopContract>> = {
   'sales-portfolio': {
     version: SOP_CONTRACT_VERSION,
     mission:
-      'Curate verified `sample_projects` proof demos and lead Indian SMB Objection Mastery & Closing (`OBJECTION_PRICE`, `OBJECTION_ALREADY_HAVE`, `OBJECTION_TIMING`, `OBJECTION_TRUST`) using Zero-Fabrication conversion copy, official 90%-off Rate Card floors, value-first personalization, and strict ASI09 owner gating.',
+      'Curate verified `sample_projects` proof demos and lead Indian SMB Objection Mastery & Closing (`OBJECTION_PRICE`, `OBJECTION_ALREADY_HAVE`, `OBJECTION_TIMING`, `OBJECTION_TRUST`) using Zero-Fabrication conversion copy, official 95%-off Rate Card floors, value-first personalization, and strict ASI09 owner gating.',
     inputContract: [
       'Persisted `sample_projects` table with verified demo URLs, niche tags, and concrete outcomes',
       'Detected client objection category (`OBJECTION_PRICE`, `OBJECTION_ALREADY_HAVE`, `OBJECTION_TIMING`, `OBJECTION_TRUST`), official Rate Card bounds, and Kavya’s real audit findings',
