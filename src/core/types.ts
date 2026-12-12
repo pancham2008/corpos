@@ -1159,6 +1159,8 @@ export type OnboardingStatus =
   | 'PARTIAL'
   | 'COMPLETE';
 
+export type ClientDeliveryMode = 'file_handoff' | 'managed_live';
+
 export interface ClientBrief {
   business_name: string;
   contact_name: string;
@@ -1173,6 +1175,14 @@ export interface ClientBrief {
   brand_colors: string | null;
   style_preference: string | null;
   logo_or_photos_note: string | null;
+  delivery_mode?: ClientDeliveryMode | null;
+  logo_url?: string | null;
+  owner_photo_url?: string | null;
+  gallery_images?: string[];
+  video_url?: string | null;
+  brochure_pdf_url?: string | null;
+  map_url?: string | null;
+  selected_addons?: string[];
   special_requests: string[];
   missing_fields: string[];
   brief_complete: boolean;

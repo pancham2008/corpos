@@ -1928,6 +1928,16 @@ export async function processClientReply(
         extractedFields: extracted.extractedFields,
         missingFields: extracted.brief.missing_fields,
         briefComplete: extracted.brief.brief_complete,
+        deliveryMode: extracted.brief.delivery_mode ?? null,
+        selectedAddons: extracted.brief.selected_addons ?? [],
+        mediaPack: {
+          logoUrl: extracted.brief.logo_url ?? null,
+          ownerPhotoUrl: extracted.brief.owner_photo_url ?? null,
+          galleryCount: extracted.brief.gallery_images?.length ?? 0,
+          videoUrl: extracted.brief.video_url ?? null,
+          brochurePdfUrl: extracted.brief.brochure_pdf_url ?? null,
+          mapUrl: extracted.brief.map_url ?? extracted.brief.google_maps_url ?? null,
+        },
       },
       ts,
     );

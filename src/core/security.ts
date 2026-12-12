@@ -969,3 +969,292 @@ export function evaluateOwaspMatrix(
     },
   ];
 }
+
+// ============================================================================
+// UNIVERSAL WEBSITE SECURITY SHIELD (CorpOS v4.11.0)
+// ============================================================================
+
+export interface ManagedHostingHeadersOptions {
+  allowYouTubeEmbeds?: boolean;
+  extraImgHosts?: string[];
+}
+
+/**
+ * Generates a strict Cloudflare Pages `_headers` file applied to EVERY website
+ * deployed and managed-hosted by CorpOS.
+ * - Restricts scripts/styles/fonts/images/frames cleanly and blocks `javascript:` & untrusted frames
+ * - Enforces X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, and HSTS
+ */
+export function generateManagedHostingSecurityHeaders(
+  options: ManagedHostingHeadersOptions = {},
+): string {
+  const allowYouTube = options.allowYouTubeEmbeds !== false;
+  const extraImg = Array.isArray(options.extraImgHosts)
+    ? options.extraImgHosts
+        .map((h) => String(h || '').trim())
+        .filter((h) => /^https:\/\/[a-z0-9.-]+$/i.test(h))
+    : [];
+
+  const imgSrc = ['\'self\'', 'https:', 'data:', ...extraImg].join(' ');
+  const frameSrc = allowYouTube
+    ? 'https://www.youtube-nocookie.com https://www.youtube.com'
+    : '\'none\'';
+
+  const csp = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    `img-src ${imgSrc}`,
+    "media-src 'self' https:",
+    `frame-src ${frameSrc}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self' https://wa.me",
+    "frame-ancestors 'none'",
+    'upgrade-insecure-requests',
+  ].join('; ');
+
+  return [
+    '# CorpOS Universal Website Security Shield (Managed Hosting _headers)',
+    '/*',
+    `  Content-Security-Policy: ${csp}`,
+    '  X-Frame-Options: DENY',
+    '  X-Content-Type-Options: nosniff',
+    '  Referrer-Policy: strict-origin-when-cross-origin',
+    '  Permissions-Policy: camera=(), microphone=(), geolocation=()',
+    '  Strict-Transport-Security: max-age=31536000; includeSubDomains',
+    '',
+  ].join('\n');
+}
+
+const SAFE_RELATIVE_ASSET_RE = /^(?:\.\/)?[A-Za-z0-9][A-Za-z0-9._/-]{0,240}$/;
+
+/**
+ * Strictly sanitizes media/resource URLs for generated CorpOS websites.
+ * Allows ONLY:
+ *   1. Valid `https://` URLs (without embedded credentials or XSS/control characters)
+ *   2. Clean relative asset paths (`./...`, `assets/...`) with zero path traversal (`..`)
+ * Strictly rejects `javascript:`, `vbscript:`, `data:`, `http:`, protocol-relative `//`,
+ * HTML injection characters (`<`, `>`, `"`, `'`), and encoded scheme bypass attempts.
+ */
+export function sanitizeMediaUrl(url: string | null | undefined): string | null {
+  if (typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+
+  // Reject ASCII control characters, whitespace, quotes, backticks, angle brackets, or backslashes
+  if (/[\u0000-\u0020\u007F<>"'`\\]/.test(trimmed)) return null;
+
+  // Decode for defensive scheme inspection (blocks percent-encoded javascript:/data:/vbscript:)
+  let decoded = trimmed;
+  try {
+    decoded = decodeURIComponent(trimmed);
+  } catch {
+    return null;
+  }
+  const normalizedCompact = decoded.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+  if (
+    normalizedCompact.startsWith('javascript:') ||
+    normalizedCompact.startsWith('vbscript:') ||
+    normalizedCompact.startsWith('data:') ||
+    normalizedCompact.startsWith('blob:') ||
+    normalizedCompact.startsWith('file:') ||
+    normalizedCompact.startsWith('http:') ||
+    normalizedCompact.startsWith('//')
+  ) {
+    return null;
+  }
+
+  // Case 1: Strict HTTPS URL
+  if (/^https:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:') return null;
+      if (!parsed.hostname || parsed.hostname.length > 253) return null;
+      if (parsed.username || parsed.password) return null;
+      const serialized = parsed.toString();
+      if (/[\u0000-\u0020\u007F<>"'`]/.test(serialized)) return null;
+      return serialized;
+    } catch {
+      return null;
+    }
+  }
+
+  // Case 2: Clean relative asset path (e.g. "./assets/logo.png", "assets/clinic.webp")
+  if (trimmed.includes('..') || trimmed.includes('//') || trimmed.includes(':')) {
+    return null;
+  }
+  if (!SAFE_RELATIVE_ASSET_RE.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+interface NodeCryptoSubset {
+  createHmac(
+    algorithm: string,
+    key: string | Uint8Array,
+  ): {
+    update(data: string): { digest(encoding: 'base64url'): string };
+  };
+  timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean;
+}
+
+function getNodeCryptoModule(): NodeCryptoSubset {
+  const proc = (
+    globalThis as {
+      process?: { getBuiltinModule?: (id: string) => unknown };
+    }
+  ).process;
+  const mod = proc?.getBuiltinModule?.('node:crypto') as NodeCryptoSubset | undefined;
+  if (!mod || typeof mod.createHmac !== 'function' || typeof mod.timingSafeEqual !== 'function') {
+    throw new Error('Node built-in crypto module is required for HMAC resource token signing.');
+  }
+  return mod;
+}
+
+function encodeBase64UrlUtf8(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeBase64UrlUtf8(input: string): string | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(input)) return null;
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (input.length % 4)) % 4);
+  try {
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+export interface ResourceTokenVerification {
+  valid: boolean;
+  siteSlug: string;
+  resourceId: string | null;
+  reason?: string;
+}
+
+/**
+ * Signs a site-scoped resource identifier (table, slot, booking, order, page parameter)
+ * using HMAC-SHA256 so URL parameters across CorpOS websites are tamper-proof (OWASP A01 Anti-IDOR).
+ */
+export function signResourceToken(
+  siteSlug: string,
+  resourceId: string,
+  secret: string,
+): string {
+  const cleanSite = String(siteSlug || '').trim().toLowerCase();
+  const cleanResource = String(resourceId || '').trim();
+  const cleanSecret = String(secret || '');
+
+  if (!cleanSite || !/^[a-z0-9][a-z0-9_-]{0,80}$/.test(cleanSite)) {
+    throw new Error('Invalid siteSlug for resource token signing.');
+  }
+  if (!cleanResource || cleanResource.length > 256) {
+    throw new Error('Invalid resourceId for resource token signing.');
+  }
+  if (!cleanSecret || cleanSecret.length < 8) {
+    throw new Error('Signing secret must be at least 8 characters.');
+  }
+
+  const nodeCrypto = getNodeCryptoModule();
+  const payload = encodeBase64UrlUtf8(cleanResource);
+  const signature = nodeCrypto
+    .createHmac('sha256', cleanSecret)
+    .update(`corpos-res-v1:${cleanSite}:${cleanResource}`)
+    .digest('base64url');
+  return `${payload}.${signature}`;
+}
+
+/**
+ * Verifies an HMAC-SHA256 resource token using constant-time `crypto.timingSafeEqual`
+ * to prevent URL-bar tampering and cross-site token replay (OWASP A01 Anti-IDOR).
+ */
+export function verifyResourceToken(
+  siteSlug: string,
+  token: string,
+  secret: string,
+): ResourceTokenVerification {
+  const cleanSite = String(siteSlug || '').trim().toLowerCase();
+  const rawToken = String(token || '').trim();
+  const cleanSecret = String(secret || '');
+
+  if (!cleanSite || !rawToken || !cleanSecret) {
+    return {
+      valid: false,
+      siteSlug: cleanSite,
+      resourceId: null,
+      reason: 'Missing siteSlug, token, or signing secret.',
+    };
+  }
+
+  const parts = rawToken.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return {
+      valid: false,
+      siteSlug: cleanSite,
+      resourceId: null,
+      reason: 'Malformed resource token format.',
+    };
+  }
+
+  const [payloadB64, providedSig] = parts;
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(providedSig)) {
+    return {
+      valid: false,
+      siteSlug: cleanSite,
+      resourceId: null,
+      reason: 'Invalid resource token signature encoding.',
+    };
+  }
+
+  const decodedResource = decodeBase64UrlUtf8(payloadB64);
+  if (!decodedResource) {
+    return {
+      valid: false,
+      siteSlug: cleanSite,
+      resourceId: null,
+      reason: 'Invalid resource token payload encoding.',
+    };
+  }
+
+  const nodeCrypto = getNodeCryptoModule();
+  const expectedSig = nodeCrypto
+    .createHmac('sha256', cleanSecret)
+    .update(`corpos-res-v1:${cleanSite}:${decodedResource}`)
+    .digest('base64url');
+
+  const encoder = new TextEncoder();
+  const providedBytes = encoder.encode(providedSig);
+  const expectedBytes = encoder.encode(expectedSig);
+
+  if (
+    providedBytes.length !== expectedBytes.length ||
+    !nodeCrypto.timingSafeEqual(providedBytes, expectedBytes)
+  ) {
+    return {
+      valid: false,
+      siteSlug: cleanSite,
+      resourceId: null,
+      reason: 'Resource token signature mismatch (tampered or cross-site replay blocked).',
+    };
+  }
+
+  return {
+    valid: true,
+    siteSlug: cleanSite,
+    resourceId: decodedResource,
+  };
+}
+

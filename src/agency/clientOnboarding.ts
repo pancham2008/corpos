@@ -16,12 +16,14 @@ import type { ClientBrief } from '../core/types.ts';
 import {
   AGENCY_POSITIONING_TAGLINE,
   FREE_HOSTING_DOMAIN_NOTE,
+  calculateDeliveryPricing,
   evaluateNegotiationOffer,
   formatInr,
   getPricingService,
   type AgencyServiceId,
   type NegotiationEvaluation,
 } from '../core/pricingCatalog.ts';
+import { sanitizeMediaUrl } from '../core/security.ts';
 import { escapeHtml } from './deliverableGenerator.ts';
 
 const INJECTION_PATTERNS: readonly RegExp[] = [
@@ -98,11 +100,23 @@ const LABEL_COLORS =
 const LABEL_STYLE =
   '(?:design\\s+style|look\\s+and\\s+feel|style|vibe)';
 const LABEL_LOGO =
-  '(?:logo(?:\\s*\\/\\s*photos?)?|photos?|images?|लोगो|फोटो)';
+  '(?:logo(?:\\s*(?:url|link|\\s*\\/\\s*photos?))?|लोगो)';
+const LABEL_OWNER_PHOTO =
+  '(?:(?:owner|doctor|founder|team|profile)\\s+(?:photo|image|portrait|pic)(?:\\s*(?:url|link))?)';
+const LABEL_GALLERY =
+  '(?:(?:clinic|shop|office|store|studio|gallery)\\s+(?:photos?|images?|pics?)|gallery(?:\\s*(?:urls?|links?|images?))?|(?<!\\b(?:owner|doctor|founder|team|profile)\\s+)(?:photos?|images?)|फोटो)';
+const LABEL_VIDEO =
+  '(?:(?:youtube|mp4|promo|intro|clinic|shop)?\\s*video(?:\\s*(?:url|link))?|youtube(?:\\s*(?:url|link))?)';
+const LABEL_BROCHURE =
+  '(?:(?:pdf\\s+)?(?:brochure|menu|catalogue|catalog|price\\s*list)(?:\\s*(?:pdf|url|link))?|brochure\\s*\\/\\s*menu|pdf(?:\\s*(?:url|link))?)';
+const LABEL_DELIVERY =
+  '(?:delivery(?:\\s*(?:option|mode|preference))?|hosting(?:\\s*(?:option|mode|preference))?|option\\s+choice)';
+const LABEL_ADDONS =
+  '(?:(?:optional\\s+)?add[-\\s]?ons?|extras?)';
 const LABEL_DOCTOR =
   '(?:doctor(?:\\s*\\/\\s*(?:owner|founder))?|dr\\.?|owner|founder|proprietor|डॉक्टर|मालक|नाव|नाम)';
 const LABEL_SPECIAL =
-  '(?:special\\s+requests?|extra\\s+features?|notes?|extra|इतर|खास)';
+  '(?:special\\s+requests?|extra\\s+(?:features?|specs?)|notes?|extra|इतर|खास)';
 
 const ALL_FIELD_LABELS_SRC = [
   LABEL_WHATSAPP,
@@ -112,6 +126,12 @@ const ALL_FIELD_LABELS_SRC = [
   LABEL_ADDRESS,
   LABEL_COLORS,
   LABEL_STYLE,
+  LABEL_OWNER_PHOTO,
+  LABEL_GALLERY,
+  LABEL_VIDEO,
+  LABEL_BROCHURE,
+  LABEL_DELIVERY,
+  LABEL_ADDONS,
   LABEL_LOGO,
   LABEL_DOCTOR,
   LABEL_SPECIAL,
@@ -362,6 +382,14 @@ export function createEmptyClientBrief(defaults?: {
     brand_colors: null,
     style_preference: null,
     logo_or_photos_note: null,
+    delivery_mode: null,
+    logo_url: null,
+    owner_photo_url: null,
+    gallery_images: [],
+    video_url: null,
+    brochure_pdf_url: null,
+    map_url: null,
+    selected_addons: [],
     special_requests: [],
     missing_fields: ['whatsapp_number', 'services', 'business_timings', 'address', 'brand_colors'],
     brief_complete: false,
@@ -506,6 +534,26 @@ export function extractClientBrief(
     services: Array.isArray(existingBrief?.services)
       ? existingBrief.services.filter((s) => isValidServiceCandidate(s, existingBrief?.owner_name))
       : [],
+    delivery_mode:
+      existingBrief?.delivery_mode === 'file_handoff' ||
+      existingBrief?.delivery_mode === 'managed_live'
+        ? existingBrief.delivery_mode
+        : null,
+    logo_url: sanitizeMediaUrl(existingBrief?.logo_url) ?? null,
+    owner_photo_url: sanitizeMediaUrl(existingBrief?.owner_photo_url) ?? null,
+    gallery_images: Array.isArray(existingBrief?.gallery_images)
+      ? dedupeStrings(
+          existingBrief.gallery_images
+            .map((u) => sanitizeMediaUrl(u))
+            .filter((u): u is string => Boolean(u)),
+        )
+      : [],
+    video_url: sanitizeMediaUrl(existingBrief?.video_url) ?? null,
+    brochure_pdf_url: sanitizeMediaUrl(existingBrief?.brochure_pdf_url) ?? null,
+    map_url: sanitizeMediaUrl(existingBrief?.map_url || existingBrief?.google_maps_url) ?? null,
+    selected_addons: Array.isArray(existingBrief?.selected_addons)
+      ? dedupeStrings(existingBrief.selected_addons)
+      : [],
     special_requests: Array.isArray(existingBrief?.special_requests)
       ? [...existingBrief.special_requests]
       : [],
@@ -574,14 +622,19 @@ export function extractClientBrief(
       }
     }
 
-    // 4. Google Maps URL
+    // 4. Google Maps URL (`google_maps_url` + `map_url` alias)
     const mapsMatch = text.match(
       /https?:\/\/(?:www\.)?(?:maps\.google\.com|google\.com\/maps|goo\.gl\/maps|maps\.app\.goo\.gl)[^\s<>)"']*/i,
     );
-    if (mapsMatch && mapsMatch[0] !== merged.google_maps_url) {
-      merged.google_maps_url = mapsMatch[0].replace(/[.,;]+$/, '');
-      extractedFields.push('google_maps_url');
-      parsedChanges.push('Added Google Maps location link');
+    if (mapsMatch) {
+      const cleanedMapUrl = sanitizeMediaUrl(mapsMatch[0].replace(/[.,;]+$/, ''));
+      if (cleanedMapUrl && cleanedMapUrl !== merged.google_maps_url) {
+        merged.google_maps_url = cleanedMapUrl;
+        merged.map_url = cleanedMapUrl;
+        extractedFields.push('google_maps_url');
+        extractedFields.push('map_url');
+        parsedChanges.push('Added Google Maps location link');
+      }
     }
 
     // 5. Services (strict boundary-stopped labeled value + "add <X> service" + known niche services)
@@ -728,14 +781,133 @@ export function extractClientBrief(
       parsedChanges.push(`Updated visual style preference to ${merged.style_preference}`);
     }
 
-    // 10. Logo / photos note (strict boundary lookahead)
+    // 10. Logo / photos note + Client Media Pack URLs (strictly sanitized via sanitizeMediaUrl)
+    const extractSafeUrlsFromSnippet = (snippet: string | null): string[] => {
+      if (!snippet) return [];
+      const tokens = snippet
+        .split(/[\s,;]+/)
+        .map((t) => t.replace(/^[([{"']+|[)\]}"'.,;]+$/g, '').trim())
+        .filter(Boolean);
+      const valid: string[] = [];
+      for (const tok of tokens) {
+        const isUrlLike = /^https?:\/\//i.test(tok) || /^(?:\.\/)?assets\//i.test(tok);
+        if (!isUrlLike) continue;
+        const safe = sanitizeMediaUrl(tok);
+        if (safe) valid.push(safe);
+      }
+      return dedupeStrings(valid);
+    };
+
     const labeledLogo = extractLabeledFieldValue(text, LABEL_LOGO);
     if (labeledLogo) {
+      const logoUrls = extractSafeUrlsFromSnippet(labeledLogo);
+      if (logoUrls.length > 0 && logoUrls[0] !== merged.logo_url) {
+        merged.logo_url = logoUrls[0];
+        extractedFields.push('logo_url');
+        parsedChanges.push('Added brand logo asset URL');
+      }
       const note = cleanBoundaryTrim(labeledLogo, 140);
       if (note && !RAW_FIELD_LABEL_INLINE_RE.test(note) && note !== merged.logo_or_photos_note) {
         merged.logo_or_photos_note = note;
         extractedFields.push('logo_or_photos_note');
         parsedChanges.push(`Noted logo/photos guidance: ${note}`);
+      }
+    }
+
+    const labeledOwnerPhoto = extractLabeledFieldValue(text, LABEL_OWNER_PHOTO);
+    if (labeledOwnerPhoto) {
+      const ownerPhotos = extractSafeUrlsFromSnippet(labeledOwnerPhoto);
+      if (ownerPhotos.length > 0 && ownerPhotos[0] !== merged.owner_photo_url) {
+        merged.owner_photo_url = ownerPhotos[0];
+        extractedFields.push('owner_photo_url');
+        parsedChanges.push('Added owner/doctor portrait photo URL');
+      }
+    }
+
+    const labeledGallery = extractLabeledFieldValue(text, LABEL_GALLERY);
+    if (labeledGallery) {
+      const galleryUrls = extractSafeUrlsFromSnippet(labeledGallery);
+      if (galleryUrls.length > 0) {
+        const beforeCount = (merged.gallery_images ?? []).length;
+        merged.gallery_images = dedupeStrings([...(merged.gallery_images ?? []), ...galleryUrls]);
+        if (merged.gallery_images.length > beforeCount) {
+          extractedFields.push('gallery_images');
+          parsedChanges.push(`Added ${merged.gallery_images.length - beforeCount} gallery photo(s)`);
+        }
+      }
+    }
+
+    const labeledVideo = extractLabeledFieldValue(text, LABEL_VIDEO);
+    const inlineVideoMatch = text.match(
+      /https:\/\/(?:(?:www\.)?youtube\.com\/(?:watch\?v=[A-Za-z0-9_-]{11}|shorts\/[A-Za-z0-9_-]{11}|embed\/[A-Za-z0-9_-]{11})|youtu\.be\/[A-Za-z0-9_-]{11}|[^\s<>)"']+\.(?:mp4|webm))/i,
+    );
+    const videoCandidate =
+      extractSafeUrlsFromSnippet(labeledVideo)[0] ??
+      (inlineVideoMatch ? sanitizeMediaUrl(inlineVideoMatch[0].replace(/[.,;]+$/, '')) : null);
+    if (videoCandidate && videoCandidate !== merged.video_url) {
+      merged.video_url = videoCandidate;
+      extractedFields.push('video_url');
+      parsedChanges.push('Added video/YouTube showcase link');
+    }
+
+    const labeledBrochure = extractLabeledFieldValue(text, LABEL_BROCHURE);
+    const inlinePdfMatch = text.match(/https:\/\/[^\s<>)"']+\.pdf(?:\?[^\s<>)"']*)?/i);
+    const brochureCandidate =
+      extractSafeUrlsFromSnippet(labeledBrochure)[0] ??
+      (inlinePdfMatch ? sanitizeMediaUrl(inlinePdfMatch[0].replace(/[.,;]+$/, '')) : null);
+    if (brochureCandidate && brochureCandidate !== merged.brochure_pdf_url) {
+      merged.brochure_pdf_url = brochureCandidate;
+      extractedFields.push('brochure_pdf_url');
+      parsedChanges.push('Added brochure/menu PDF link');
+    }
+
+    // 10b. Delivery Mode (Option A file_handoff vs Option B managed_live)
+    const labeledDelivery = extractLabeledFieldValue(text, LABEL_DELIVERY);
+    const deliverySurface = `${labeledDelivery || ''} ${text}`;
+    let detectedDeliveryMode: 'file_handoff' | 'managed_live' | null = null;
+    if (
+      /\b(?:option\s*a|file[_\s-]?handoff|self[- ]?hosted|html\s*(?:file|folder)\s*handoff|host\s*(?:it\s+)?(?:myself|ourselves))\b/i.test(
+        deliverySurface,
+      )
+    ) {
+      detectedDeliveryMode = 'file_handoff';
+    } else if (
+      /\b(?:option\s*b|managed[_\s-]?live|managed\s+(?:live\s+)?hosting|host\s+(?:it\s+)?for\s+(?:me|us)|you\s+host\s+it)\b/i.test(
+        deliverySurface,
+      )
+    ) {
+      detectedDeliveryMode = 'managed_live';
+    }
+    if (detectedDeliveryMode && detectedDeliveryMode !== merged.delivery_mode) {
+      merged.delivery_mode = detectedDeliveryMode;
+      extractedFields.push('delivery_mode');
+      parsedChanges.push(
+        detectedDeliveryMode === 'file_handoff'
+          ? 'Selected Option A (One-Time Self-Hosted HTML File Only, ₹0/mo care)'
+          : 'Selected Option B (Managed Live Hosting + Security + ₹299/mo Care)',
+      );
+    }
+
+    // 10c. Optional Add-Ons
+    const detectedAddons: string[] = [];
+    const labeledAddons = extractLabeledFieldValue(text, LABEL_ADDONS);
+    const addonSurface = `${labeledAddons || ''} ${text}`;
+    if (/\b(?:google\s+maps?\s+seo|gmb\s+seo|local\s+seo|review\s+qr)\b/i.test(addonSurface)) {
+      detectedAddons.push('Google Maps SEO (₹299)');
+    }
+    if (/\b(?:whatsapp\s+follow[- ]?up|automated\s+follow[- ]?up)\b/i.test(addonSurface)) {
+      detectedAddons.push('WhatsApp Follow-up (₹399)');
+    }
+    if (/\b(?:monthly\s+care|care\s+retainer|managed\s+updates)\b/i.test(addonSurface)) {
+      detectedAddons.push('Monthly Care (₹299/mo)');
+    }
+    if (detectedAddons.length > 0) {
+      const beforeAddons = new Set((merged.selected_addons ?? []).map((a) => a.toLowerCase()));
+      merged.selected_addons = dedupeStrings([...(merged.selected_addons ?? []), ...detectedAddons]);
+      const addedAddons = merged.selected_addons.filter((a) => !beforeAddons.has(a.toLowerCase()));
+      if (addedAddons.length > 0) {
+        extractedFields.push('selected_addons');
+        parsedChanges.push(`Selected add-ons: ${addedAddons.join(', ')}`);
       }
     }
 
@@ -804,6 +976,25 @@ export function formatClientBriefSummary(brief: ClientBrief, dealId?: string): s
     `Address: ${brief.address || 'Not provided yet'}${brief.google_maps_url ? ` (${brief.google_maps_url})` : ''}`,
     `Brand Colors / Style: ${brief.brand_colors || 'Default'} / ${brief.style_preference || 'Clean Modern'}`,
   );
+  if (brief.delivery_mode) {
+    lines.push(
+      `Delivery Option: ${brief.delivery_mode === 'file_handoff' ? 'Option A — Self-Hosted HTML/Folder Handoff (₹200 off)' : 'Option B — Managed Live Hosting + Security (₹500/mo Care)'}`,
+    );
+  }
+  if (brief.selected_addons && brief.selected_addons.length > 0) {
+    lines.push(`Selected Add-Ons: ${brief.selected_addons.join(', ')}`);
+  }
+  const mediaParts: string[] = [];
+  if (brief.logo_url) mediaParts.push(`Logo: ${brief.logo_url}`);
+  if (brief.owner_photo_url) mediaParts.push(`Owner Photo: ${brief.owner_photo_url}`);
+  if (brief.gallery_images && brief.gallery_images.length > 0) {
+    mediaParts.push(`Gallery: ${brief.gallery_images.length} photo(s)`);
+  }
+  if (brief.video_url) mediaParts.push(`Video: ${brief.video_url}`);
+  if (brief.brochure_pdf_url) mediaParts.push(`Brochure PDF: ${brief.brochure_pdf_url}`);
+  if (mediaParts.length > 0) {
+    lines.push(`Media Pack: ${mediaParts.join(' | ')}`);
+  }
   if (brief.logo_or_photos_note) {
     lines.push(`Logo/Photos: ${brief.logo_or_photos_note}`);
   }
@@ -828,6 +1019,7 @@ export function buildOnboardingQuestionnaireEmail(input: {
   niche: string;
   missingFields?: string[];
   payeeName?: string;
+  serviceId?: AgencyServiceId;
 }): {
   subject: string;
   textBody: string;
@@ -835,21 +1027,42 @@ export function buildOnboardingQuestionnaireEmail(input: {
 } {
   const first = input.firstName || 'there';
   const client = input.clientName || 'your business';
+  const serviceId: AgencyServiceId = input.serviceId ?? 'boutique_website';
+  const optionA = calculateDeliveryPricing(serviceId, 'file_handoff');
+  const optionB = calculateDeliveryPricing(serviceId, 'managed_live');
   const signOffName = input.payeeName ? `Priya (on behalf of ${input.payeeName})` : 'Priya';
   const safeFirst = escapeHtml(first);
   const safeClient = escapeHtml(client);
   const safeSignOff = escapeHtml(signOffName);
 
-  const subject = `Quick details to personalize ${client}'s website`;
+  const subject = `Quick details & delivery options to personalize ${client}'s website`;
+
+  const packIncluded = [
+    `Custom mobile-first ${optionB.serviceName} tailored for ${client} (${input.niche || 'local business'})`,
+    `Direct WhatsApp booking flow, transparent services & pricing section, FAQs, Local SEO metadata, and printable Website Counter QR Standee`,
+    `Enterprise Security Shield headers & live preview review before final confirmation`,
+  ];
+
+  const deliveryOptions = [
+    `Option B — Managed Live Hosting + Security (Recommended Super-Offer): ₹${formatInr(optionB.oneTimeInr)} setup${optionB.monthlyCareInr > 0 ? ` + ₹${formatInr(optionB.monthlyCareInr)}/mo Monthly Care (just ₹${Math.max(1, Math.round(optionB.monthlyCareInr / 30))}/day!)` : ' one-time'}. We host it live with universal security headers and handle your WhatsApp-requested updates.`,
+    `Option A — One-Time Self-Hosted HTML/Folder Handoff (No Monthly Care): ₹${formatInr(optionA.oneTimeInr)} one-time (₹0/mo). We hand over the clean HTML/folder bundle and you host it on your own server.`,
+  ];
+
+  const optionalAddons = [
+    `Google Maps SEO + Printable Review QR Kit — ₹299 one-time`,
+    `WhatsApp Auto Follow-up Setup — ₹399 one-time`,
+    `Website & Growth Audit Report — ₹149 one-time (free hook on website deals)`,
+  ];
 
   const questions = [
-    '1. Business WhatsApp Number: Which phone/WhatsApp number should the booking button connect to?',
-    '2. Top Services / Offerings: What are the main 3-5 services or treatments you want highlighted?',
-    '3. Working Hours & Address: What are your opening days/timings and address (or Google Maps link)?',
-    '4. Preferred Colors & Style: Any brand colors or visual feel you love (e.g., medical teal, navy blue, warm gold, clean minimal)?',
-    '5. Logo or Photos: Would you like to attach your logo or clinic/office photos for the page?',
+    `1. Delivery Choice (Option B Managed Live ₹${formatInr(optionB.oneTimeInr)} + ₹${formatInr(optionB.monthlyCareInr)}/mo OR Option A HTML File Only ₹${formatInr(optionA.oneTimeInr)}) & Any Add-Ons: Let us know which option and add-ons you prefer.`,
+    '2. Business WhatsApp Number: Which phone/WhatsApp number should the booking button connect to?',
+    '3. Top Services / Offerings: What are the main 3-5 services or treatments you want highlighted?',
+    '4. Working Hours & Address: What are your opening days/timings and address?',
+    '5. Preferred Colors & Style: Any brand colors or visual feel you love (e.g., medical teal, navy blue, warm gold, clean minimal)?',
     '6. Doctor / Founder Name & Experience (Optional): Would you like us to feature the doctor or founder name, degrees, and experience (e.g., Dr. Name, BDS/MDS, 10 yrs)?',
-    '7. Extra Features: Any specific sections you would like included (e.g., pricing list, doctor/team profile, FAQs, or testimonials)?',
+    '7. Brand Media & Links (Optional — reply with links or attachments): Logo, Owner/Doctor Photo, Clinic/Shop Photos, YouTube/MP4 Video link, PDF Brochure/Menu, and Google Maps link.',
+    '8. Extra Specs or Features: Any specific sections you would like included (e.g., pricing list, doctor/team profile, FAQs, or testimonials)?',
   ];
 
   const textBody = [
@@ -857,7 +1070,16 @@ export function buildOnboardingQuestionnaireEmail(input: {
     '',
     `Thank you for getting back to us! We are excited to put together a custom website preview for ${client}.`,
     '',
-    `Before our design team starts building, could you quickly reply with a few details so everything on your preview is 100% accurate from day one?`,
+    `What's Included in Your Pack:`,
+    ...packIncluded.map((item) => `- ${item}`),
+    '',
+    `Two Simple Delivery Options:`,
+    ...deliveryOptions.map((item) => `- ${item}`),
+    '',
+    `Optional Add-Ons (pick any if helpful):`,
+    ...optionalAddons.map((item) => `- ${item}`),
+    '',
+    `Reply with whichever details & brand media you have handy (extra specs, Logo, Owner/Doctor Photo, Clinic/Shop Photos, YouTube/MP4 Video link, PDF Brochure/Menu, and Google Maps link):`,
     '',
     ...questions,
     '',
@@ -867,6 +1089,11 @@ export function buildOnboardingQuestionnaireEmail(input: {
     `Warm regards,`,
     signOffName,
   ].join('\n');
+
+  const renderBulletList = (items: string[]) =>
+    items
+      .map((item) => `<li style="margin:0 0 8px 0;line-height:1.55;">${escapeHtml(item)}</li>`)
+      .join('\n');
 
   const questionsHtml = questions
     .map((q) => {
@@ -881,11 +1108,27 @@ export function buildOnboardingQuestionnaireEmail(input: {
 <html lang="en">
 <head><meta charset="UTF-8" /></head>
 <body style="margin:0;padding:0;background:#f8fafc;color:#1e293b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;">
-  <div style="max-width:600px;margin:0 auto;padding:24px 16px;">
+  <div style="max-width:620px;margin:0 auto;padding:24px 16px;">
     <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:28px 24px;">
       <p style="margin:0 0 14px 0;">Hi ${safeFirst},</p>
       <p style="margin:0 0 16px 0;">Thank you for getting back to us! We are excited to put together a custom website preview for <strong>${safeClient}</strong>.</p>
-      <p style="margin:0 0 16px 0;">Before our team starts building, could you reply with a few quick details so your WhatsApp booking button, services, and branding are accurate from day one?</p>
+      <div style="background:#f0fdfa;border:1px solid #99f6e4;border-radius:8px;padding:14px 16px;margin:0 0 16px 0;">
+        <p style="margin:0 0 8px 0;font-weight:700;color:#0f766e;">What's Included in Your Pack</p>
+        <ul style="margin:0;padding:0 0 0 18px;">
+          ${renderBulletList(packIncluded)}
+        </ul>
+      </div>
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px;margin:0 0 16px 0;">
+        <p style="margin:0 0 8px 0;font-weight:700;color:#0f172a;">Choose Your Delivery Option</p>
+        <ul style="margin:0 0 12px 0;padding:0 0 0 18px;">
+          ${renderBulletList(deliveryOptions)}
+        </ul>
+        <p style="margin:0 0 8px 0;font-weight:700;color:#0f172a;">Optional Add-Ons</p>
+        <ul style="margin:0;padding:0 0 0 18px;">
+          ${renderBulletList(optionalAddons)}
+        </ul>
+      </div>
+      <p style="margin:0 0 12px 0;">Reply with your preferred option, any extra specs, and your brand media (Logo, Owner/Doctor Photo, Clinic/Shop Photos, YouTube/MP4 Video link, PDF Brochure/Menu, and Google Maps link):</p>
       <div style="background:#f8fafc;border-left:3px solid #0f766e;border-radius:8px;padding:16px 18px;margin:0 0 18px 0;">
         <ol style="margin:0;padding:0 0 0 18px;list-style:none;">
           ${questionsHtml}

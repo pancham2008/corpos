@@ -8,8 +8,17 @@
  *   Stage 2 — Meera (`sales-copywriter`) : Conversion Web Copy Engine (`COPY_CREATED`)
  *   Stage 3 — Devansh (`eng-frontend`) &
  *             Rohan (`eng-dev`)          : Full Single-File Interactive HTML5 Build (`FRONTEND_BUILT`)
- *   Stage 4 — Zoya (`qa-design-critic`)  : Executable HTML/JS/Mobile QA + Auto-Repair (`QA_CRITIC_REPAIR`, `QA_CRITIC_PASSED`)
+ *   Stage 4 — Zoya (`qa-design-critic`)  : Executable HTML/JS/Mobile/Security QA + Auto-Repair (`QA_CRITIC_REPAIR`, `QA_CRITIC_PASSED`)
  */
+
+import { sanitizeMediaUrl, scanForSecrets } from '../core/security.ts';
+import {
+  buildQrMicroAppBundle,
+  buildTablesQrSheet,
+  createMicroAppSignedToken,
+  QR_MICRO_APP_TYPES,
+  verifyMicroAppSignedToken,
+} from './qrMicroApps.mjs';
 
 /**
  * Escapes HTML special characters to prevent XSS / broken markup.
@@ -203,6 +212,14 @@ function sanitizeBriefForStudio(clientBrief) {
     ? sanitizeStudioField(clientBrief.owner_qualification, 80)
     : null;
   const resolvedAddress = resolveBriefAddress(clientBrief);
+  const safeLogoUrl = sanitizeMediaUrl(clientBrief.logo_url);
+  const safeOwnerPhotoUrl = sanitizeMediaUrl(clientBrief.owner_photo_url);
+  const safeGalleryImages = Array.isArray(clientBrief.gallery_images)
+    ? [...new Set(clientBrief.gallery_images.map((u) => sanitizeMediaUrl(u)).filter(Boolean))].slice(0, 12)
+    : [];
+  const safeVideoUrl = sanitizeMediaUrl(clientBrief.video_url);
+  const safeBrochurePdfUrl = sanitizeMediaUrl(clientBrief.brochure_pdf_url);
+  const safeMapUrl = sanitizeMediaUrl(clientBrief.map_url || clientBrief.google_maps_url);
   return {
     ...clientBrief,
     business_name: clientBrief.business_name ? sanitizeStudioField(clientBrief.business_name, 100) : '',
@@ -213,6 +230,13 @@ function sanitizeBriefForStudio(clientBrief) {
       : null,
     address: resolvedAddress,
     ...(clientBrief.city_address !== undefined ? { city_address: resolvedAddress } : {}),
+    google_maps_url: safeMapUrl,
+    map_url: safeMapUrl,
+    logo_url: safeLogoUrl,
+    owner_photo_url: safeOwnerPhotoUrl,
+    gallery_images: safeGalleryImages,
+    video_url: safeVideoUrl,
+    brochure_pdf_url: safeBrochurePdfUrl,
     brand_colors: clientBrief.brand_colors
       ? sanitizeStudioField(clientBrief.brand_colors, 60)
       : null,
@@ -222,6 +246,144 @@ function sanitizeBriefForStudio(clientBrief) {
           .filter((s) => isCleanStudioServiceTitle(s, ownerName))
       : [],
   };
+}
+
+function extractYouTubeEmbedUrl(url) {
+  if (!url) return null;
+  const safe = sanitizeMediaUrl(url);
+  if (!safe) return null;
+  try {
+    const parsed = new URL(safe);
+    const host = parsed.hostname.toLowerCase();
+    let videoId = null;
+    if (host === 'youtu.be') {
+      videoId = parsed.pathname.replace(/^\/+/, '').split('/')[0];
+    } else if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com' || host === 'www.youtube-nocookie.com') {
+      if (parsed.pathname === '/watch') {
+        videoId = parsed.searchParams.get('v');
+      } else if (parsed.pathname.startsWith('/embed/') || parsed.pathname.startsWith('/shorts/')) {
+        videoId = parsed.pathname.split('/')[2];
+      }
+    }
+    if (videoId && /^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+      return `https://www.youtube-nocookie.com/embed/${videoId}`;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isDirectVideoFileUrl(url) {
+  if (!url) return false;
+  return /\.(?:mp4|webm|ogg)(?:\?[^#]*)?$/i.test(String(url));
+}
+
+function resolveClientMediaPack(clientBrief) {
+  const logoUrl = sanitizeMediaUrl(clientBrief?.logo_url);
+  const ownerPhotoUrl = sanitizeMediaUrl(clientBrief?.owner_photo_url);
+  const galleryImages = Array.isArray(clientBrief?.gallery_images)
+    ? [...new Set(clientBrief.gallery_images.map((u) => sanitizeMediaUrl(u)).filter(Boolean))].slice(0, 12)
+    : [];
+  const videoUrl = sanitizeMediaUrl(clientBrief?.video_url);
+  const youtubeEmbedUrl = extractYouTubeEmbedUrl(videoUrl);
+  const directVideoUrl = !youtubeEmbedUrl && isDirectVideoFileUrl(videoUrl) ? videoUrl : null;
+  const brochurePdfUrl = sanitizeMediaUrl(clientBrief?.brochure_pdf_url);
+  const rawMap = sanitizeMediaUrl(clientBrief?.map_url || clientBrief?.google_maps_url);
+  const mapUrl = rawMap && !STUDIO_CLI_FLAG_RE.test(rawMap) ? rawMap : null;
+
+  return {
+    logoUrl,
+    ownerPhotoUrl,
+    galleryImages,
+    videoUrl,
+    youtubeEmbedUrl,
+    directVideoUrl,
+    brochurePdfUrl,
+    mapUrl,
+    hasShowcaseMedia: Boolean(
+      galleryImages.length > 0 || youtubeEmbedUrl || directVideoUrl || brochurePdfUrl,
+    ),
+  };
+}
+
+function renderBrandMarkHtml(logoUrl, monogram, safeBusinessName) {
+  if (logoUrl) {
+    return `<img class="brand-logo" src="${escapeHtml(logoUrl)}" alt="${safeBusinessName} logo" loading="eager" decoding="async" />`;
+  }
+  return `<span class="brand-mark" aria-hidden="true">${monogram}</span>`;
+}
+
+function renderLeaderPortraitVisualHtml(ownerPhotoUrl, leader) {
+  if (ownerPhotoUrl) {
+    return `<img class="leader-photo" src="${escapeHtml(ownerPhotoUrl)}" alt="${escapeHtml(leader.name)}" loading="lazy" decoding="async" />`;
+  }
+  return `<div class="leader-monogram" aria-hidden="true">${escapeHtml(leader.monogram)}</div>`;
+}
+
+function renderClientVideoBlockHtml(media, safeBusinessName) {
+  if (media.youtubeEmbedUrl) {
+    return `
+          <div class="client-video-frame">
+            <iframe src="${escapeHtml(media.youtubeEmbedUrl)}" title="${safeBusinessName} video tour" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+          </div>`;
+  }
+  if (media.directVideoUrl) {
+    return `
+          <div class="client-video-frame">
+            <video controls playsinline preload="metadata" aria-label="${safeBusinessName} video">
+              <source src="${escapeHtml(media.directVideoUrl)}" />
+            </video>
+          </div>`;
+  }
+  return '';
+}
+
+function renderClientBrochureBarHtml(media, safeBusinessName) {
+  if (!media.brochurePdfUrl) return '';
+  return `
+        <div class="brochure-cta-bar">
+          <div>
+            <strong>Brochure &amp; Service Menu (PDF)</strong>
+            <span>Download the complete ${safeBusinessName} brochure for offline viewing and family sharing.</span>
+          </div>
+          <a class="btn btn-primary" href="${escapeHtml(media.brochurePdfUrl)}" target="_blank" rel="noopener noreferrer">View / Download Brochure (PDF) &rarr;</a>
+        </div>`;
+}
+
+function renderSinglePageMediaShowcaseHtml(media, safeBusinessName, locality) {
+  if (!media.hasShowcaseMedia) return '';
+  const galleryHtml =
+    media.galleryImages.length > 0
+      ? `
+        <div class="client-gallery-grid">
+          ${media.galleryImages
+            .map(
+              (imgUrl, idx) => `
+          <figure class="client-gallery-card">
+            <img class="client-gallery-photo" src="${escapeHtml(imgUrl)}" alt="${safeBusinessName} showcase photo ${idx + 1}" loading="lazy" decoding="async" />
+          </figure>`,
+            )
+            .join('\n')}
+        </div>`
+      : '';
+
+  const videoHtml = renderClientVideoBlockHtml(media, safeBusinessName);
+  const brochureHtml = renderClientBrochureBarHtml(media, safeBusinessName);
+
+  return `
+    <section class="section" id="gallery">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Inside ${safeBusinessName}</div>
+          <h2 class="section-title">Photos, Walkthrough &amp; Resources</h2>
+          <p class="section-sub">Explore ${safeBusinessName}${locality ? ` in ${escapeHtml(locality)}` : ''} before your visit.</p>
+        </div>
+${galleryHtml}
+${videoHtml}
+${brochureHtml}
+      </div>
+    </section>`;
 }
 
 function sanitizeDealForStudio(deal) {
@@ -1759,11 +1921,9 @@ export function runDevanshRohanBuild({
     'Mon–Sat, 10:00 AM – 8:00 PM';
   const address = resolveBriefAddress(clientBrief) || '';
   const locality = sanitizeStudioField(copySpec.locality || '', 90);
-  const rawMapsUrl =
-    clientBrief?.google_maps_url && /^https?:\/\//i.test(String(clientBrief.google_maps_url))
-      ? String(clientBrief.google_maps_url).trim()
-      : null;
-  const mapsUrl = rawMapsUrl && !STUDIO_CLI_FLAG_RE.test(rawMapsUrl) ? rawMapsUrl : null;
+  const clientMedia = resolveClientMediaPack(clientBrief);
+  const mapsUrl = clientMedia.mapUrl;
+  const brandMarkHtml = renderBrandMarkHtml(clientMedia.logoUrl, monogram, safeBusinessName);
 
   const defaultWaText = encodeURIComponent(
     `Hello ${rawBusinessName}, I would like to book an appointment.`,
@@ -2638,6 +2798,85 @@ export function runDevanshRohanBuild({
       align-items: center;
       gap: 14px;
     }
+    .brand-logo {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      object-fit: cover;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+    .leader-photo {
+      width: 112px;
+      height: 112px;
+      border-radius: 999px;
+      object-fit: cover;
+      border: 3px solid var(--surface);
+      box-shadow: 0 16px 32px -16px rgba(15, 23, 42, 0.45);
+    }
+    .client-gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+      margin-bottom: 24px;
+    }
+    .client-gallery-card {
+      margin: 0;
+      border-radius: var(--radius);
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .client-gallery-photo {
+      width: 100%;
+      height: 220px;
+      object-fit: cover;
+      display: block;
+    }
+    .client-video-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: var(--radius);
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #0F172A;
+      box-shadow: var(--shadow);
+      margin-bottom: 24px;
+    }
+    .client-video-frame iframe,
+    .client-video-frame video {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+    }
+    .brochure-cta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 20px 24px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface-tinted);
+    }
+    .brochure-cta-bar strong {
+      display: block;
+      font-family: var(--font-heading);
+      font-size: 18px;
+      margin-bottom: 4px;
+    }
+    .brochure-cta-bar span {
+      font-size: 14px;
+      color: var(--muted);
+    }
+    @media (max-width: 768px) {
+      .client-gallery-grid { grid-template-columns: 1fr; }
+    }
     .leader-monogram {
       width: 92px;
       height: 92px;
@@ -3097,7 +3336,7 @@ ${previewMarkup}
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="#top">
-        <span class="brand-mark" aria-hidden="true">${monogram}</span>
+        ${brandMarkHtml}
         <span>${safeBusinessName}</span>
       </a>
       <nav class="desktop-nav" aria-label="Primary Navigation">
@@ -3202,7 +3441,7 @@ ${serviceCardsHtml}
       <div class="container">
         <div class="leader-card reveal">
           <div class="leader-portrait">
-            <div class="leader-monogram" aria-hidden="true">${escapeHtml(leader.monogram)}</div>
+            ${renderLeaderPortraitVisualHtml(clientMedia.ownerPhotoUrl, leader)}
             <span class="leader-cred-pill">${escapeHtml(leader.eyebrow)}</span>
             <div style="font-size:13px;color:var(--muted);">${locality ? escapeHtml(locality) : safeBusinessName}</div>
           </div>
@@ -3247,6 +3486,7 @@ ${pillarsHtml}
 ${pricingHighlightHtml}
       </div>
     </section>
+${renderSinglePageMediaShowcaseHtml(clientMedia, safeBusinessName, locality)}
 
     <section class="section" id="booking">
       <div class="container">
@@ -3381,7 +3621,7 @@ ${faqsHtml}
       <div class="footer-columns">
         <div>
           <a class="brand" href="#top" style="margin-bottom:12px;">
-            <span class="brand-mark" aria-hidden="true">${monogram}</span>
+            ${brandMarkHtml}
             <span>${safeBusinessName}</span>
           </a>
           <p style="max-width:340px;margin-top:8px;">${safeNiche}${locality ? ` serving ${escapeHtml(locality)}` : ''}. Punctual care, clear estimates, and direct WhatsApp slot confirmation.</p>
@@ -3937,6 +4177,39 @@ export function runExecutableHtmlQa(html, context = {}) {
     }
   }
   checks.ownerSpotlightIntegrity = ownerSpotlightOk;
+
+  // ============================================================================
+  // 17. UNIVERSAL WEBSITE SECURITY SHIELD AUDIT (Zoya #37 — CorpOS v4.11.0)
+  // ============================================================================
+  const secretScan = scanForSecrets(source);
+  const hasRawSecrets = !secretScan.clean;
+  if (hasRawSecrets) {
+    defects.push('RAW_SECRET_IN_HTML');
+  }
+
+  // Block javascript:, vbscript:, or data:text/html URIs in HTML attributes
+  const htmlWithoutScripts = source.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ');
+  const hasUnsafeUri =
+    /\b(?:href|src|action|formaction|poster|data)\s*=\s*["']\s*(?:javascript:|vbscript:|data\s*:\s*text\/html)/i.test(
+      htmlWithoutScripts,
+    );
+  if (hasUnsafeUri) {
+    defects.push('UNSAFE_JS_OR_DATA_URI');
+  }
+
+  // Block inline event-handler XSS attributes or raw unescaped script injection breakouts
+  const hasInlineEventXss =
+    /<[a-z][a-z0-9-]*\b[^>]*\bon(?:error|load|click|mouseover|mouseenter|focus|blur|submit|input|animationstart)\s*=/i.test(
+      htmlWithoutScripts,
+    );
+  const hasRawScriptBreakout =
+    /["']\s*>\s*<script\b/i.test(source) ||
+    /<script\b[^>]*>\s*(?:alert|prompt|confirm|eval)\s*\(/i.test(source);
+  if (hasInlineEventXss || hasRawScriptBreakout) {
+    defects.push('UNESCAPED_XSS_PAYLOAD');
+  }
+
+  checks.securityAudit = !hasRawSecrets && !hasUnsafeUri && !hasInlineEventXss && !hasRawScriptBreakout;
 
   const uniqueDefects = [...new Set(defects)];
   const penaltyPerDefect = 15;
@@ -4587,6 +4860,23 @@ function buildMultiPageCss({ palette, typography, isPreview }) {
       flex-direction: column;
       gap: 12px;
     }
+    .brand-logo {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      object-fit: cover;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+    .leader-photo {
+      width: 100px;
+      height: 100px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 3px solid var(--surface);
+      box-shadow: var(--shadow);
+    }
     .gallery-visual {
       height: 160px;
       border-radius: 12px;
@@ -4595,6 +4885,53 @@ function buildMultiPageCss({ palette, typography, isPreview }) {
       display: grid;
       place-items: center;
       color: var(--primary);
+      overflow: hidden;
+    }
+    .gallery-photo {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .client-video-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: var(--radius);
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #0F172A;
+      box-shadow: var(--shadow);
+      margin-top: 28px;
+    }
+    .client-video-frame iframe,
+    .client-video-frame video {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+    }
+    .brochure-cta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 20px 24px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface-tinted);
+      margin-top: 28px;
+    }
+    .brochure-cta-bar strong {
+      display: block;
+      font-family: var(--font-heading);
+      font-size: 18px;
+      margin-bottom: 4px;
+    }
+    .brochure-cta-bar span {
+      font-size: 14px;
+      color: var(--muted);
     }
     .stars { display: inline-flex; gap: 3px; color: var(--accent); }
     .testimonial-card blockquote { font-size: 15px; color: var(--ink); flex: 1; }
@@ -4871,6 +5208,7 @@ function renderMultiPageShell({
   safeBusinessName,
   safeNiche,
   monogram,
+  logoUrl = null,
   uxSpec,
   timings,
   address,
@@ -4888,6 +5226,7 @@ function renderMultiPageShell({
   year,
   bookAnchorHref = 'contact.html#booking',
 }) {
+  const brandMarkHtml = renderBrandMarkHtml(logoUrl, monogram, safeBusinessName);
   const palette = uxSpec.palette;
   const typography = uxSpec.typography || INDUSTRY_TYPOGRAPHY.default;
   const css = buildMultiPageCss({ palette, typography, isPreview });
@@ -4946,7 +5285,7 @@ ${previewMarkup}
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="index.html">
-        <span class="brand-mark" aria-hidden="true">${monogram}</span>
+        ${brandMarkHtml}
         <span>${safeBusinessName}</span>
       </a>
       <nav class="desktop-nav" aria-label="Primary Navigation">
@@ -4971,7 +5310,7 @@ ${mainHtml}
       <div class="footer-columns">
         <div>
           <a class="brand" href="index.html" style="margin-bottom:10px;">
-            <span class="brand-mark" aria-hidden="true">${monogram}</span>
+            ${brandMarkHtml}
             <span>${safeBusinessName}</span>
           </a>
           <p style="max-width:320px;margin-top:8px;">${safeNiche}${locality ? ` serving ${escapeHtml(locality)}` : ''}. Punctual care, transparent estimates, and direct WhatsApp slot confirmation.</p>
@@ -5065,7 +5404,12 @@ function renderSharedBookingSection({
                     : ''
                 }
               </div>`
-                  : ''
+                  : mapsUrl
+                    ? `<div class="info-row">
+                <div class="info-row-label">Directions</div>
+                <div style="margin-top:6px;"><a class="btn btn-outline" href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener noreferrer" style="min-height:38px;padding:7px 14px;font-size:13px;">Open in Google Maps &rarr;</a></div>
+              </div>`
+                    : ''
               }
               ${
                 verifiedWaDigits
@@ -5308,11 +5652,8 @@ export function buildMultiPageWebsiteWithWebStudio({
     sanitizeStudioField(cleanBrief?.business_timings || '', 120) || 'Mon–Sat, 10:00 AM – 8:00 PM';
   const address = resolveBriefAddress(cleanBrief) || '';
   const locality = sanitizeStudioField(copySpec.locality || '', 90);
-  const rawMapsUrl =
-    cleanBrief?.google_maps_url && /^https?:\/\//i.test(String(cleanBrief.google_maps_url))
-      ? String(cleanBrief.google_maps_url).trim()
-      : null;
-  const mapsUrl = rawMapsUrl && !STUDIO_CLI_FLAG_RE.test(rawMapsUrl) ? rawMapsUrl : null;
+  const clientMedia = resolveClientMediaPack(cleanBrief);
+  const mapsUrl = clientMedia.mapUrl;
   const defaultWaText = encodeURIComponent(
     `Hello ${rawBusinessName}, I would like to book an appointment.`,
   );
@@ -5404,7 +5745,7 @@ export function buildMultiPageWebsiteWithWebStudio({
       <div class="container">
         <div class="leader-card reveal">
           <div class="leader-portrait">
-            <div class="leader-monogram" aria-hidden="true">${escapeHtml(leader.monogram)}</div>
+            ${renderLeaderPortraitVisualHtml(clientMedia.ownerPhotoUrl, leader)}
             <span class="leader-cred-pill">${escapeHtml(leader.eyebrow)}</span>
             <div style="font-size:13px;color:var(--muted);">${locality ? escapeHtml(locality) : safeBusinessName}</div>
           </div>
@@ -5495,6 +5836,7 @@ export function buildMultiPageWebsiteWithWebStudio({
     safeBusinessName,
     safeNiche,
     monogram,
+    logoUrl: clientMedia.logoUrl,
     uxSpec,
     timings,
     address,
@@ -5720,6 +6062,7 @@ ${renderServiceCards(servicesWithPages, false)}
             )
             .join('\n')}
         </div>
+${renderClientBrochureBarHtml(clientMedia, safeBusinessName)}
       </div>
     </section>`,
   });
@@ -5733,6 +6076,30 @@ ${renderServiceCards(servicesWithPages, false)}
     { title: 'Family-Friendly Comfort Care', caption: 'Gentle approach tailored for first-time visitors, seniors, and families.', icon: 'heart' },
     { title: `Convenient ${locality || 'Local'} Access`, caption: address ? `Located at ${address}.` : 'Easy local access with direct WhatsApp guidance and directions.', icon: 'spark' },
   ];
+  const galleryCardsHtml =
+    clientMedia.galleryImages.length > 0
+      ? clientMedia.galleryImages
+          .map((imgUrl, idx) => {
+            const fallbackMeta = galleryItems[idx % galleryItems.length];
+            return `
+          <article class="gallery-card">
+            <div class="gallery-visual"><img class="gallery-photo" src="${escapeHtml(imgUrl)}" alt="${safeBusinessName} photo ${idx + 1}" loading="lazy" decoding="async" /></div>
+            <h3>${escapeHtml(fallbackMeta.title)}</h3>
+            <p style="font-size:14px;color:var(--muted);">${escapeHtml(fallbackMeta.caption)}</p>
+          </article>`;
+          })
+          .join('\n')
+      : galleryItems
+          .map(
+            (item) => `
+          <article class="gallery-card">
+            <div class="gallery-visual">${renderServiceIconSvg(item.icon)}</div>
+            <h3>${escapeHtml(item.title)}</h3>
+            <p style="font-size:14px;color:var(--muted);">${escapeHtml(item.caption)}</p>
+          </article>`,
+          )
+          .join('\n');
+
   pages['gallery.html'] = renderMultiPageShell({
     ...shellBase,
     pageTitle: `Gallery & Space | ${rawBusinessName}`,
@@ -5750,17 +6117,10 @@ ${renderServiceCards(servicesWithPages, false)}
     <section class="section">
       <div class="container">
         <div class="gallery-grid">
-          ${galleryItems
-            .map(
-              (item) => `
-          <article class="gallery-card">
-            <div class="gallery-visual">${renderServiceIconSvg(item.icon)}</div>
-            <h3>${escapeHtml(item.title)}</h3>
-            <p style="font-size:14px;color:var(--muted);">${escapeHtml(item.caption)}</p>
-          </article>`,
-            )
-            .join('\n')}
+          ${galleryCardsHtml}
         </div>
+${renderClientVideoBlockHtml(clientMedia, safeBusinessName)}
+${renderClientBrochureBarHtml(clientMedia, safeBusinessName)}
       </div>
     </section>`,
   });
@@ -6020,3 +6380,571 @@ ${serviceBookingHtml}`,
     stageEvents,
   };
 }
+
+// ============================================================================
+// UNIVERSAL PRINTABLE WEBSITE QR STANDEE & GOOGLE REVIEW QR CARD (CorpOS v4.11.0)
+// Pure zero-dependency deterministic QR-style ISO/IEC 18004 Byte-Mode SVG Encoder
+// ============================================================================
+
+const QR_GF_EXP = new Uint8Array(512);
+const QR_GF_LOG = new Uint8Array(256);
+(() => {
+  let x = 1;
+  for (let i = 0; i < 255; i += 1) {
+    QR_GF_EXP[i] = x;
+    QR_GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i += 1) {
+    QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+  }
+})();
+
+function qrGfMul(a, b) {
+  if (a === 0 || b === 0) return 0;
+  return QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]];
+}
+
+function qrRsGeneratorPoly(ecCount) {
+  let poly = [1];
+  for (let i = 0; i < ecCount; i += 1) {
+    const next = new Array(poly.length + 1).fill(0);
+    const factor = QR_GF_EXP[i];
+    for (let j = 0; j < poly.length; j += 1) {
+      next[j] ^= poly[j];
+      next[j + 1] ^= qrGfMul(poly[j], factor);
+    }
+    poly = next;
+  }
+  return poly;
+}
+
+function qrComputeEcc(dataBytes, ecCount) {
+  const gen = qrRsGeneratorPoly(ecCount);
+  const rem = new Uint8Array(ecCount);
+  for (const byte of dataBytes) {
+    const factor = byte ^ rem[0];
+    for (let i = 0; i < ecCount - 1; i += 1) {
+      rem[i] = rem[i + 1] ^ qrGfMul(gen[i + 1], factor);
+    }
+    rem[ecCount - 1] = qrGfMul(gen[ecCount], factor);
+  }
+  return rem;
+}
+
+// Version specs for ECC Level L (single-block or simple interleaved byte mode up to 154 bytes)
+const QR_VERSIONS_L = [
+  { version: 2, size: 25, dataCap: 34, ecPerBlock: 10, blocks: 1, align: [6, 18] },
+  { version: 3, size: 29, dataCap: 55, ecPerBlock: 15, blocks: 1, align: [6, 22] },
+  { version: 4, size: 33, dataCap: 80, ecPerBlock: 20, blocks: 1, align: [6, 26] },
+  { version: 5, size: 37, dataCap: 108, ecPerBlock: 26, blocks: 1, align: [6, 30] },
+  { version: 6, size: 41, dataCap: 136, ecPerBlock: 18, blocks: 2, align: [6, 34] },
+  { version: 7, size: 45, dataCap: 156, ecPerBlock: 20, blocks: 2, align: [6, 22, 38] },
+];
+
+function buildQrMatrix(text) {
+  const payloadBytes = new TextEncoder().encode(String(text || '').slice(0, 150));
+  const spec =
+    QR_VERSIONS_L.find((v) => payloadBytes.length + 2 <= v.dataCap) ||
+    QR_VERSIONS_L[QR_VERSIONS_L.length - 1];
+  const bytes = payloadBytes.slice(0, Math.max(1, spec.dataCap - 2));
+
+  // Build bit buffer: Mode 0100 (Byte), 8-bit length, payload, terminator, pad to dataCap
+  const bits = [];
+  const pushBits = (val, len) => {
+    for (let i = len - 1; i >= 0; i -= 1) bits.push((val >>> i) & 1);
+  };
+  pushBits(0b0100, 4);
+  pushBits(bytes.length, 8);
+  for (const b of bytes) pushBits(b, 8);
+  for (let i = 0; i < 4 && bits.length < spec.dataCap * 8; i += 1) bits.push(0);
+  while (bits.length % 8 !== 0) bits.push(0);
+
+  const dataCodewords = [];
+  for (let i = 0; i < bits.length; i += 8) {
+    let byte = 0;
+    for (let b = 0; b < 8; b += 1) byte = (byte << 1) | (bits[i + b] || 0);
+    dataCodewords.push(byte);
+  }
+  const padBytes = [0xec, 0x11];
+  let padIdx = 0;
+  while (dataCodewords.length < spec.dataCap) {
+    dataCodewords.push(padBytes[padIdx % 2]);
+    padIdx += 1;
+  }
+
+  // Split into blocks & interleave
+  const blockSize = Math.floor(spec.dataCap / spec.blocks);
+  const dataBlocks = [];
+  const ecBlocks = [];
+  for (let b = 0; b < spec.blocks; b += 1) {
+    const slice = dataCodewords.slice(b * blockSize, (b + 1) * blockSize);
+    dataBlocks.push(slice);
+    ecBlocks.push(qrComputeEcc(slice, spec.ecPerBlock));
+  }
+  const finalCodewords = [];
+  for (let i = 0; i < blockSize; i += 1) {
+    for (let b = 0; b < spec.blocks; b += 1) finalCodewords.push(dataBlocks[b][i]);
+  }
+  for (let i = 0; i < spec.ecPerBlock; i += 1) {
+    for (let b = 0; b < spec.blocks; b += 1) finalCodewords.push(ecBlocks[b][i]);
+  }
+
+  const size = spec.size;
+  const modules = Array.from({ length: size }, () => new Uint8Array(size));
+  const reserved = Array.from({ length: size }, () => new Uint8Array(size));
+
+  const setModule = (r, c, dark) => {
+    if (r >= 0 && r < size && c >= 0 && c < size) {
+      modules[r][c] = dark ? 1 : 0;
+      reserved[r][c] = 1;
+    }
+  };
+
+  const drawFinder = (top, left) => {
+    for (let dr = -1; dr <= 7; dr += 1) {
+      for (let dc = -1; dc <= 7; dc += 1) {
+        const r = top + dr;
+        const c = left + dc;
+        if (r < 0 || r >= size || c < 0 || c >= size) continue;
+        const dark =
+          dr >= 0 &&
+          dr <= 6 &&
+          dc >= 0 &&
+          dc <= 6 &&
+          (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+        setModule(r, c, dark);
+      }
+    }
+  };
+
+  drawFinder(0, 0);
+  drawFinder(0, size - 7);
+  drawFinder(size - 7, 0);
+
+  // Alignment patterns
+  for (const ar of spec.align) {
+    for (const ac of spec.align) {
+      if (reserved[ar][ac]) continue;
+      for (let dr = -2; dr <= 2; dr += 1) {
+        for (let dc = -2; dc <= 2; dc += 1) {
+          const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
+          setModule(ar + dr, ac + dc, dark);
+        }
+      }
+    }
+  }
+
+  // Timing patterns
+  for (let i = 8; i < size - 8; i += 1) {
+    setModule(6, i, i % 2 === 0);
+    setModule(i, 6, i % 2 === 0);
+  }
+  setModule(size - 8, 8, true);
+
+  // Reserve format info strips
+  for (let i = 0; i < 9; i += 1) {
+    if (i !== 6) {
+      reserved[8][i] = 1;
+      reserved[i][8] = 1;
+    }
+  }
+  for (let i = size - 8; i < size; i += 1) {
+    reserved[8][i] = 1;
+    reserved[i][8] = 1;
+  }
+
+  // Place data bits (Mask 0: (r + c) % 2 === 0)
+  const finalBits = [];
+  for (const cw of finalCodewords) {
+    for (let bit = 7; bit >= 0; bit -= 1) finalBits.push((cw >>> bit) & 1);
+  }
+  let bitIndex = 0;
+  let upward = true;
+  for (let col = size - 1; col > 0; col -= 2) {
+    if (col === 6) col -= 1;
+    for (let step = 0; step < size; step += 1) {
+      const row = upward ? size - 1 - step : step;
+      for (let offset = 0; offset < 2; offset += 1) {
+        const c = col - offset;
+        if (!reserved[row][c]) {
+          const bit = bitIndex < finalBits.length ? finalBits[bitIndex] : 0;
+          bitIndex += 1;
+          modules[row][c] = (row + c) % 2 === 0 ? bit ^ 1 : bit;
+        }
+      }
+    }
+    upward = !upward;
+  }
+
+  // Write format info for ECC L (01) + Mask 0 (000) -> 15-bit BCH value 0x77C4
+  const formatBits = 0x77c4;
+  for (let i = 0; i < 15; i += 1) {
+    const bit = (formatBits >>> i) & 1;
+    if (i < 6) modules[i][8] = bit;
+    else if (i < 8) modules[i + 1][8] = bit;
+    else modules[size - 15 + i][8] = bit;
+
+    if (i < 8) modules[8][size - i - 1] = bit;
+    else if (i < 9) modules[8][15 - i] = bit;
+    else modules[8][14 - i] = bit;
+  }
+
+  return modules;
+}
+
+function renderQrSvg(url, options = {}) {
+  const modules = buildQrMatrix(url);
+  const size = modules.length;
+  const quiet = 4;
+  const viewSize = size + quiet * 2;
+  const fg = escapeHtml(options.fg || '#0F172A');
+  const bg = escapeHtml(options.bg || '#FFFFFF');
+  const label = escapeHtml(options.ariaLabel || `QR code for ${url}`);
+
+  const paths = [];
+  for (let r = 0; r < size; r += 1) {
+    for (let c = 0; c < size; c += 1) {
+      if (modules[r][c]) {
+        paths.push(`M${c + quiet},${r + quiet}h1v1h-1z`);
+      }
+    }
+  }
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewSize} ${viewSize}" width="240" height="240" role="img" aria-label="${label}" shape-rendering="crispEdges"><rect width="${viewSize}" height="${viewSize}" fill="${bg}"/><path d="${paths.join('')}" fill="${fg}"/></svg>`;
+}
+
+/**
+ * Generates a crisp, printable HTML/SVG Counter QR Standee Poster for EVERY live CorpOS website
+ * ("Scan to Visit / Book / Order").
+ *
+ * @param {{
+ *   businessName: string,
+ *   liveUrl: string,
+ *   tagline?: string,
+ *   city?: string,
+ *   mode?: 'visit' | 'book' | 'order' | string,
+ * }} input
+ */
+export function buildWebsiteQrStandee({
+  businessName,
+  liveUrl,
+  tagline = '',
+  city = '',
+  mode = 'visit',
+}) {
+  const safeUrl = sanitizeMediaUrl(liveUrl);
+  if (!safeUrl || !/^https:\/\//i.test(safeUrl)) {
+    throw new Error('buildWebsiteQrStandee requires a valid https:// liveUrl.');
+  }
+  const cleanName = sanitizeStudioField(businessName || 'Your Business', 100) || 'Your Business';
+  const cleanTagline =
+    sanitizeStudioField(tagline || '', 140) ||
+    'Instant mobile access to services, pricing, timings & direct WhatsApp booking.';
+  const cleanCity = sanitizeStudioField(city || '', 80);
+  const normalizedMode = String(mode || 'visit').trim().toLowerCase();
+
+  const badgeByMode = {
+    visit: 'Scan to Visit / Book / Order',
+    book: 'Scan to Book Your Slot Instantly',
+    order: 'Scan to View Menu & Order Now',
+  };
+  const primaryCallout = badgeByMode[normalizedMode] || 'Scan to Visit / Book / Order';
+
+  const svgQr = renderQrSvg(safeUrl, {
+    fg: '#0F172A',
+    bg: '#FFFFFF',
+    ariaLabel: `QR code to visit ${cleanName} at ${safeUrl}`,
+  });
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(cleanName)} — Printable Counter QR Standee</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+  <style>
+    :root { --primary: #0F766E; --ink: #0F172A; --muted: #475569; --bg: #F8FAFC; --surface: #FFFFFF; --border: #CBD5E1; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    .standee {
+      width: 100%;
+      max-width: 440px;
+      background: var(--surface);
+      border: 2px solid var(--primary);
+      border-radius: 24px;
+      overflow: hidden;
+      box-shadow: 0 24px 48px -20px rgba(15, 23, 42, 0.25);
+      text-align: center;
+    }
+    .standee-head {
+      background: linear-gradient(135deg, #0F766E 0%, #0B534D 100%);
+      color: #FFFFFF;
+      padding: 28px 24px 24px;
+    }
+    .standee-kicker {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      margin-bottom: 12px;
+    }
+    .standee-head h1 {
+      font-family: "Fraunces", Georgia, serif;
+      font-size: 28px;
+      line-height: 1.15;
+      margin-bottom: 6px;
+    }
+    .standee-city { font-size: 13.5px; opacity: 0.9; }
+    .standee-body { padding: 28px 24px 26px; }
+    .standee-callout {
+      font-family: "Fraunces", Georgia, serif;
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--primary);
+      margin-bottom: 8px;
+    }
+    .standee-tagline {
+      font-size: 14px;
+      color: var(--muted);
+      line-height: 1.55;
+      margin-bottom: 20px;
+    }
+    .qr-frame {
+      display: inline-flex;
+      padding: 16px;
+      border-radius: 18px;
+      border: 2px dashed var(--border);
+      background: #FFFFFF;
+      margin-bottom: 16px;
+    }
+    .qr-frame svg { display: block; width: 220px; height: 220px; }
+    .url-pill {
+      display: inline-block;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+      background: #F1F5F9;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 8px 16px;
+      word-break: break-all;
+      margin-bottom: 14px;
+    }
+    .standee-foot {
+      font-size: 12px;
+      color: var(--muted);
+      padding-top: 12px;
+      border-top: 1px solid #E2E8F0;
+    }
+    @media print {
+      body { background: #FFFFFF; padding: 0; }
+      .standee { box-shadow: none; max-width: 148mm; page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <article class="standee" data-standee-mode="${escapeHtml(normalizedMode)}">
+    <header class="standee-head">
+      <div class="standee-kicker">Official Digital Desk &bull; Scan to Visit / Book / Order</div>
+      <h1>${escapeHtml(cleanName)}</h1>
+      ${cleanCity ? `<div class="standee-city">${escapeHtml(cleanCity)}</div>` : ''}
+    </header>
+    <div class="standee-body">
+      <div class="standee-callout">${escapeHtml(primaryCallout)}</div>
+      <p class="standee-tagline">${escapeHtml(cleanTagline)}</p>
+      <div class="qr-frame">${svgQr}</div>
+      <div><span class="url-pill">${escapeHtml(safeUrl)}</span></div>
+      <div class="standee-foot">Open your phone camera &amp; point at the QR code &bull; No app required</div>
+    </div>
+  </article>
+</body>
+</html>`;
+
+  return {
+    businessName: cleanName,
+    liveUrl: safeUrl,
+    mode: normalizedMode,
+    svgQr,
+    html,
+  };
+}
+
+/**
+ * Generates a crisp, printable 5-Star Google Review Counter QR Card for the ₹600 Google Maps SEO pack.
+ *
+ * @param {{
+ *   businessName: string,
+ *   reviewUrl: string,
+ *   city?: string,
+ * }} input
+ */
+export function buildGoogleReviewQrCard({ businessName, reviewUrl, city = '' }) {
+  const safeUrl = sanitizeMediaUrl(reviewUrl);
+  if (!safeUrl || !/^https:\/\//i.test(safeUrl)) {
+    throw new Error('buildGoogleReviewQrCard requires a valid https:// reviewUrl.');
+  }
+  const cleanName = sanitizeStudioField(businessName || 'Your Business', 100) || 'Your Business';
+  const cleanCity = sanitizeStudioField(city || '', 80);
+  const svgQr = renderQrSvg(safeUrl, {
+    fg: '#111827',
+    bg: '#FFFFFF',
+    ariaLabel: `Google Review QR code for ${cleanName}`,
+  });
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(cleanName)} — Printable Google Review QR Card</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #FFFBEB;
+      color: #0F172A;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    .review-card {
+      width: 100%;
+      max-width: 420px;
+      background: #FFFFFF;
+      border: 2px solid #D97706;
+      border-radius: 24px;
+      padding: 28px 24px;
+      text-align: center;
+      box-shadow: 0 24px 48px -20px rgba(120, 53, 15, 0.22);
+    }
+    .stars-row {
+      color: #F59E0B;
+      font-size: 28px;
+      letter-spacing: 6px;
+      margin-bottom: 10px;
+    }
+    .kicker {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #B45309;
+      margin-bottom: 8px;
+    }
+    h1 {
+      font-family: "Fraunces", Georgia, serif;
+      font-size: 25px;
+      line-height: 1.2;
+      margin-bottom: 8px;
+    }
+    .sub {
+      font-size: 14px;
+      color: #475569;
+      line-height: 1.55;
+      margin-bottom: 18px;
+    }
+    .qr-frame {
+      display: inline-flex;
+      padding: 14px;
+      border-radius: 16px;
+      border: 2px solid #FDE68A;
+      background: #FFFFFF;
+      margin-bottom: 14px;
+    }
+    .qr-frame svg { display: block; width: 210px; height: 210px; }
+    .foot {
+      font-size: 12.5px;
+      color: #64748B;
+      padding-top: 12px;
+      border-top: 1px solid #F1F5F9;
+    }
+    @media print {
+      body { background: #FFFFFF; padding: 0; }
+      .review-card { box-shadow: none; max-width: 148mm; page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <article class="review-card">
+    <div class="kicker">Google Review Card &bull; ${cleanCity ? escapeHtml(cleanCity) : 'Local Trust'}</div>
+    <div class="stars-row" aria-label="5 out of 5 stars">&#9733;&#9733;&#9733;&#9733;&#9733;</div>
+    <h1>Loved your visit at ${escapeHtml(cleanName)}?</h1>
+    <p class="sub">Scan below to leave us a quick 10-second Google Review. Your feedback helps local families find us!</p>
+    <div class="qr-frame">${svgQr}</div>
+    <div class="foot">Point your phone camera at the QR code &bull; Direct Google Review link</div>
+  </article>
+</body>
+</html>`;
+
+  return {
+    businessName: cleanName,
+    reviewUrl: safeUrl,
+    svgQr,
+    html,
+  };
+}
+
+export {
+  QR_MICRO_APP_TYPES,
+  createMicroAppSignedToken,
+  verifyMicroAppSignedToken,
+  buildTablesQrSheet,
+};
+
+/**
+ * CorpOS v4.11.0 Tamper-Proof QR Micro-Web-App Builder (All 6 Local SMB Archetypes):
+ *   - `hotel_qr_menu`
+ *   - `clinic_qr_token`
+ *   - `salon_gym_qr_booking`
+ *   - `coaching_qr_admission`
+ *   - `midc_qr_catalog`
+ *   - `realestate_qr_showcase`
+ *
+ * Automatically bundles `index.html`, `qr-standee.html`, `_headers`, and `tables-qr-sheet.html`
+ * (when applicable) with Zoya 17-point executable HTML/JS/Security QA verification.
+ */
+export function buildQrMicroAppWithWebStudio({
+  appType,
+  deal = {},
+  clientBrief = {},
+  items = [],
+  slotCount,
+  signingSecret,
+  baseUrl,
+}) {
+  return buildQrMicroAppBundle({
+    appType,
+    deal,
+    clientBrief,
+    items,
+    slotCount,
+    signingSecret,
+    baseUrl,
+    renderQrSvg,
+    buildWebsiteQrStandee,
+    runExecutableHtmlQa,
+  });
+}
+
+

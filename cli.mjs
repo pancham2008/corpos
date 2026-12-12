@@ -106,8 +106,11 @@ import {
 import { prepareOutreachForLeadOrDeal } from './src/agency/omnichannelOutreach.ts';
 import {
   buildMultiPageWebsiteWithWebStudio,
+  buildQrMicroAppWithWebStudio,
+  QR_MICRO_APP_TYPES,
   slugifyServiceName,
 } from './src/agency/web-studio.mjs';
+import { deployDirectoryToCloudflarePages } from './src/integrations/cloudflarePages.ts';
 import {
   approveSopUpgrade,
   listSopUpgradeProposals,
@@ -1932,9 +1935,118 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
 
     if (cmd === 'studio') {
       const sub = (positionalArgs[0] || '').toLowerCase();
+      if (sub === 'deploy-live') {
+        let rest = positionalArgs.slice(1);
+        const takeFlag = (flag) => {
+          const parsed = extractFlagValue(rest, flag);
+          rest = parsed.remaining;
+          return parsed.value;
+        };
+        const projectSlug = (takeFlag('--project') || '').trim();
+        const branch = (takeFlag('--branch') || 'main').trim() || 'main';
+        const dirArg = (rest[0] || '').trim();
+
+        if (!dirArg || !projectSlug) {
+          throw new Error(
+            'Usage: node cli.mjs studio deploy-live <dir> --project <slug> [--branch <branch>]',
+          );
+        }
+
+        const deployResult = await deployDirectoryToCloudflarePages({
+          dirPath: dirArg,
+          projectSlug,
+          branch,
+          env,
+          fetchImpl,
+        });
+
+        console.log(`=== CorpOS Sameer (eng-devops) Cloudflare Pages Deploy ===`);
+        console.log(`Project:          ${deployResult.projectSlug}`);
+        console.log(`Live URL:         ${deployResult.liveUrl}`);
+        console.log(`Deployment URL:   ${deployResult.deploymentUrl}`);
+        console.log(`Files Uploaded:   ${deployResult.filesUploaded}`);
+        console.log(
+          `Security Headers: ${deployResult.securityHeadersApplied ? 'APPLIED (_headers)' : 'MISSING'}`,
+        );
+        if (!deployResult.ok) {
+          console.error(`Deploy Failed (${deployResult.statusCode}): ${deployResult.error || 'Unknown error'}`);
+          process.exitCode = 1;
+        }
+        return;
+      }
+
+      if (sub === 'build-qr-app') {
+        let rest = positionalArgs.slice(1);
+        const takeFlag = (flag) => {
+          const parsed = extractFlagValue(rest, flag);
+          rest = parsed.remaining;
+          return parsed.value;
+        };
+        const appType = (takeFlag('--type') || '').trim().toLowerCase();
+        const company = (takeFlag('--company') || '').trim();
+        const city = (takeFlag('--city') || '').trim() || undefined;
+        const whatsapp = (takeFlag('--whatsapp') || '').trim() || undefined;
+        const owner = (takeFlag('--owner') || '').trim() || undefined;
+        const tablesRaw = (takeFlag('--tables') || takeFlag('--slots') || '').trim();
+        const baseUrl = (takeFlag('--url') || '').trim() || undefined;
+        const outFlag = (takeFlag('--out') || '').trim();
+
+        if (!appType || !company || !QR_MICRO_APP_TYPES.includes(appType)) {
+          throw new Error(
+            `Usage: node cli.mjs studio build-qr-app --type <${QR_MICRO_APP_TYPES.join('|')}> --company "<name>" [--city "<city>"] [--whatsapp "<phone>"] [--tables <n>] [--out "<dir>"]`,
+          );
+        }
+
+        const slotCount =
+          tablesRaw && Number.isFinite(Number(tablesRaw)) && Number(tablesRaw) > 0
+            ? Math.floor(Number(tablesRaw))
+            : undefined;
+        const companySlug = slugifyServiceName(company);
+        const outDir = path.resolve(outFlag || path.join('output', `${companySlug}-${appType}`));
+        const signingSecret = env.CORPOS_QR_SIGNING_SECRET || undefined;
+
+        const result = buildQrMicroAppWithWebStudio({
+          appType,
+          deal: {
+            dealId: `studio-qr-${companySlug}`,
+            clientName: company,
+            city,
+            whatsappPhone: whatsapp,
+          },
+          clientBrief: {
+            business_name: company,
+            owner_name: owner,
+            city_address: city,
+            whatsapp_number: whatsapp,
+          },
+          slotCount,
+          signingSecret,
+          baseUrl,
+        });
+
+        fs.mkdirSync(outDir, { recursive: true });
+        for (const [filename, content] of Object.entries(result.files)) {
+          fs.writeFileSync(path.join(outDir, filename), content, 'utf8');
+        }
+
+        console.log(`=== CorpOS Web Studio QR Micro-App Build Complete ===`);
+        console.log(`App Type:     ${result.appType} (${result.archetypeLabel})`);
+        console.log(`Business:     ${result.businessName} (${result.city})`);
+        console.log(`Output Dir:   ${outDir}`);
+        console.log(`Files Built:  ${result.manifest.length} (${result.manifest.join(', ')})`);
+        console.log(`Signed QRs:   ${result.signedTokens.length} tamper-proof token(s)`);
+        console.log(
+          `Zoya QA:      ${result.qa.score}/100 (${result.qa.passed ? 'PASSED' : `FAILED: ${result.qa.defects.join(', ')}`})`,
+        );
+        if (!result.qa.passed) {
+          process.exitCode = 1;
+        }
+        return;
+      }
+
       if (sub !== 'build-multipage') {
         throw new Error(
-          'Usage: node cli.mjs studio build-multipage --company "<name>" --niche "<niche>" [--owner "<name>"] [--qual "<qual>"] [--city "<city>"] [--whatsapp "<phone>"] [--services "<s1,s2,...>"] [--out "<dir>"]',
+          `Usage:\n  node cli.mjs studio build-multipage --company "<name>" --niche "<niche>" [--owner "<name>"] [--qual "<qual>"] [--city "<city>"] [--whatsapp "<phone>"] [--services "<s1,s2,...>"] [--out "<dir>"]\n  node cli.mjs studio build-qr-app --type <${QR_MICRO_APP_TYPES.join('|')}> --company "<name>" [--city "<city>"] [--whatsapp "<phone>"] [--tables <n>] [--out "<dir>"]\n  node cli.mjs studio deploy-live <dir> --project <slug>`,
         );
       }
       let rest = positionalArgs.slice(1);

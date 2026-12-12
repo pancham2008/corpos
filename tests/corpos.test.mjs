@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.7.0 Automated Security & Architecture Test Suite (133 Tests)
+ * CorpOS v4.11.0 Automated Security & Architecture Test Suite (136 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -90,7 +90,14 @@ import {
 } from '../src/core/registry.ts';
 import { runAutonomousTick, setScheduledJobEnabled } from '../src/core/scheduler.ts';
 import { delegateToExternalA2AWorker } from '../src/core/a2aBridge.ts';
-import { scanForSecrets, verifyAuditChain } from '../src/core/security.ts';
+import {
+  generateManagedHostingSecurityHeaders,
+  sanitizeMediaUrl,
+  scanForSecrets,
+  signResourceToken,
+  verifyAuditChain,
+  verifyResourceToken,
+} from '../src/core/security.ts';
 import {
   evaluateActionPolicy,
   evaluateActionPolicyAudited,
@@ -123,6 +130,7 @@ import { buildWorkPreviewClientEmail } from '../src/agency/deliverableGenerator.
 import {
   AGENCY_POSITIONING_TAGLINE,
   AGENCY_PRICING_CATALOG,
+  calculateDeliveryPricing,
   evaluateNegotiationOffer,
   formatPricingRateCard,
   getPricingService,
@@ -132,14 +140,23 @@ import {
   prepareOutreachForLeadOrDeal,
 } from '../src/agency/omnichannelOutreach.ts';
 import {
+  buildGoogleReviewQrCard,
   buildMultiPageWebsiteWithWebStudio,
+  buildQrMicroAppWithWebStudio,
+  buildWebsiteQrStandee,
   buildWebsiteWithWebStudio,
+  QR_MICRO_APP_TYPES,
   runAditiUxBlueprint,
   runDevanshRohanBuild,
   runExecutableHtmlQa,
   runMeeraCopyEngine,
   slugifyServiceName,
+  verifyMicroAppSignedToken,
 } from '../src/agency/web-studio.mjs';
+import {
+  deployDirectoryToCloudflarePages,
+  prepareCloudflarePagesBundle,
+} from '../src/integrations/cloudflarePages.ts';
 import {
   addSampleProject,
   buildObjectionResponse,
@@ -12721,54 +12738,61 @@ test('126. Meenakshi Free LLM Distiller (injected llmDistiller + mocked ModelGat
   }
 });
 
-test('127. Official 95%-Off Indian SMB Rate Card (all 8 services), Bargaining Engine (AUTO_APPROVED_DISCOUNT vs ASI09 REQUIRES_OWNER_APPROVAL), Ananya/Priya/UPI wiring, CLI `pricing` & Telegram `/pricing`', async () => {
+test('127. Official Local Impulse-Buy Rate Card (all 13 services: Managed Live Setup + Monthly Care vs One-Time HTML File Only), Bargaining Engine (AUTO_APPROVED_DISCOUNT vs ASI09 REQUIRES_OWNER_APPROVAL), Ananya/Priya/UPI wiring, CLI `pricing` & Telegram `/pricing`', async () => {
   const { dir, dbPath } = makeTempDbPath('t127-pricing-catalog');
   const storage = new SqliteStorageAdapter(dbPath);
   await storage.init();
 
   try {
-    // 1. Verify all 8 services exist with exact 95%-Off Standard Quote, Bargain Range, Hard Floor & Billing
-    assert.equal(AGENCY_PRICING_CATALOG.length, 8);
-    assert.equal(
-      AGENCY_POSITIONING_TAGLINE,
-      '100% AI-Powered Agency — 95% Off Market Rates, Zero Office Overhead, Live Preview First',
-    );
+    // 1. Verify all 13 services exist with exact Managed Live Setup, Live Floor, Monthly Care, HTML File Only & HTML Floor
+    assert.equal(AGENCY_PRICING_CATALOG.length, 13);
+    assert.match(AGENCY_POSITIONING_TAGLINE, /Local Impulse-Buy Setup.*₹299\/mo Care/i);
+
     const expected = [
-      ['multipage_website', 4500, 500, 1000, 3000, 'one_time', undefined],
-      ['boutique_website', 1750, 250, 500, 1250, 'one_time', undefined],
-      ['website_redesign', 1250, 250, 250, 1000, 'one_time', undefined],
-      ['whatsapp_email_followup', 900, 150, 150, 750, 'one_time', undefined],
-      ['landing_page', 750, 150, 150, 600, 'one_time', undefined],
-      ['gmb_local_seo', 600, 100, 100, 500, 'one_time', undefined],
-      ['monthly_care', 500, 100, 100, 400, 'monthly', undefined],
-      ['audit_report', 300, 50, 100, 200, 'one_time', undefined],
+      ['boutique_website', 499, 399, 299, 999, 799],
+      ['multipage_website', 1499, 1199, 399, 2499, 1999],
+      ['hotel_qr_menu', 799, 599, 299, 1499, 1199],
+      ['clinic_qr_token', 599, 499, 299, 1199, 999],
+      ['salon_gym_qr_booking', 599, 499, 299, 1199, 999],
+      ['coaching_qr_admission', 699, 499, 299, 1299, 999],
+      ['midc_qr_catalog', 799, 599, 299, 1499, 1199],
+      ['realestate_qr_showcase', 799, 599, 299, 1499, 1199],
+      ['website_redesign', 499, 399, 299, 999, 799],
+      ['landing_page', 399, 299, 199, 699, 499],
+      ['gmb_local_seo', 299, 199, 0, 299, 199],
+      ['whatsapp_email_followup', 399, 299, 0, 399, 299],
+      ['audit_report', 149, 99, 0, 149, 99],
     ];
 
-    for (const [id, std, bMin, bMax, floor, billing, emergency] of expected) {
+    for (const [id, liveSetup, liveFloor, monthlyCare, htmlOnly, htmlFloor] of expected) {
       const svc = getPricingService(id);
       assert.ok(svc, `Missing pricing service: ${id}`);
-      assert.equal(svc.standardQuoteInr, std, `${id} standardQuoteInr`);
-      assert.equal(svc.bargainDiscountMinInr, bMin, `${id} bargainDiscountMinInr`);
-      assert.equal(svc.bargainDiscountMaxInr, bMax, `${id} bargainDiscountMaxInr`);
-      assert.equal(svc.hardFloorInr, floor, `${id} hardFloorInr`);
-      assert.equal(svc.billing, billing, `${id} billing`);
-      assert.equal(svc.emergencyFloorInr, emergency, `${id} emergencyFloorInr`);
+      assert.equal(svc.managedLiveSetupInr, liveSetup, `${id} managedLiveSetupInr`);
+      assert.equal(svc.standardQuoteInr, liveSetup, `${id} standardQuoteInr`);
+      assert.equal(svc.liveFloorInr, liveFloor, `${id} liveFloorInr`);
+      assert.equal(svc.hardFloorInr, liveFloor, `${id} hardFloorInr`);
+      assert.equal(svc.monthlyCareInr, monthlyCare, `${id} monthlyCareInr`);
+      assert.equal(svc.htmlFileOnlyInr, htmlOnly, `${id} htmlFileOnlyInr`);
+      assert.equal(svc.htmlFloorInr, htmlFloor, `${id} htmlFloorInr`);
     }
     assert.equal(getPricingService('audit_report')?.freeHookOnWebsiteDeal, true);
 
-    // 2. Negotiation Engine: Standard Quote, Auto-Approved within Hard Floor, and Below-Floor ASI09 Escalation
-    const mpStd = evaluateNegotiationOffer('multipage_website', 4500, {
+    // 2. Negotiation Engine: Managed Live & HTML File Only (Standard, Auto-Approved Floor, Below-Floor ASI09 Escalation)
+    const mpStd = evaluateNegotiationOffer('multipage_website', 1499, {
       clientName: 'Arogya Dental Pune',
     });
     assert.equal(mpStd.decision, 'STANDARD_QUOTE');
-    assert.equal(mpStd.approvedQuoteInr, 4500);
-    const mpAuto = evaluateNegotiationOffer('multipage_website', 3500, {
+    assert.equal(mpStd.approvedQuoteInr, 1499);
+    assert.equal(mpStd.monthlyCareInr, 399);
+
+    const mpAuto = evaluateNegotiationOffer('multipage_website', 1199, {
       clientName: 'Arogya Dental Pune',
     });
     assert.equal(mpAuto.decision, 'AUTO_APPROVED_DISCOUNT');
-    assert.equal(mpAuto.approvedQuoteInr, 3500);
-    assert.equal(mpAuto.discountInr, 1000);
-    const mpBelow = evaluateNegotiationOffer('multipage_website', 2500, {
+    assert.equal(mpAuto.approvedQuoteInr, 1199);
+    assert.equal(mpAuto.discountInr, 300);
+
+    const mpBelow = evaluateNegotiationOffer('multipage_website', 900, {
       clientName: 'Arogya Dental Pune',
       dealId: 'deal-mp-127',
     });
@@ -12776,27 +12800,36 @@ test('127. Official 95%-Off Indian SMB Rate Card (all 8 services), Bargaining En
     assert.equal(mpBelow.requiresOwnerApproval, true);
     assert.equal(mpBelow.approvedQuoteInr, null);
 
-    const stdEval = evaluateNegotiationOffer('boutique_website', 1750, {
+    // HTML File Only mode negotiation check for hotel_qr_menu (1499 std, 1199 floor)
+    const qrHtmlAuto = evaluateNegotiationOffer('hotel_qr_menu', 1199, {
+      clientName: 'Spice Garden Pune',
+      deliveryMode: 'file_handoff',
+    });
+    assert.equal(qrHtmlAuto.decision, 'AUTO_APPROVED_DISCOUNT');
+    assert.equal(qrHtmlAuto.approvedQuoteInr, 1199);
+    assert.equal(qrHtmlAuto.monthlyCareInr, 0);
+
+    const stdEval = evaluateNegotiationOffer('boutique_website', 499, {
       clientName: 'Arogya Dental Pune',
     });
     assert.equal(stdEval.decision, 'STANDARD_QUOTE');
     assert.equal(stdEval.requiresOwnerApproval, false);
-    assert.equal(stdEval.approvedQuoteInr, 1750);
+    assert.equal(stdEval.approvedQuoteInr, 499);
     assert.equal(/\bcheap\b/i.test(stdEval.counterOfferScript), false, 'Must NEVER use the word cheap');
-    assert.match(stdEval.counterOfferScript, /95% Off Market Rates|AI-automated agency pricing/i);
+    assert.match(stdEval.counterOfferScript, /Local Impulse-Buy|AI-automated agency pricing/i);
 
-    const autoEval = evaluateNegotiationOffer('boutique_website', 1250, {
+    const autoEval = evaluateNegotiationOffer('boutique_website', 399, {
       clientName: 'Arogya Dental Pune',
     });
     assert.equal(autoEval.decision, 'AUTO_APPROVED_DISCOUNT');
     assert.equal(autoEval.requiresOwnerApproval, false);
-    assert.equal(autoEval.approvedQuoteInr, 1250);
-    assert.equal(autoEval.discountInr, 500);
+    assert.equal(autoEval.approvedQuoteInr, 399);
+    assert.equal(autoEval.discountInr, 100);
     assert.match(autoEval.ananyaScript, /Same-Day Confirmation Discount/i);
     assert.match(autoEval.priyaScript, /Same-Day Confirmation Discount/i);
     assert.equal(/\bcheap\b/i.test(autoEval.ananyaScript), false);
 
-    const belowFloor = evaluateNegotiationOffer('boutique_website', 1000, {
+    const belowFloor = evaluateNegotiationOffer('boutique_website', 250, {
       clientName: 'Arogya Dental Pune',
       dealId: 'deal-price-127',
     });
@@ -12805,39 +12838,39 @@ test('127. Official 95%-Off Indian SMB Rate Card (all 8 services), Bargaining En
     assert.equal(belowFloor.approvedQuoteInr, null);
     assert.match(belowFloor.ownerApprovalCardText || '', /Below-Floor Discount Request/i);
     const belowBtns = belowFloor.ownerApprovalKeyboard?.inline_keyboard?.flat() || [];
-    assert.ok(belowBtns.some((b) => b.callback_data === 'price_approve:boutique_website:1000:deal-price-127'));
-    assert.ok(belowBtns.some((b) => b.callback_data === 'price_reject:boutique_website:1000:deal-price-127'));
+    assert.ok(belowBtns.some((b) => b.callback_data === 'price_approve:boutique_website:250:deal-price-127'));
+    assert.ok(belowBtns.some((b) => b.callback_data === 'price_reject:boutique_website:250:deal-price-127'));
 
-    // 3. Priya quote reply & onboarding email + UPI invoice email include Free Hosting ₹0 note
+    // 3. Priya quote reply & onboarding email + UPI invoice email include Managed Live / domain note
     const priyaQuote = buildPriyaQuoteReply({
       firstName: 'Dr. Kulkarni',
       clientName: 'Arogya Dental Pune',
       serviceId: 'boutique_website',
-      requestedInr: 1500,
+      requestedInr: 450,
     });
     assert.equal(priyaQuote.negotiation.decision, 'AUTO_APPROVED_DISCOUNT');
     assert.match(priyaQuote.body, /Same-Day Confirmation Discount/i);
-    assert.match(priyaQuote.body, /Free hosting ₹0; custom \.in\/\.com domain at-actual if needed/i);
+    assert.match(priyaQuote.body, /Cloudflare global hosting|custom \.in\/\.com domain at-actual/i);
 
     const priyaOnboard = buildPriyaOnboardingEmail({
       firstName: 'Dr. Kulkarni',
       clientName: 'Arogya Dental Pune',
     });
-    assert.match(priyaOnboard.textBody, /Free hosting ₹0; custom \.in\/\.com domain at-actual if needed/i);
+    assert.match(priyaOnboard.textBody, /Cloudflare global hosting|custom \.in\/\.com domain at-actual/i);
 
     const upiEmail = buildWorkPreviewClientEmail({
       firstName: 'Dr. Kulkarni',
       clientName: 'Arogya Dental Pune',
       niche: 'Dental Clinic',
-      scopeSummary: 'Boutique Business Website (Single-Page)',
-      invoice: { invoiceId: 'inv-127', amountInr: 1750, dueDate: '2026-12-20' },
+      scopeSummary: 'Boutique Single-Page Website + QR',
+      invoice: { invoiceId: 'inv-127', amountInr: 499, dueDate: '2026-12-20' },
       previewFilename: 'arogya-preview.html',
       upiId: 'owner@upi',
       payeeName: 'Praduman',
-      paymentLink: 'upi://pay?pa=owner@upi&am=1750&cu=INR',
+      paymentLink: 'upi://pay?pa=owner@upi&am=499&cu=INR',
     });
-    assert.match(upiEmail.textBody, /Free hosting ₹0; custom \.in\/\.com domain at-actual if needed/i);
-    assert.match(upiEmail.htmlBody, /Free hosting &#8377;0; custom \.in\/\.com domain at-actual if needed/i);
+    assert.match(upiEmail.textBody, /custom \.in\/\.com domain at-actual/i);
+    assert.match(upiEmail.htmlBody, /custom \.in\/\.com domain at-actual/i);
 
     // 4. Ananya below-floor escalation via processClientReply + Telegram `/pricing` & CLI `pricing`
     const orch = createOfflineOrchestrator(storage);
@@ -12862,7 +12895,7 @@ test('127. Official 95%-Off Indian SMB Rate Card (all 8 services), Bargaining En
         clientName: 'Arogya Dental Pune',
         contactName: 'Dr. Kulkarni',
         contactEmail: 'kulkarni@arogyadental.in',
-        amountInr: 1750,
+        amountInr: 499,
       },
       { env: tgEnv, fetchImpl: mockTgFetch },
     );
@@ -12875,13 +12908,13 @@ test('127. Official 95%-Off Indian SMB Rate Card (all 8 services), Bargaining En
     const belowRes = await processClientReply(
       orch,
       disc.deal.dealId,
-      'Your quote is too expensive for our budget, can you do it for ₹900?',
+      'Your quote is too expensive for our budget, can you do it for ₹250?',
       { env: tgEnv, fetchImpl: mockTgFetch },
     );
     assert.equal(belowRes.classification?.intent, 'OBJECTION_PRICE');
     assert.match(belowRes.ownerPrompt || '', /Below-Floor Discount Request/i);
     assert.ok(
-      belowRes.replyMarkup?.inline_keyboard?.flat().some((b) => b.callback_data?.startsWith('price_approve:boutique_website:900:')),
+      belowRes.replyMarkup?.inline_keyboard?.flat().some((b) => b.callback_data?.startsWith('price_approve:boutique_website:250:')),
       'Below-floor objection must attach ASI09 price_approve inline button',
     );
 
@@ -12895,12 +12928,12 @@ test('127. Official 95%-Off Indian SMB Rate Card (all 8 services), Bargaining En
       { env: tgEnv, fetchImpl: mockTgFetch },
     );
     assert.equal(tgPricing.accepted, true);
-    assert.match(tgPricing.replyText, /95%-Off/);
-    assert.match(tgPricing.replyText, /Multi-Page Business Website \(10–15 Pages\)/);
-    assert.match(tgPricing.replyText, /₹4,500/);
-    assert.match(tgPricing.replyText, /Boutique Business Website \(Single-Page\)/);
-    assert.match(tgPricing.replyText, /₹1,750/);
-    assert.match(tgPricing.replyText, /Free hosting ₹0/);
+    assert.match(tgPricing.replyText, /Local Impulse-Buy Rate Card/);
+    assert.match(tgPricing.replyText, /Boutique Single-Page Website \+ QR/);
+    assert.match(tgPricing.replyText, /₹499/);
+    assert.match(tgPricing.replyText, /Hotel \/ Restaurant Tamper-Proof QR Table Menu/);
+    assert.match(tgPricing.replyText, /₹799/);
+    assert.match(tgPricing.replyText, /₹1,499/);
 
     // CLI `node cli.mjs pricing`
     const captured = [];
@@ -13519,6 +13552,608 @@ test('133. Web Studio Multi-Page Builder (10–15 interlinked pages), Title-Case
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('134. Universal Website Security Shield: _headers CSP policy, sanitizeMediaUrl XSS blocker, HMAC sign/verifyResourceToken Anti-IDOR, and Zoya Security Audit', () => {
+  // 1. Strict Cloudflare Pages `_headers` security policy
+  const headers = generateManagedHostingSecurityHeaders();
+  assert.match(headers, /^\/\*/m);
+  assert.match(headers, /Content-Security-Policy:/);
+  assert.match(headers, /object-src 'none'/);
+  assert.match(headers, /frame-ancestors 'none'/);
+  assert.match(headers, /X-Frame-Options:\s*DENY/);
+  assert.match(headers, /X-Content-Type-Options:\s*nosniff/);
+  assert.match(headers, /Referrer-Policy:\s*strict-origin-when-cross-origin/);
+  assert.match(headers, /Permissions-Policy:\s*camera=\(\), microphone=\(\), geolocation=\(\)/);
+  assert.match(headers, /Strict-Transport-Security:\s*max-age=31536000; includeSubDomains/);
+
+  // 2. sanitizeMediaUrl strictly allows https:// & clean relative assets, blocks XSS/schemes/traversal
+  assert.equal(
+    sanitizeMediaUrl('https://cdn.example.com/images/clinic-logo.png'),
+    'https://cdn.example.com/images/clinic-logo.png',
+  );
+  assert.equal(sanitizeMediaUrl('./assets/logo.webp'), './assets/logo.webp');
+  assert.equal(sanitizeMediaUrl('assets/photos/reception.jpg'), 'assets/photos/reception.jpg');
+
+  assert.equal(sanitizeMediaUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeMediaUrl('JaVaScRiPt:alert(document.cookie)'), null);
+  assert.equal(sanitizeMediaUrl('javascript%3Aalert(1)'), null);
+  assert.equal(sanitizeMediaUrl('data:text/html,<script>alert(1)</script>'), null);
+  assert.equal(sanitizeMediaUrl('vbscript:msgbox(1)'), null);
+  assert.equal(sanitizeMediaUrl('http://insecure.example.com/pic.png'), null);
+  assert.equal(sanitizeMediaUrl('//evil.example.com/xss.js'), null);
+  assert.equal(sanitizeMediaUrl('../etc/passwd'), null);
+  assert.equal(sanitizeMediaUrl('https://cdn.example.com/a.png" onerror="alert(1)'), null);
+
+  // 3. HMAC-SHA256 Anti-IDOR resource tokens (signResourceToken / verifyResourceToken)
+  const secret = 'corpos-unit-test-hmac-secret-2026';
+  const token = signResourceToken('arogya-smile', 'table-12', secret);
+  assert.ok(token.includes('.'), 'Expected payload.signature format');
+
+  const valid = verifyResourceToken('arogya-smile', token, secret);
+  assert.equal(valid.valid, true);
+  assert.equal(valid.resourceId, 'table-12');
+
+  // Tampering resourceId in URL bar (table-12 -> table-13) MUST fail
+  const [payloadB64, sig] = token.split('.');
+  const forgedPayload = Buffer.from('table-13', 'utf8').toString('base64url');
+  const forged = verifyResourceToken('arogya-smile', `${forgedPayload}.${sig}`, secret);
+  assert.equal(forged.valid, false);
+  assert.equal(forged.resourceId, null);
+
+  // Tampering signature bit MUST fail
+  const flippedSig = sig.slice(0, -1) + (sig.endsWith('a') ? 'b' : 'a');
+  const badSig = verifyResourceToken('arogya-smile', `${payloadB64}.${flippedSig}`, secret);
+  assert.equal(badSig.valid, false);
+
+  // Cross-site token replay (arogya-smile -> other-clinic) MUST fail
+  const crossSite = verifyResourceToken('other-clinic', token, secret);
+  assert.equal(crossSite.valid, false);
+
+  // 4. Zoya (`qa-design-critic`) Security Audit rejects raw secrets, javascript: links, & inline XSS
+  const cleanSite = buildWebsiteWithWebStudio({
+    deal: { dealId: 'deal-sec-134', clientName: 'Safe Care Dental', niche: 'dental clinic' },
+    clientBrief: {
+      business_name: 'Safe Care Dental',
+      whatsapp_number: '919822012345',
+      services: ['Root Canal', 'Implants', 'Whitening', 'Cleaning'],
+      city_address: 'Baner, Pune',
+    },
+    mode: 'final',
+  });
+  assert.equal(cleanSite.qa.passed, true);
+  assert.equal(cleanSite.qa.checks.securityAudit, true);
+
+  const injectedSecretHtml = cleanSite.html.replace(
+    '</body>',
+    '<!-- leaked key AIzaSyB1234567890ABCDEFGHIJKLMN --></body>',
+  );
+  const secretQa = runExecutableHtmlQa(injectedSecretHtml, { mode: 'final' });
+  assert.equal(secretQa.passed, false);
+  assert.equal(secretQa.checks.securityAudit, false);
+  assert.ok(secretQa.defects.includes('RAW_SECRET_IN_HTML'));
+
+  const injectedJsLinkHtml = cleanSite.html.replace(
+    '</body>',
+    '<a href="javascript:alert(1)">Click</a><img src="x" onerror="alert(1)" /></body>',
+  );
+  const xssQa = runExecutableHtmlQa(injectedJsLinkHtml, { mode: 'final' });
+  assert.equal(xssQa.passed, false);
+  assert.equal(xssQa.checks.securityAudit, false);
+  assert.ok(xssQa.defects.includes('UNSAFE_JS_OR_DATA_URI'));
+  assert.ok(xssQa.defects.includes('UNESCAPED_XSS_PAYLOAD'));
+});
+
+test('135. Impulse-Buy Two-Tier Delivery Policy (Managed Live Super-Offer + ₹299/mo Care vs One-Time HTML File Only), Priya Pack/Add-Ons/Media Onboarding & ClientBrief/deal_events persistence', async () => {
+  // 1. Two-tier Impulse-Buy delivery pricing math
+  const boutiqueOptB = calculateDeliveryPricing('boutique_website', 'managed_live');
+  assert.equal(boutiqueOptB.oneTimeInr, 499);
+  assert.equal(boutiqueOptB.floorInr, 399);
+  assert.equal(boutiqueOptB.monthlyCareInr, 299);
+  assert.equal(boutiqueOptB.savingsVsFileHandoffInr, 500);
+  assert.equal(boutiqueOptB.securityManagedByCorpOS, true);
+  assert.equal(boutiqueOptB.whatsappUpdatesIncluded, true);
+
+  const boutiqueOptA = calculateDeliveryPricing('boutique_website', 'file_handoff');
+  assert.equal(boutiqueOptA.oneTimeInr, 999);
+  assert.equal(boutiqueOptA.floorInr, 799);
+  assert.equal(boutiqueOptA.monthlyCareInr, 0);
+  assert.equal(boutiqueOptA.securityManagedByCorpOS, false);
+
+  const hotelLive = calculateDeliveryPricing('hotel_qr_menu', 'managed_live');
+  assert.equal(hotelLive.oneTimeInr, 799);
+  assert.equal(hotelLive.monthlyCareInr, 299);
+  const hotelHtml = calculateDeliveryPricing('hotel_qr_menu', 'file_handoff');
+  assert.equal(hotelHtml.oneTimeInr, 1499);
+  assert.equal(hotelHtml.monthlyCareInr, 0);
+
+  const multipageLive = calculateDeliveryPricing('multipage_website', 'managed_live');
+  assert.equal(multipageLive.oneTimeInr, 1499);
+  assert.equal(multipageLive.monthlyCareInr, 399);
+  const multipageHtml = calculateDeliveryPricing('multipage_website', 'file_handoff');
+  assert.equal(multipageHtml.oneTimeInr, 2499);
+  assert.equal(multipageHtml.monthlyCareInr, 0);
+
+  const auditOptA = calculateDeliveryPricing('audit_report', 'file_handoff');
+  assert.equal(auditOptA.oneTimeInr, 149);
+  assert.equal(auditOptA.floorInr, 99);
+  assert.equal(auditOptA.monthlyCareInr, 0);
+
+  // 2. Priya INTERESTED onboarding email includes Pack, Option B Managed Live Super-Offer, Option A HTML File Only, Optional Add-ons, and Brand Media prompts
+  const priyaEmail = buildOnboardingQuestionnaireEmail({
+    firstName: 'Dr. Sneha',
+    clientName: 'Arogya Smile Studio',
+    niche: 'Dental Clinic',
+    serviceId: 'boutique_website',
+  });
+  assert.match(priyaEmail.textBody, /What's Included in Your Pack/i);
+  assert.match(priyaEmail.textBody, /Option B.*Managed Live Hosting.*₹499.*₹299\/mo/i);
+  assert.match(priyaEmail.textBody, /Option A.*HTML File Only.*₹999/i);
+  assert.match(priyaEmail.textBody, /Google Maps SEO.*₹299/i);
+  assert.match(priyaEmail.textBody, /WhatsApp(?: Auto)? Follow-up.*₹399/i);
+  assert.match(priyaEmail.textBody, /Website & Growth Audit.*₹149/i);
+  assert.match(priyaEmail.textBody, /Logo, Owner\/Doctor Photo, Clinic\/Shop Photos, YouTube\/MP4 Video link, PDF Brochure\/Menu, and Google Maps link/i);
+  assert.match(priyaEmail.htmlBody, /Option B/i);
+  assert.match(priyaEmail.htmlBody, /Option A/i);
+
+  // 3. Follow-up reply parsing stores sanitized media links + delivery_mode in ClientBrief & deal_events (and drops XSS URLs)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t135-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    const gateway = new ModelGateway(storage, { preferredOrder: ['deterministic_offline'] });
+    const orch = new CorpOSOrchestrator(storage, gateway);
+
+    const disc = await discoverAgencyLead(orch, {
+      niche: 'Dental Clinic',
+      clientName: 'Arogya Smile Studio',
+      contactName: 'Dr. Sneha Joshi',
+      contactEmail: 'sneha@arogyasmile.example',
+      amountInr: 499,
+    });
+    await handleOwnerDealAction(orch, disc.deal.dealId, 'lead_approve');
+    await handleOwnerDealAction(orch, disc.deal.dealId, 'onboarding_send');
+
+    const followUpReply = [
+      'Delivery: Option B Managed Live Hosting please, also add Google Maps SEO and WhatsApp Follow-up.',
+      'WhatsApp: 9822012345',
+      'Services: Root Canal, Dental Implants, Teeth Whitening, Aligners',
+      'Timings: Mon-Sat 10am-8pm',
+      'Address: FC Road, Pune',
+      'Logo: https://cdn.example.com/arogya-logo.png',
+      'Doctor Photo: https://cdn.example.com/dr-sneha.jpg',
+      'Clinic Photos: https://cdn.example.com/room1.jpg, javascript:alert(1), https://cdn.example.com/room2.jpg',
+      'Video: https://youtu.be/dQw4w9WgXcQ',
+      'Brochure: https://cdn.example.com/arogya-menu.pdf',
+      'Google Maps: https://maps.app.goo.gl/ArogyaPune123',
+    ].join('\n');
+
+    const replyRes = await processClientReply(orch, disc.deal.dealId, followUpReply);
+    assert.equal(replyRes.ok, true);
+    const brief = replyRes.deal.clientBrief;
+    assert.equal(brief.delivery_mode, 'managed_live');
+    assert.equal(brief.logo_url, 'https://cdn.example.com/arogya-logo.png');
+    assert.equal(brief.owner_photo_url, 'https://cdn.example.com/dr-sneha.jpg');
+    assert.deepEqual(brief.gallery_images, [
+      'https://cdn.example.com/room1.jpg',
+      'https://cdn.example.com/room2.jpg',
+    ]);
+    assert.equal(brief.video_url, 'https://youtu.be/dQw4w9WgXcQ');
+    assert.equal(brief.brochure_pdf_url, 'https://cdn.example.com/arogya-menu.pdf');
+    assert.equal(brief.map_url, 'https://maps.app.goo.gl/ArogyaPune123');
+    assert.ok(brief.selected_addons.some((a) => /Google Maps SEO/i.test(a)));
+    assert.ok(brief.selected_addons.some((a) => /WhatsApp Follow-up/i.test(a)));
+
+    // Verify deal_events captured deliveryMode and mediaPack
+    const events = storage.getDealEvents(disc.deal.dealId);
+    const onboardEv = events.find((e) => e.eventType === 'ONBOARDING_RECEIVED');
+    assert.ok(onboardEv, 'Expected ONBOARDING_RECEIVED event');
+    assert.equal(onboardEv.payload.deliveryMode, 'managed_live');
+    assert.equal(onboardEv.payload.mediaPack.logoUrl, 'https://cdn.example.com/arogya-logo.png');
+    assert.equal(onboardEv.payload.mediaPack.galleryCount, 2);
+
+    // Also verify Option A parsing
+    const optAParsed = extractClientBrief('Delivery: Option A self-hosted HTML folder handoff please');
+    assert.equal(optAParsed.brief.delivery_mode, 'file_handoff');
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('136. Devansh Client Media Pack (Single & Multi-Page + Fallback), Printable Website/Review QR Standees, and Cloudflare Pages Live Deploy (mocked fetch, _headers injected, 0 secrets in SQLite)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t136-'));
+  const siteDir = path.join(dir, 'site');
+  const dbPath = path.join(dir, 'corpos.sqlite');
+
+  try {
+    // 1. Client Media Pack renders safe assets & blocks javascript: XSS in BOTH Single-Page and Multi-Page sites
+    const mediaBrief = {
+      business_name: 'Kalyani Dental Atelier',
+      owner_name: 'Dr. Rohan Deshmukh',
+      owner_qualification: 'BDS, MDS',
+      whatsapp_number: '919822098765',
+      city_address: 'Kalyani Nagar, Pune',
+      services: ['Root Canal', 'Dental Implants', 'Smile Design', 'Clear Aligners'],
+      logo_url: 'https://cdn.example.com/kalyani-logo.png',
+      owner_photo_url: 'https://cdn.example.com/dr-rohan.jpg',
+      gallery_images: [
+        'https://cdn.example.com/suite-1.jpg',
+        'javascript:alert(99)',
+        'https://cdn.example.com/suite-2.jpg',
+      ],
+      video_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      brochure_pdf_url: 'https://cdn.example.com/kalyani-brochure.pdf',
+      map_url: 'https://maps.app.goo.gl/KalyaniPune99',
+    };
+
+    const single = buildWebsiteWithWebStudio({
+      deal: { dealId: 'deal-media-sp', clientName: 'Kalyani Dental Atelier', niche: 'dental clinic' },
+      clientBrief: mediaBrief,
+      mode: 'final',
+    });
+    assert.equal(single.qa.passed, true, `Single-page media QA failed: ${JSON.stringify(single.qa.defects)}`);
+    assert.equal(single.qa.score, 100);
+    assert.match(single.html, /class="brand-logo" src="https:\/\/cdn\.example\.com\/kalyani-logo\.png"/);
+    assert.match(single.html, /class="leader-photo" src="https:\/\/cdn\.example\.com\/dr-rohan\.jpg"/);
+    assert.match(single.html, /https:\/\/cdn\.example\.com\/suite-1\.jpg/);
+    assert.match(single.html, /https:\/\/cdn\.example\.com\/suite-2\.jpg/);
+    assert.match(single.html, /https:\/\/www\.youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/);
+    assert.match(single.html, /https:\/\/cdn\.example\.com\/kalyani-brochure\.pdf/);
+    assert.match(single.html, /https:\/\/maps\.app\.goo\.gl\/KalyaniPune99/);
+    assert.doesNotMatch(single.html, /javascript:alert/i);
+
+    const multi = buildMultiPageWebsiteWithWebStudio({
+      deal: { dealId: 'deal-media-mp', clientName: 'Kalyani Dental Atelier', niche: 'dental clinic' },
+      clientBrief: mediaBrief,
+      mode: 'final',
+    });
+    assert.equal(multi.qa.passed, true, `Multi-page media QA failed: ${JSON.stringify(multi.qa.defects)}`);
+    assert.equal(multi.qa.score, 100);
+    assert.match(multi.pages['index.html'], /class="brand-logo" src="https:\/\/cdn\.example\.com\/kalyani-logo\.png"/);
+    assert.match(multi.pages['index.html'], /class="leader-photo" src="https:\/\/cdn\.example\.com\/dr-rohan\.jpg"/);
+    assert.match(multi.pages['gallery.html'], /https:\/\/cdn\.example\.com\/suite-1\.jpg/);
+    assert.match(multi.pages['gallery.html'], /https:\/\/www\.youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/);
+    assert.match(multi.pages['pricing.html'], /https:\/\/cdn\.example\.com\/kalyani-brochure\.pdf/);
+    assert.match(multi.pages['contact.html'], /https:\/\/maps\.app\.goo\.gl\/KalyaniPune99/);
+    assert.doesNotMatch(multi.pages['gallery.html'], /javascript:alert/i);
+
+    // Seamless fallback to monogram/SVG when media fields are omitted
+    const fallbackSite = buildWebsiteWithWebStudio({
+      deal: { dealId: 'deal-media-fb', clientName: 'Kalyani Dental Atelier', niche: 'dental clinic' },
+      clientBrief: {
+        business_name: 'Kalyani Dental Atelier',
+        whatsapp_number: '919822098765',
+        services: ['Root Canal', 'Implants', 'Whitening', 'Cleaning'],
+      },
+      mode: 'final',
+    });
+    assert.equal(fallbackSite.qa.passed, true);
+    assert.match(fallbackSite.html, /class="brand-mark"/);
+    assert.match(fallbackSite.html, /class="leader-monogram"/);
+
+    // 2. Printable Website QR Standee & Google Review QR Card
+    const standee = buildWebsiteQrStandee({
+      businessName: 'Kalyani Dental Atelier',
+      liveUrl: 'https://kalyani-dental.pages.dev',
+      tagline: 'Book painless dental appointments in 10 seconds on WhatsApp.',
+      city: 'Kalyani Nagar, Pune',
+      mode: 'visit',
+    });
+    assert.match(standee.svgQr, /^<svg[^>]*>[\s\S]*<\/svg>$/);
+    assert.match(standee.html, /Scan to Visit \/ Book \/ Order/);
+    assert.match(standee.html, /Kalyani Dental Atelier/);
+    assert.match(standee.html, /https:\/\/kalyani-dental\.pages\.dev/);
+    assert.match(standee.html, /@media print/);
+    assert.throws(() =>
+      buildWebsiteQrStandee({
+        businessName: 'Bad Site',
+        liveUrl: 'javascript:alert(1)',
+      }),
+    );
+
+    const reviewCard = buildGoogleReviewQrCard({
+      businessName: 'Kalyani Dental Atelier',
+      reviewUrl: 'https://g.page/r/KalyaniDentalReview/review',
+      city: 'Pune',
+    });
+    assert.match(reviewCard.svgQr, /^<svg[^>]*>[\s\S]*<\/svg>$/);
+    assert.match(reviewCard.html, /Google Review/);
+    assert.match(reviewCard.html, /Kalyani Dental Atelier/);
+
+    // 3. Cloudflare Pages Live Deploy (`Sameer` `eng-devops`) with mocked fetch + automatic `_headers` injection
+    fs.mkdirSync(siteDir, { recursive: true });
+    for (const [filename, html] of Object.entries(multi.pages)) {
+      fs.writeFileSync(path.join(siteDir, filename), html, 'utf8');
+    }
+    fs.writeFileSync(path.join(siteDir, 'qr-standee.html'), standee.html, 'utf8');
+
+    const cfSecretToken = 'cf_test_secret_token_999888777';
+    const cfAccountId = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+    const fetchCalls = [];
+    const mockFetch = async (url, init) => {
+      const formBody = init?.body;
+      const manifestRaw = formBody instanceof FormData ? formBody.get('manifest') : null;
+      const headersEntry = formBody instanceof FormData ? formBody.get('_headers') : null;
+      const headersText = headersEntry && typeof headersEntry.text === 'function' ? await headersEntry.text() : '';
+      fetchCalls.push({
+        url: String(url),
+        method: init?.method,
+        auth: init?.headers?.Authorization || init?.headers?.authorization,
+        manifest: manifestRaw ? JSON.parse(String(manifestRaw)) : null,
+        headersText,
+      });
+      return new Response(
+        JSON.stringify({
+          success: true,
+          result: {
+            id: 'dep-cf-136',
+            url: 'https://dep-cf-136.kalyani-dental.pages.dev',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const deployRes = await deployDirectoryToCloudflarePages({
+      dirPath: siteDir,
+      projectSlug: 'kalyani-dental',
+      env: {
+        CORPOS_CF_ACCOUNT_ID: cfAccountId,
+        CORPOS_CF_TOKEN: cfSecretToken,
+      },
+      fetchImpl: mockFetch,
+    });
+    assert.equal(deployRes.ok, true);
+    assert.equal(deployRes.liveUrl, 'https://kalyani-dental.pages.dev');
+    assert.equal(deployRes.securityHeadersApplied, true);
+    assert.ok(fs.existsSync(path.join(siteDir, '_headers')), '_headers file must be written into deploy bundle');
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].method, 'POST');
+    assert.equal(fetchCalls[0].auth, `Bearer ${cfSecretToken}`);
+    assert.match(fetchCalls[0].url, new RegExp(`/accounts/${cfAccountId}/pages/projects/kalyani-dental/deployments$`));
+    assert.ok(fetchCalls[0].manifest['/_headers'], 'Uploaded manifest must contain /_headers');
+    assert.match(fetchCalls[0].headersText, /X-Frame-Options: DENY/);
+    assert.match(fetchCalls[0].headersText, /Content-Security-Policy:/);
+
+    // 4. CLI `node cli.mjs studio deploy-live <dir> --project <slug>` + zero secrets in SQLite
+    const captured = [];
+    const origLog = console.log;
+    console.log = (...args) => captured.push(args.join(' '));
+    try {
+      await runCli(
+        ['studio', 'deploy-live', siteDir, '--project', 'kalyani-dental'],
+        {
+          dbPath,
+          env: {
+            CORPOS_CF_ACCOUNT_ID: cfAccountId,
+            CORPOS_CF_TOKEN: cfSecretToken,
+          },
+          fetchImpl: mockFetch,
+        },
+      );
+    } finally {
+      console.log = origLog;
+    }
+    const cliOut = captured.join('\n');
+    assert.match(cliOut, /https:\/\/kalyani-dental\.pages\.dev/);
+    assert.match(cliOut, /Security Headers:\s+APPLIED \(_headers\)/);
+    assert.doesNotMatch(cliOut, new RegExp(cfSecretToken));
+
+    // Verify SQLite contains ZERO Cloudflare secret tokens
+    const rawDbText = fs.readFileSync(dbPath).toString('latin1');
+    assert.equal(rawDbText.includes(cfSecretToken), false, 'CORPOS_CF_TOKEN must NEVER be stored in SQLite');
+
+    // Bundle helper sanity check
+    const prepared = prepareCloudflarePagesBundle(siteDir);
+    assert.equal(prepared.securityHeadersApplied, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('137. All 6 Tamper-Proof QR Micro-Web-App Archetypes (Zoya QA 100/100, Anti-Tamper T05->T06 Lockout & sessionStorage Isolation, EMI Calculator, MIDC Bulk Quote Cart, Bundled Standee/_headers & CLI `studio build-qr-app`)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t137-qr-apps-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  const signingSecret = 'corpos-super-secret-qr-signing-key-998877';
+
+  function extractInlineRuntimeScript(html) {
+    const scriptMatches = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+    const runtime = scriptMatches.find((m) => !/application\/ld\+json/i.test(m[1] || ''));
+    assert.ok(runtime && runtime[2], 'Expected executable inline <script> in micro-app HTML');
+    return runtime[2];
+  }
+
+  function runMicroAppRuntime(html, searchQuery) {
+    const scriptBody = extractInlineRuntimeScript(html);
+    const store = new Map();
+    const elements = {
+      'qr-lockout-banner': { hidden: true, textContent: '', classList: { add() {}, toggle() {} } },
+      'verified-token-badge': { textContent: '', classList: { classes: new Set(), add(c) { this.classes.add(c); }, toggle() {} } },
+      'submit-action-btn': { disabled: false },
+    };
+    const mockWindow = {
+      location: { search: searchQuery || '' },
+      sessionStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+      },
+      open: () => null,
+    };
+    const mockDocument = {
+      getElementById: (id) => elements[id] || null,
+      querySelectorAll: () => [],
+    };
+    // Execute compiled runtime cleanly in isolated scope
+    // eslint-disable-next-line no-new-func
+    const fn = new Function('window', 'document', scriptBody);
+    fn(mockWindow, mockDocument);
+    return {
+      api: mockWindow.__CORPOS_QR_APP__,
+      elements,
+      store,
+    };
+  }
+
+  try {
+    assert.equal(QR_MICRO_APP_TYPES.length, 6);
+
+    // 1. Verify ALL 6 archetypes build cleanly with Zoya QA === 100/100, bundled qr-standee.html + _headers, and ZERO signingSecret leak
+    const builtByType = {};
+    for (const appType of QR_MICRO_APP_TYPES) {
+      const built = buildQrMicroAppWithWebStudio({
+        appType,
+        deal: { dealId: `deal-${appType}`, clientName: `Pune ${appType.replace(/_/g, ' ')} Hub` },
+        clientBrief: {
+          business_name: `Sahyadri ${appType.replace(/_/g, ' ')} Desk`,
+          owner_name: 'Prashant Kulkarni',
+          city_address: 'Kothrud, Pune',
+          whatsapp_number: '919822011223',
+          brochure_pdf_url: 'https://cdn.example.com/official-brochure.pdf',
+        },
+        slotCount: appType === 'hotel_qr_menu' ? 8 : 4,
+        signingSecret,
+      });
+      builtByType[appType] = built;
+
+      assert.equal(built.qa.passed, true, `${appType} QA failed: ${JSON.stringify(built.qa.defects)}`);
+      assert.equal(built.qa.score, 100, `${appType} QA score should be 100/100`);
+      assert.ok(built.files['index.html'], `${appType} must bundle index.html`);
+      assert.ok(built.files['qr-standee.html'], `${appType} must bundle qr-standee.html`);
+      assert.ok(built.files._headers, `${appType} must bundle _headers`);
+      assert.match(built.files._headers, /X-Frame-Options: DENY/);
+      assert.match(built.files._headers, /Content-Security-Policy:/);
+      assert.equal(
+        built.html.includes(signingSecret),
+        false,
+        `${appType} HTML must NEVER leak signingSecret`,
+      );
+      assert.equal(
+        built.qrStandeeHtml.includes(signingSecret),
+        false,
+        `${appType} standee must NEVER leak signingSecret`,
+      );
+    }
+
+    // 2. Deep verification of `hotel_qr_menu`: anti-tamper lockout (`T05` -> `T06`), stripped signature, per-token sessionStorage isolation & printable tables-qr-sheet.html
+    const hotel = builtByType.hotel_qr_menu;
+    assert.equal(hotel.signedTokens.length, 8);
+    assert.ok(hotel.files['tables-qr-sheet.html'], 'hotel_qr_menu must bundle tables-qr-sheet.html');
+    for (let t = 1; t <= 8; t += 1) {
+      const tid = `T${String(t).padStart(2, '0')}`;
+      assert.ok(hotel.tablesQrSheetHtml.includes(`Table ${tid}`), `tables-qr-sheet.html missing Table ${tid}`);
+    }
+    assert.match(hotel.html, /Send Order to Kitchen via WhatsApp/);
+    assert.match(hotel.html, /data-diet-filter="veg"/);
+    assert.match(hotel.html, /data-diet-filter="nonveg"/);
+
+    const t05Token = hotel.signedTokens.find((t) => t.resourceId === 'T05');
+    const t06Token = hotel.signedTokens.find((t) => t.resourceId === 'T06');
+    assert.ok(t05Token && t06Token);
+
+    // Server-side constant-time verification
+    assert.equal(verifyMicroAppSignedToken(hotel.siteSlug, t05Token.queryToken, signingSecret).valid, true);
+    assert.equal(verifyMicroAppSignedToken(hotel.siteSlug, `T06.${t05Token.sig16}`, signingSecret).valid, false);
+    assert.equal(verifyMicroAppSignedToken(hotel.siteSlug, 'T05', signingSecret).valid, false);
+
+    // Client-side execution: valid T05 unlocks Table T05 & scopes sessionStorage strictly to T05 token
+    const validRun = runMicroAppRuntime(hotel.html, `?t=${encodeURIComponent(t05Token.queryToken)}`);
+    assert.equal(validRun.elements['qr-lockout-banner'].hidden, true);
+    assert.equal(validRun.elements['submit-action-btn'].disabled, false);
+    assert.match(validRun.elements['verified-token-badge'].textContent, /Verified Table T05/);
+    const t05StorageKey = validRun.api.storageKeyForToken(t05Token.queryToken);
+    const t06StorageKey = validRun.api.storageKeyForToken(t06Token.queryToken);
+    assert.notEqual(t05StorageKey, t06StorageKey, 'sessionStorage keys must isolate T05 and T06 strictly');
+    assert.ok(validRun.store.has(t05StorageKey), 'Valid T05 session must write only to its token-scoped storage key');
+
+    // Client-side execution: tampering T05 -> T06 with T05's signature triggers immediate lockout!
+    const tamperedRun = runMicroAppRuntime(hotel.html, `?t=${encodeURIComponent(`T06.${t05Token.sig16}`)}`);
+    assert.equal(tamperedRun.elements['qr-lockout-banner'].hidden, false, 'Tampered T05->T06 URL must show lockout banner');
+    assert.equal(tamperedRun.elements['submit-action-btn'].disabled, true, 'Tampered URL must disable ordering');
+    assert.equal(tamperedRun.store.size, 0, 'Tampered session must not touch sessionStorage');
+
+    // Stripped signature (?t=T05) also triggers immediate lockout
+    const strippedRun = runMicroAppRuntime(hotel.html, '?t=T05');
+    assert.equal(strippedRun.elements['qr-lockout-banner'].hidden, false);
+    assert.equal(strippedRun.elements['submit-action-btn'].disabled, true);
+    assert.match(hotel.html, /Invalid or Tampered QR Link/i);
+
+    // 3. Deep verification of `realestate_qr_showcase`: interactive Home Loan EMI Calculator math
+    const realEstate = builtByType.realestate_qr_showcase;
+    assert.match(realEstate.html, /Home Loan EMI Calculator/i);
+    assert.match(realEstate.html, /2 BHK/);
+    assert.match(realEstate.html, /3 BHK/);
+    assert.match(realEstate.html, /https:\/\/cdn\.example\.com\/official-brochure\.pdf/);
+    const reRun = runMicroAppRuntime(realEstate.html, '');
+    const emi50L = reRun.api.computeMonthlyEmi(5000000, 8.5, 20);
+    assert.equal(emi50L.emi, 43391, '50L @ 8.5% for 20yr must equal ₹43,391/mo');
+    assert.ok(emi50L.totalInterest > 5000000);
+
+    // 4. Deep verification of `midc_qr_catalog`, `clinic_qr_token`, `salon_gym_qr_booking`, `coaching_qr_admission`
+    assert.match(builtByType.midc_qr_catalog.html, /id="catalog-search"/);
+    assert.match(builtByType.midc_qr_catalog.html, /Bulk Quote Cart/);
+    assert.match(builtByType.midc_qr_catalog.html, /Request Bulk Quotation on WhatsApp/);
+
+    assert.match(builtByType.clinic_qr_token.html, /Digital Visit Token Pass/);
+    assert.match(builtByType.clinic_qr_token.html, /data-slot-val=/);
+
+    assert.match(builtByType.salon_gym_qr_booking.html, /data-toggle-service=/);
+    assert.match(builtByType.salon_gym_qr_booking.html, /Book Slot Instantly on WhatsApp/);
+
+    assert.match(builtByType.coaching_qr_admission.html, /Free Demo Class Pass/);
+    assert.match(builtByType.coaching_qr_admission.html, /Download Syllabus PDF/);
+
+    // 5. CLI `node cli.mjs studio build-qr-app` end-to-end
+    const cliOutDir = path.join(dir, 'cli-hotel-out');
+    const captured = [];
+    const origLog = console.log;
+    console.log = (...args) => captured.push(args.join(' '));
+    try {
+      await runCli(
+        [
+          'studio',
+          'build-qr-app',
+          '--type',
+          'hotel_qr_menu',
+          '--company',
+          'Royal Spice Pune',
+          '--city',
+          'Baner, Pune',
+          '--whatsapp',
+          '919822055443',
+          '--tables',
+          '6',
+          '--out',
+          cliOutDir,
+        ],
+        {
+          dbPath,
+          env: { CORPOS_QR_SIGNING_SECRET: signingSecret },
+        },
+      );
+    } finally {
+      console.log = origLog;
+    }
+    const cliOut = captured.join('\n');
+    assert.match(cliOut, /App Type:\s+hotel_qr_menu/);
+    assert.match(cliOut, /Signed QRs:\s+6 tamper-proof token\(s\)/);
+    assert.match(cliOut, /Zoya QA:\s+100\/100 \(PASSED\)/);
+    assert.ok(fs.existsSync(path.join(cliOutDir, 'index.html')));
+    assert.ok(fs.existsSync(path.join(cliOutDir, 'qr-standee.html')));
+    assert.ok(fs.existsSync(path.join(cliOutDir, 'tables-qr-sheet.html')));
+    assert.ok(fs.existsSync(path.join(cliOutDir, '_headers')));
+    assert.equal(
+      fs.readFileSync(path.join(cliOutDir, 'index.html'), 'utf8').includes(signingSecret),
+      false,
+      'CLI output index.html must NEVER leak CORPOS_QR_SIGNING_SECRET',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 
