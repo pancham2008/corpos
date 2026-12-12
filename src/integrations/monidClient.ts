@@ -1,13 +1,20 @@
 /**
  * CorpOS v4.6.0 monid.ai Free Social API Adapter (`src/integrations/monidClient.ts`).
  *
+ * Official `$0.00` Monid REST API protocol:
+ *   - `POST https://api.monid.ai/v1/run`
+ *     - Headers: `Authorization: Bearer <CORPOS_MONID_KEY>`, `Content-Type: application/json`
+ *     - Body: `{ provider: "sft", endpoint: "/free/youtube/search" | "/free/youtube/transcript" | "/free/reddit/search", input: { ... } }`
+ *   - Supports both synchronous results (`output` / `result` / `data` / `items` / `videos` / `text`)
+ *     and asynchronous run polling via `GET https://api.monid.ai/v1/runs/<runId>` (up to 12 attempts, 1.5s backoff).
+ *
  * Used by Agent #39 `Karan (Academy Scout)`:
  * - 100% pure built-in `fetch()`, zero external npm packages, strictly ₹0/month.
  * - Reads `CORPOS_MONID_KEY` strictly from `env` / `process.env`; NEVER persists or logs it.
  * - Enforces daily free-tier cap (`40 calls/day` keyed by UTC `YYYY-MM-DD`) in SQLite `academy_quota`.
  * - Strips prompt-injection directives from 100% of external titles, transcripts, and Reddit posts
  *   and tags every returned item `{ trustLevel: 'EXTERNAL_UNTRUSTED', sourceUrl, fetchedAt }`.
- * - Gracefully handles unconfigured / offline mode without throwing or crashing.
+ * - Gracefully handles 404 / unconfigured / offline mode without throwing or crashing.
  */
 
 import { nowIso } from '../core/crypto.ts';
@@ -20,9 +27,14 @@ import type {
 import type { StorageAdapter } from '../storage/adapter.ts';
 import { sanitizeExternalText } from './researchEngine.ts';
 
-export const MONID_BASE_URL = 'https://monid.ai/free';
+export const MONID_API_BASE_URL = 'https://api.monid.ai/v1';
+export const MONID_RUN_URL = `${MONID_API_BASE_URL}/run`;
+export const MONID_BASE_URL = MONID_API_BASE_URL;
+export const MONID_PROVIDER = 'sft';
 export const MONID_DAILY_CAP = 40;
-export const MONID_TIMEOUT_MS = 10_000;
+export const MONID_TIMEOUT_MS = 15_000;
+export const MONID_POLL_MAX_ATTEMPTS = 12;
+export const MONID_POLL_BACKOFF_MS = 1_500;
 
 const volatileDailyQuota = new Map<string, number>();
 
@@ -43,6 +55,8 @@ export interface MonidCallOptions {
   limit?: number;
   storage?: Pick<StorageAdapter, 'getAcademyQuotaUsage' | 'incrementAcademyQuotaUsage'>;
   dateKey?: string;
+  /** Override async poll backoff in ms (defaults to 0ms when fetchImpl is mocked, 1500ms live). */
+  pollDelayMs?: number;
 }
 
 export interface MonidYoutubeSearchResponse {
@@ -53,6 +67,7 @@ export interface MonidYoutubeSearchResponse {
   capReached: boolean;
   unconfigured: boolean;
   injectionsStrippedTotal: number;
+  statusCode?: number;
   error?: string;
 }
 
@@ -64,6 +79,7 @@ export interface MonidRedditSearchResponse {
   capReached: boolean;
   unconfigured: boolean;
   injectionsStrippedTotal: number;
+  statusCode?: number;
   error?: string;
 }
 
@@ -75,6 +91,11 @@ function resolveEnv(
     return process.env;
   }
   return {};
+}
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export function utcDateKey(now = new Date()): string {
@@ -151,8 +172,63 @@ async function incrementDailyUsage(
   return next;
 }
 
-async function monidFetchJson(
+const ASYNC_PENDING_STATUSES = new Set(['PENDING', 'RUNNING', 'QUEUED', 'IN_PROGRESS', 'PROCESSING']);
+const ASYNC_DONE_STATUSES = new Set(['COMPLETED', 'SUCCEEDED', 'SUCCESS', 'DONE']);
+const ASYNC_FAIL_STATUSES = new Set(['FAILED', 'ERROR', 'CANCELLED', 'CANCELED', 'TIMED_OUT']);
+
+function hasDirectPayloadFields(obj: Record<string, unknown>): boolean {
+  return (
+    obj.output !== undefined ||
+    obj.result !== undefined ||
+    obj.data !== undefined ||
+    obj.items !== undefined ||
+    obj.videos !== undefined ||
+    obj.posts !== undefined ||
+    obj.results !== undefined ||
+    obj.text !== undefined ||
+    obj.transcript !== undefined ||
+    obj.segments !== undefined
+  );
+}
+
+function unwrapRunOutput(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return raw;
+  }
+  const rec = raw as Record<string, unknown>;
+  if (rec.output !== undefined && rec.output !== null) {
+    return unwrapRunOutput(rec.output);
+  }
+  if (rec.result !== undefined && rec.result !== null) {
+    return unwrapRunOutput(rec.result);
+  }
+  if (rec.data !== undefined && rec.data !== null) {
+    return unwrapRunOutput(rec.data);
+  }
+  return rec;
+}
+
+async function fetchWithTimeout(
+  fetchImpl: typeof fetch,
   url: string,
+  init: RequestInit,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MONID_TIMEOUT_MS);
+  try {
+    return await fetchImpl(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Invokes `POST https://api.monid.ai/v1/run` for a `$0.00` `sft` endpoint,
+ * automatically handling both synchronous output and async `GET /v1/runs/<runId>` polling.
+ */
+async function monidRunEndpoint(
+  endpoint: '/free/youtube/search' | '/free/youtube/transcript' | '/free/reddit/search',
+  input: Record<string, unknown>,
   options: MonidCallOptions,
 ): Promise<{
   ok: boolean;
@@ -160,6 +236,7 @@ async function monidFetchJson(
   callsUsedToday: number;
   capReached: boolean;
   unconfigured: boolean;
+  statusCode?: number;
   error?: string;
 }> {
   const env = resolveEnv(options.env);
@@ -198,19 +275,27 @@ async function monidFetchJson(
   }
 
   const fetchImpl = options.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), MONID_TIMEOUT_MS);
+  const pollDelayMs =
+    options.pollDelayMs !== undefined
+      ? Math.max(0, options.pollDelayMs)
+      : options.fetchImpl
+        ? 0
+        : MONID_POLL_BACKOFF_MS;
 
   try {
-    const res = await fetchImpl(url, {
-      method: 'GET',
+    const res = await fetchWithTimeout(fetchImpl, MONID_RUN_URL, {
+      method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
-        'x-api-key': apiKey,
+        'Content-Type': 'application/json',
         Accept: 'application/json',
         'User-Agent': 'CorpOS-Academy/4.6.0',
       },
-      signal: controller.signal,
+      body: JSON.stringify({
+        provider: MONID_PROVIDER,
+        endpoint,
+        input,
+      }),
     });
 
     const usedAfter = await incrementDailyUsage(dateKey, options.storage);
@@ -221,29 +306,126 @@ async function monidFetchJson(
         callsUsedToday: usedAfter,
         capReached: usedAfter >= MONID_DAILY_CAP,
         unconfigured: false,
+        statusCode: res.status,
         error: `monid.ai HTTP ${res.status}`,
       };
     }
 
-    let data: unknown = null;
+    let rawData: unknown = null;
     try {
-      data = await res.json();
+      rawData = await res.json();
     } catch {
       return {
         ok: false,
         callsUsedToday: usedAfter,
         capReached: usedAfter >= MONID_DAILY_CAP,
         unconfigured: false,
+        statusCode: res.status,
         error: 'monid.ai returned invalid JSON',
       };
     }
 
+    // Check if the response is an asynchronous run requiring polling on GET /v1/runs/<runId>
+    if (rawData && typeof rawData === 'object' && !Array.isArray(rawData)) {
+      const rec = rawData as Record<string, unknown>;
+      const statusUpper = String(rec.status ?? '').trim().toUpperCase();
+      const runId = String(rec.runId ?? rec.run_id ?? (!hasDirectPayloadFields(rec) ? rec.id ?? '' : '')).trim();
+
+      if (ASYNC_FAIL_STATUSES.has(statusUpper)) {
+        return {
+          ok: false,
+          callsUsedToday: usedAfter,
+          capReached: false,
+          unconfigured: false,
+          error: String(rec.error ?? rec.message ?? `monid.ai run failed (${statusUpper})`),
+        };
+      }
+
+      const needsPolling =
+        Boolean(runId) &&
+        (ASYNC_PENDING_STATUSES.has(statusUpper) || (!statusUpper && !hasDirectPayloadFields(rec)));
+
+      if (needsPolling) {
+        const pollUrl = `${MONID_API_BASE_URL}/runs/${encodeURIComponent(runId)}`;
+        for (let attempt = 1; attempt <= MONID_POLL_MAX_ATTEMPTS; attempt += 1) {
+          if (pollDelayMs > 0) {
+            await sleep(pollDelayMs);
+          }
+          const pollRes = await fetchWithTimeout(fetchImpl, pollUrl, {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              Accept: 'application/json',
+              'User-Agent': 'CorpOS-Academy/4.6.0',
+            },
+          });
+
+          if (!pollRes.ok) {
+            return {
+              ok: false,
+              callsUsedToday: usedAfter,
+              capReached: false,
+              unconfigured: false,
+              statusCode: pollRes.status,
+              error: `monid.ai run poll HTTP ${pollRes.status}`,
+            };
+          }
+
+          let pollData: unknown = null;
+          try {
+            pollData = await pollRes.json();
+          } catch {
+            return {
+              ok: false,
+              callsUsedToday: usedAfter,
+              capReached: false,
+              unconfigured: false,
+              error: 'monid.ai run poll returned invalid JSON',
+            };
+          }
+
+          if (pollData && typeof pollData === 'object' && !Array.isArray(pollData)) {
+            const pRec = pollData as Record<string, unknown>;
+            const pStatus = String(pRec.status ?? '').trim().toUpperCase();
+            if (ASYNC_DONE_STATUSES.has(pStatus) || (!ASYNC_PENDING_STATUSES.has(pStatus) && hasDirectPayloadFields(pRec))) {
+              return {
+                ok: true,
+                data: unwrapRunOutput(pRec),
+                callsUsedToday: usedAfter,
+                capReached: false,
+                unconfigured: false,
+                statusCode: pollRes.status,
+              };
+            }
+            if (ASYNC_FAIL_STATUSES.has(pStatus)) {
+              return {
+                ok: false,
+                callsUsedToday: usedAfter,
+                capReached: false,
+                unconfigured: false,
+                error: String(pRec.error ?? pRec.message ?? `monid.ai async run ${runId} ${pStatus}`),
+              };
+            }
+          }
+        }
+
+        return {
+          ok: false,
+          callsUsedToday: usedAfter,
+          capReached: false,
+          unconfigured: false,
+          error: `monid.ai async run ${runId} timed out after ${MONID_POLL_MAX_ATTEMPTS} polls`,
+        };
+      }
+    }
+
     return {
       ok: true,
-      data,
+      data: unwrapRunOutput(rawData),
       callsUsedToday: usedAfter,
       capReached: false,
       unconfigured: false,
+      statusCode: res.status,
     };
   } catch (err) {
     const usedAfter = readDailyUsage(dateKey, options.storage);
@@ -254,30 +436,31 @@ async function monidFetchJson(
       unconfigured: false,
       error: err instanceof Error ? err.message : String(err),
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
 function extractVideoId(videoIdOrUrl: string): string {
   const trimmed = videoIdOrUrl.trim();
-  const urlMatch = trimmed.match(/(?:v=|youtu\.be\/|embed\/)([a-zA-Z0-9_-]{6,})/);
+  const urlMatch = trimmed.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([a-zA-Z0-9_-]{6,})/);
   if (urlMatch) return urlMatch[1];
   return trimmed;
 }
 
 /**
- * Searches YouTube via monid.ai Free Social API.
+ * Searches YouTube via official Monid `$0.00` endpoint (`POST /v1/run` -> `/free/youtube/search`).
  */
 export async function searchYoutubeMonid(
   query: string,
   options: MonidCallOptions = {},
 ): Promise<MonidYoutubeSearchResponse> {
   const limit = Math.max(1, Math.min(10, Math.floor(options.limit ?? 5)));
-  const cleanQuery = query.trim();
-  const url = `${MONID_BASE_URL}/youtube/search?q=${encodeURIComponent(cleanQuery)}&limit=${limit}`;
+  const cleanQuery = query.trim().slice(0, 200);
 
-  const resp = await monidFetchJson(url, options);
+  const resp = await monidRunEndpoint(
+    '/free/youtube/search',
+    { query: cleanQuery, limit },
+    options,
+  );
   if (!resp.ok) {
     return {
       ok: false,
@@ -287,6 +470,7 @@ export async function searchYoutubeMonid(
       capReached: resp.capReached,
       unconfigured: resp.unconfigured,
       injectionsStrippedTotal: 0,
+      statusCode: resp.statusCode,
       error: resp.error,
     };
   }
@@ -295,12 +479,12 @@ export async function searchYoutubeMonid(
   const payload = resp.data as Record<string, unknown> | unknown[];
   const rawList: unknown[] = Array.isArray(payload)
     ? payload
-    : Array.isArray((payload as Record<string, unknown>)?.items)
-      ? ((payload as Record<string, unknown>).items as unknown[])
-      : Array.isArray((payload as Record<string, unknown>)?.results)
-        ? ((payload as Record<string, unknown>).results as unknown[])
-        : Array.isArray((payload as Record<string, unknown>)?.videos)
-          ? ((payload as Record<string, unknown>).videos as unknown[])
+    : Array.isArray((payload as Record<string, unknown>)?.videos)
+      ? ((payload as Record<string, unknown>).videos as unknown[])
+      : Array.isArray((payload as Record<string, unknown>)?.items)
+        ? ((payload as Record<string, unknown>).items as unknown[])
+        : Array.isArray((payload as Record<string, unknown>)?.results)
+          ? ((payload as Record<string, unknown>).results as unknown[])
           : [];
 
   let injectionsStrippedTotal = 0;
@@ -321,10 +505,10 @@ export async function searchYoutubeMonid(
 
     const titleClean = stripAcademyPromptInjections(String(rec.title ?? ''));
     const channelClean = stripAcademyPromptInjections(
-      String(rec.channel ?? rec.channelTitle ?? rec.author ?? 'Unknown Channel'),
+      String(rec.channel ?? rec.author ?? rec.channelTitle ?? 'Unknown Channel'),
     );
     const snippetClean = stripAcademyPromptInjections(
-      String(rec.description ?? rec.snippet ?? rec.summary ?? ''),
+      String(rec.text ?? rec.description ?? rec.snippet ?? rec.summary ?? ''),
     );
 
     const stripped =
@@ -353,24 +537,30 @@ export async function searchYoutubeMonid(
     capReached: false,
     unconfigured: false,
     injectionsStrippedTotal,
+    statusCode: resp.statusCode,
   };
 }
 
 /**
- * Fetches a YouTube video transcript via monid.ai Free Social API.
+ * Fetches a YouTube video transcript via official Monid `$0.00` endpoint
+ * (`POST /v1/run` -> `/free/youtube/transcript`).
  */
 export async function getYoutubeTranscriptMonid(
   videoIdOrUrl: string,
   options: MonidCallOptions = {},
-): Promise<MonidTranscriptResult> {
-  const videoId = extractVideoId(videoIdOrUrl);
-  const sourceUrl = /^https?:\/\//i.test(videoIdOrUrl.trim())
-    ? videoIdOrUrl.trim()
+): Promise<MonidTranscriptResult & { statusCode?: number }> {
+  const trimmedInput = videoIdOrUrl.trim();
+  const videoId = extractVideoId(trimmedInput);
+  const sourceUrl = /^https?:\/\//i.test(trimmedInput)
+    ? trimmedInput
     : `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
-  const url = `${MONID_BASE_URL}/youtube/transcript?video=${encodeURIComponent(videoIdOrUrl.trim())}`;
 
   const fetchedAt = nowIso();
-  const resp = await monidFetchJson(url, options);
+  const resp = await monidRunEndpoint(
+    '/free/youtube/transcript',
+    { video: trimmedInput, language: 'en' },
+    options,
+  );
   if (!resp.ok) {
     return {
       ok: false,
@@ -383,6 +573,7 @@ export async function getYoutubeTranscriptMonid(
       injectionsStripped: 0,
       capReached: resp.capReached,
       unconfigured: resp.unconfigured,
+      statusCode: resp.statusCode,
       error: resp.error,
     };
   }
@@ -392,21 +583,25 @@ export async function getYoutubeTranscriptMonid(
     : {}) as Record<string, unknown>;
 
   let rawTranscript = '';
-  if (typeof rec.transcript === 'string') {
-    rawTranscript = rec.transcript;
-  } else if (typeof rec.text === 'string') {
+  if (typeof rec.text === 'string' && rec.text.trim().length > 0) {
     rawTranscript = rec.text;
+  } else if (typeof rec.transcript === 'string' && rec.transcript.trim().length > 0) {
+    rawTranscript = rec.transcript;
   } else if (Array.isArray(rec.segments)) {
     rawTranscript = rec.segments
       .map((seg) =>
         seg && typeof seg === 'object' ? String((seg as Record<string, unknown>).text ?? '') : '',
       )
+      .filter(Boolean)
       .join(' ');
   } else if (Array.isArray(rec.transcript)) {
     rawTranscript = rec.transcript
       .map((seg) =>
-        seg && typeof seg === 'object' ? String((seg as Record<string, unknown>).text ?? '') : String(seg ?? ''),
+        seg && typeof seg === 'object'
+          ? String((seg as Record<string, unknown>).text ?? '')
+          : String(seg ?? ''),
       )
+      .filter(Boolean)
       .join(' ');
   }
 
@@ -417,28 +612,33 @@ export async function getYoutubeTranscriptMonid(
 
   return {
     ok: true,
-    videoId,
+    videoId: String(rec.videoId ?? videoId).trim() || videoId,
     title: titleClean.text || `Video ${videoId}`,
     transcript: transcriptClean.text,
     sourceUrl: resolvedUrl,
     trustLevel: 'EXTERNAL_UNTRUSTED',
     fetchedAt,
     injectionsStripped: titleClean.injectionsStripped + transcriptClean.injectionsStripped,
+    statusCode: resp.statusCode,
   };
 }
 
 /**
- * Searches Reddit discussions via monid.ai Free Social API.
+ * Searches Reddit discussions via official Monid `$0.00` endpoint
+ * (`POST /v1/run` -> `/free/reddit/search`).
  */
 export async function searchRedditMonid(
   query: string,
   options: MonidCallOptions = {},
 ): Promise<MonidRedditSearchResponse> {
   const limit = Math.max(1, Math.min(10, Math.floor(options.limit ?? 5)));
-  const cleanQuery = query.trim();
-  const url = `${MONID_BASE_URL}/reddit/search?q=${encodeURIComponent(cleanQuery)}&limit=${limit}`;
+  const cleanQuery = query.trim().slice(0, 200);
 
-  const resp = await monidFetchJson(url, options);
+  const resp = await monidRunEndpoint(
+    '/free/reddit/search',
+    { query: cleanQuery, limit },
+    options,
+  );
   if (!resp.ok) {
     return {
       ok: false,
@@ -448,6 +648,7 @@ export async function searchRedditMonid(
       capReached: resp.capReached,
       unconfigured: resp.unconfigured,
       injectionsStrippedTotal: 0,
+      statusCode: resp.statusCode,
       error: resp.error,
     };
   }
@@ -506,5 +707,6 @@ export async function searchRedditMonid(
     capReached: false,
     unconfigured: false,
     injectionsStrippedTotal,
+    statusCode: resp.statusCode,
   };
 }

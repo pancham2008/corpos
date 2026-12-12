@@ -592,8 +592,10 @@ export async function handleTelegramUpdate(
         orchestrator.reloadFromStorage();
       }
 
+      const resolvedEnv =
+        options.env ?? (typeof process !== 'undefined' ? process.env : {});
       const rotRes = await runNextAcademyRotation(orchestrator, {
-        env: options.env,
+        env: resolvedEnv,
         fetchImpl,
         skipAutoTelegramNotify: true,
       });
@@ -748,10 +750,12 @@ export async function handleTelegramUpdate(
         orchestrator.reloadFromStorage();
       }
 
+      const resolvedAcademyEnv =
+        options.env ?? (typeof process !== 'undefined' ? process.env : {});
       const academyRes =
         academyAction === 'academy_approve'
           ? await approveSopUpgrade(orchestrator, proposalId, {
-              env: options.env,
+              env: resolvedAcademyEnv,
               fetchImpl,
               skipAutoTelegramNotify: true,
             })
@@ -1280,7 +1284,9 @@ export async function handleTelegramUpdate(
     });
     replyText = formatSelfHealingSummary(report);
   } else if (cmd === '/academy') {
-    const status = getAcademyScheduleStatus(orchestrator, { env: options.env });
+    const resolvedEnv =
+      options.env ?? (typeof process !== 'undefined' ? process.env : {});
+    const status = getAcademyScheduleStatus(orchestrator, { env: resolvedEnv });
     replyText = formatAcademyScheduleCard(status);
     commandReplyMarkup = buildAcademyRunNextKeyboard();
   } else if (cmd === '/train') {
@@ -1290,10 +1296,12 @@ export async function handleTelegramUpdate(
       replyText =
         'Usage: /train <agent_id> <topic> (e.g. /train sales-copywriter 2026 conversion copywriting)';
     } else {
+      const resolvedEnv =
+        options.env ?? (typeof process !== 'undefined' ? process.env : {});
       const trainRes = await runAcademyTrainingCycle(orchestrator, {
         targetAgentId,
         topic,
-        env: options.env,
+        env: resolvedEnv,
         fetchImpl,
         skipAutoTelegramNotify: true,
       });

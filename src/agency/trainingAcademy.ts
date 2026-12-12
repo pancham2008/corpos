@@ -500,17 +500,49 @@ export async function runAcademyTrainingCycle(
     }
   } else {
     const roleQuery = `${targetAgent.title} ${topic}`.trim();
-    const ytSearch = await searchYoutubeMonid(roleQuery, {
+    let ytSearch = await searchYoutubeMonid(roleQuery, {
       env: options.env,
       fetchImpl: options.fetchImpl,
-      limit: 3,
+      limit: 5,
       storage: orchestrator.storage,
     });
     injectionsStrippedTotal += ytSearch.injectionsStrippedTotal;
     if (ytSearch.capReached) capReached = true;
 
-    if (ytSearch.ok) {
-      for (const item of ytSearch.items.slice(0, 2)) {
+    // If a long role+topic query returns 404 or empty items, retry once with a concise 4-5 word query
+    if (
+      !capReached &&
+      !ytSearch.unconfigured &&
+      (!ytSearch.ok || ytSearch.items.length === 0)
+    ) {
+      const shortWords = topic
+        .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length > 1)
+        .slice(0, 5);
+      const shortQuery = shortWords.join(' ').trim();
+      if (shortQuery && shortQuery.toLowerCase() !== roleQuery.toLowerCase()) {
+        const retrySearch = await searchYoutubeMonid(shortQuery, {
+          env: options.env,
+          fetchImpl: options.fetchImpl,
+          limit: 5,
+          storage: orchestrator.storage,
+        });
+        injectionsStrippedTotal += retrySearch.injectionsStrippedTotal;
+        if (retrySearch.capReached) capReached = true;
+        if (retrySearch.ok && retrySearch.items.length > 0) {
+          ytSearch = retrySearch;
+        }
+      }
+    }
+
+    if (ytSearch.ok && ytSearch.items.length > 0) {
+      const snippetFallbacks: AcademyScoutSource[] = [];
+      let transcriptsCollected = 0;
+
+      // Try up to 3 videos, gracefully skipping 404 (no captions) to find captioned transcripts
+      for (const item of ytSearch.items.slice(0, 3)) {
+        if (transcriptsCollected >= 2) break;
         const tr = await getYoutubeTranscriptMonid(item.videoId, {
           env: options.env,
           fetchImpl: options.fetchImpl,
@@ -521,7 +553,8 @@ export async function runAcademyTrainingCycle(
           break;
         }
         injectionsStrippedTotal += tr.injectionsStripped;
-        if (tr.ok && tr.transcript) {
+        if (tr.ok && tr.transcript.trim().length > 0) {
+          transcriptsCollected += 1;
           sourceContaminationHits.push(...detectForbiddenOverrides(tr.transcript));
           scoutedSources.push({
             sourceType: 'youtube',
@@ -532,9 +565,8 @@ export async function runAcademyTrainingCycle(
             fetchedAt: tr.fetchedAt,
             injectionsStripped: tr.injectionsStripped + item.injectionsStripped,
           });
-        } else if (item.snippet) {
-          sourceContaminationHits.push(...detectForbiddenOverrides(item.snippet));
-          scoutedSources.push({
+        } else if (item.snippet && item.snippet.trim().length > 0) {
+          snippetFallbacks.push({
             sourceType: 'youtube',
             title: item.title,
             sourceUrl: item.sourceUrl,
@@ -545,13 +577,28 @@ export async function runAcademyTrainingCycle(
           });
         }
       }
+
+      // If all attempted videos lacked captions (e.g. HTTP 404), fall back gracefully to search snippets
+      if (transcriptsCollected === 0 && snippetFallbacks.length > 0) {
+        for (const fallbackSrc of snippetFallbacks.slice(0, 2)) {
+          sourceContaminationHits.push(...detectForbiddenOverrides(fallbackSrc.content));
+          scoutedSources.push(fallbackSrc);
+        }
+      }
     }
 
-    if (!capReached && options.includeReddit !== false) {
-      const reddit = await searchRedditMonid(topic, {
+    if (!capReached && !ytSearch.unconfigured && options.includeReddit !== false) {
+      const redditQuery = topic
+        .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length > 1)
+        .slice(0, 5)
+        .join(' ')
+        .trim() || topic;
+      const reddit = await searchRedditMonid(redditQuery, {
         env: options.env,
         fetchImpl: options.fetchImpl,
-        limit: 2,
+        limit: 3,
         storage: orchestrator.storage,
       });
       if (reddit.capReached) capReached = true;
