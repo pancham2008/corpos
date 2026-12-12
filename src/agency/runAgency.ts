@@ -21,6 +21,10 @@ import {
   type SelfHealingReport,
 } from '../core/selfHealing.ts';
 import {
+  flushOwnerDigestIfDue,
+  maybeSendNightlySchedulePrompt,
+} from '../core/ownerSchedule.ts';
+import {
   drainEdgeEvents,
   getEdgeDrainConfig,
   type EdgeDrainReport,
@@ -87,6 +91,8 @@ export interface RunAgencyCycleResult {
   academyTrained: 0 | 1;
   academyResult: AcademyRotationRunResult | null;
   academySkippedReason?: 'EPHEMERAL_CLOUD_RUNNER' | 'SKIPPED_BY_FLAG' | null;
+  ownerDigestFlushed?: number;
+  nightlySchedulePromptSent?: boolean;
   errors: string[];
 }
 
@@ -207,6 +213,8 @@ export async function runAgencyOnce(
   let academyTrained: 0 | 1 = 0;
   let academyResult: AcademyRotationRunResult | null = null;
   let academySkippedReason: 'EPHEMERAL_CLOUD_RUNNER' | 'SKIPPED_BY_FLAG' | null = null;
+  let ownerDigestFlushed = 0;
+  let nightlySchedulePromptSent = false;
 
   if (!options.signal?.aborted && runMaintenance) {
     try {
@@ -285,6 +293,65 @@ export async function runAgencyOnce(
         );
       }
     }
+
+    // Part 11: Owner Smart Routine — Break/Free Digest Flush & Nightly 21:30–22:30 IST Tomorrow Check-In
+    if (!isEphemeralCloud) {
+      const botToken = String(env.CORPOS_TELEGRAM_BOT_TOKEN || '').trim();
+      const chatId = String(env.CORPOS_TELEGRAM_CHAT_ID || '').trim();
+      const effectiveFetch = fetchImpl ?? fetch;
+      const sendTelegramPayload =
+        botToken && chatId && !offlineBlocked
+          ? async (payload: { text: string; reply_markup?: unknown }) => {
+              const res = await effectiveFetch(
+                `https://api.telegram.org/bot${botToken}/sendMessage`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    chat_id: chatId,
+                    text: payload.text,
+                    disable_web_page_preview: true,
+                    ...(payload.reply_markup ? { reply_markup: payload.reply_markup } : {}),
+                  }),
+                },
+              );
+              return { ok: res.ok };
+            }
+          : undefined;
+
+      try {
+        const digestRes = await flushOwnerDigestIfDue(orchestrator, {
+          now: nowDate,
+          sendFn: sendTelegramPayload
+            ? ({ text }) => sendTelegramPayload({ text })
+            : undefined,
+        });
+        ownerDigestFlushed = digestRes.flushed ? digestRes.count : 0;
+      } catch (err) {
+        errors.push(
+          `Owner digest flush error: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+
+      try {
+        const nightlyRes = await maybeSendNightlySchedulePrompt(orchestrator, {
+          now: nowDate,
+          env,
+          sendFn: sendTelegramPayload
+            ? (card) =>
+                sendTelegramPayload({
+                  text: card.text,
+                  reply_markup: card.reply_markup,
+                })
+            : undefined,
+        });
+        nightlySchedulePromptSent = nightlyRes.sent;
+      } catch (err) {
+        errors.push(
+          `Nightly schedule prompt error: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
 
   const result: RunAgencyCycleResult = {
@@ -302,6 +369,8 @@ export async function runAgencyOnce(
     academyTrained,
     academyResult,
     academySkippedReason,
+    ownerDigestFlushed,
+    nightlySchedulePromptSent,
     errors,
   };
   options.onCycleComplete?.(result);

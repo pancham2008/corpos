@@ -58,6 +58,15 @@ import {
   getPricingService,
 } from '../core/pricingCatalog.ts';
 import { prepareOutreachForLeadOrDeal } from '../agency/omnichannelOutreach.ts';
+import {
+  flushOwnerDigestIfDue,
+  formatOwnerScheduleStatusCard,
+  parseTelegramScheduleSetCommand,
+  SCHEDULE_PRESETS,
+  setOwnerDailySchedule,
+  setOwnerOverrideMode,
+  type SchedulePreset,
+} from '../core/ownerSchedule.ts';
 import type {
   AgencyActionName,
   AgencyDealStatus,
@@ -197,6 +206,7 @@ export interface TelegramRuntimeOptions {
   orchestrator?: CorpOSOrchestrator;
   env?: Record<string, string | undefined>;
   replyMarkup?: TelegramInlineKeyboardMarkup;
+  now?: Date;
 }
 
 export interface TelegramCommandOutcome {
@@ -539,6 +549,195 @@ export async function handleTelegramUpdate(
         dealId: existingCb.dealId,
         replyText: 'Already processed',
         sentToTelegram: false,
+        securityDenied: false,
+        updateId: update.update_id,
+      };
+    }
+
+    // Handle Part 11 Owner Schedule 1-Click Preset Callbacks (`sched_set:<YYYY-MM-DD>:<PRESET>`)
+    const schedSetMatch = callbackData.match(
+      /^sched_set:(\d{4}-\d{2}-\d{2}):(NORMAL_COLLEGE|HOLIDAY_FREE|HALF_DAY|CUSTOM)$/,
+    );
+    if (schedSetMatch) {
+      const targetDateIst = schedSetMatch[1];
+      const preset = schedSetMatch[2] as SchedulePreset;
+      const nowDate = options.now ?? new Date();
+      const hasMessageId = cb.message?.message_id !== undefined;
+
+      const saved = setOwnerDailySchedule(orchestrator, {
+        dateIst: targetDateIst,
+        preset,
+        now: nowDate,
+      });
+
+      const presetDef = SCHEDULE_PRESETS[saved.preset];
+      const busyText =
+        saved.busyWindows.length > 0 ? saved.busyWindows.join(', ') : 'None (Full Day Free)';
+      const breakText =
+        saved.breakWindows.length > 0 ? saved.breakWindows.join(', ') : 'None';
+      const replyText = [
+        `✅ Schedule Saved for ${saved.dateIst}`,
+        `• Preset: ${presetDef.shortLabel} (${saved.preset})`,
+        `• Busy Windows: ${busyText}`,
+        `• Break Windows: ${breakText}`,
+        'Use /schedule anytime to view or adjust, or /busy and /free for instant overrides.',
+      ].join('\n');
+
+      if (typeof orchestrator.storage.recordTelegramCallback === 'function') {
+        await orchestrator.storage.recordTelegramCallback({
+          callbackQueryId: cb.id,
+          dealId: `schedule:${saved.dateIst}`,
+          action: callbackData,
+          status: 'COMPLETED',
+          processedAt: nowDate.toISOString(),
+        });
+      }
+
+      await orchestrator.appendAudit({
+        actorId: `owner:telegram:${ownerChatId}`,
+        eventType: 'TELEGRAM_CALLBACK',
+        targetId: `schedule:${saved.dateIst}`,
+        outcome: 'ALLOW',
+        details: `Owner set schedule for ${saved.dateIst} -> ${saved.preset} (busy=${busyText}, break=${breakText}).`,
+      });
+
+      let sentToTelegram = false;
+      if (botToken) {
+        try {
+          await telegramApiCall(
+            botToken,
+            'answerCallbackQuery',
+            {
+              callback_query_id: cb.id,
+              text: `Saved ${presetDef.shortLabel} for ${saved.dateIst}`,
+            },
+            fetchImpl,
+          );
+        } catch {
+          // Ignore callback ack failure
+        }
+        if (hasMessageId) {
+          try {
+            await telegramApiCall(
+              botToken,
+              'editMessageReplyMarkup',
+              {
+                chat_id: ownerChatId,
+                message_id: cb.message!.message_id,
+                reply_markup: {
+                  inline_keyboard: [
+                    [
+                      {
+                        text: `✅ Saved: ${presetDef.shortLabel} (${saved.dateIst})`,
+                        callback_data: 'noop',
+                      },
+                    ],
+                  ],
+                },
+              },
+              fetchImpl,
+            );
+          } catch {
+            // Ignore edit errors
+          }
+        }
+        try {
+          const sent = await telegramApiCall(
+            botToken,
+            'sendMessage',
+            {
+              chat_id: ownerChatId,
+              text: replyText,
+              disable_web_page_preview: true,
+            },
+            fetchImpl,
+          );
+          sentToTelegram = sent.ok;
+        } catch {
+          sentToTelegram = false;
+        }
+      }
+
+      return {
+        accepted: true,
+        command: callbackData,
+        callbackData,
+        replyText,
+        sentToTelegram,
+        securityDenied: false,
+        updateId: update.update_id,
+      };
+    }
+
+    // Handle Part 11 Custom Schedule Help Callback (`sched_custom_help:<YYYY-MM-DD>`)
+    const schedCustomMatch = callbackData.match(/^sched_custom_help:(\d{4}-\d{2}-\d{2})$/);
+    if (schedCustomMatch) {
+      const targetDateIst = schedCustomMatch[1];
+      const nowDate = options.now ?? new Date();
+      const replyText = [
+        `✏️ Custom Schedule for ${targetDateIst}`,
+        'Copy & reply with your custom busy/break timings (24h IST):',
+        '',
+        `/schedule set tomorrow 11:00-16:00 break 13:00-13:30`,
+        `/schedule set ${targetDateIst} 09:30-12:30,14:00-17:00 break 12:30-13:30`,
+      ].join('\n');
+
+      if (typeof orchestrator.storage.recordTelegramCallback === 'function') {
+        await orchestrator.storage.recordTelegramCallback({
+          callbackQueryId: cb.id,
+          dealId: `schedule:${targetDateIst}`,
+          action: callbackData,
+          status: 'COMPLETED',
+          processedAt: nowDate.toISOString(),
+        });
+      }
+
+      await orchestrator.appendAudit({
+        actorId: `owner:telegram:${ownerChatId}`,
+        eventType: 'TELEGRAM_CALLBACK',
+        targetId: `schedule:${targetDateIst}`,
+        outcome: 'ALLOW',
+        details: `Sent custom schedule syntax guide for ${targetDateIst}.`,
+      });
+
+      let sentToTelegram = false;
+      if (botToken) {
+        try {
+          await telegramApiCall(
+            botToken,
+            'answerCallbackQuery',
+            {
+              callback_query_id: cb.id,
+              text: 'Sent custom /schedule set example',
+            },
+            fetchImpl,
+          );
+        } catch {
+          // Ignore callback ack failure
+        }
+        try {
+          const sent = await telegramApiCall(
+            botToken,
+            'sendMessage',
+            {
+              chat_id: ownerChatId,
+              text: replyText,
+              disable_web_page_preview: true,
+            },
+            fetchImpl,
+          );
+          sentToTelegram = sent.ok;
+        } catch {
+          sentToTelegram = false;
+        }
+      }
+
+      return {
+        accepted: true,
+        command: callbackData,
+        callbackData,
+        replyText,
+        sentToTelegram,
         securityDenied: false,
         updateId: update.update_id,
       };
@@ -1434,6 +1633,58 @@ export async function handleTelegramUpdate(
         commandReplyMarkup = trainRes.replyMarkup;
       }
     }
+  } else if (cmd === '/schedule') {
+    const nowDate = options.now ?? new Date();
+    const sub = (parts[1] ?? '').toLowerCase();
+    if (sub === 'set') {
+      const parsed = parseTelegramScheduleSetCommand(rawText, nowDate);
+      if (!parsed.ok || !parsed.dateIst) {
+        replyText = `⚠️ ${parsed.error ?? 'Invalid /schedule set command.'}`;
+      } else {
+        const saved = setOwnerDailySchedule(orchestrator, {
+          dateIst: parsed.dateIst,
+          preset: 'CUSTOM',
+          busyWindows: parsed.busyWindows ?? [],
+          breakWindows: parsed.breakWindows ?? [],
+          now: nowDate,
+        });
+        replyText = [
+          `✅ Custom Schedule Saved for ${saved.dateIst}`,
+          `• Preset: CUSTOM`,
+          `• Busy Windows: ${saved.busyWindows.length > 0 ? saved.busyWindows.join(', ') : 'None'}`,
+          `• Break Windows: ${saved.breakWindows.length > 0 ? saved.breakWindows.join(', ') : 'None'}`,
+        ].join('\n');
+      }
+    } else {
+      const card = formatOwnerScheduleStatusCard(orchestrator, nowDate);
+      replyText = card.text;
+      commandReplyMarkup = card.replyMarkup;
+    }
+  } else if (cmd === '/busy') {
+    const nowDate = options.now ?? new Date();
+    const saved = setOwnerOverrideMode(orchestrator, 'FORCE_BUSY', nowDate);
+    replyText = [
+      `🔕 Quiet Hours Override ON (${saved.dateIst}, mode=FORCE_BUSY)`,
+      '• Non-emergency alerts are now queued silently for your next digest.',
+      '• Emergency alerts (Kill Switch / Critical Failure) will still reach you immediately.',
+      '• Send /free whenever you are ready to receive your bundled digest.',
+    ].join('\n');
+  } else if (cmd === '/free') {
+    const nowDate = options.now ?? new Date();
+    const saved = setOwnerOverrideMode(orchestrator, 'FORCE_FREE', nowDate);
+    const flushRes = await flushOwnerDigestIfDue(orchestrator, {
+      now: nowDate,
+      force: true,
+    });
+    if (flushRes.flushed && flushRes.text) {
+      replyText = [
+        `🟢 Available Mode ON (${saved.dateIst}, mode=FORCE_FREE) — Flushed ${flushRes.count} queued alert${flushRes.count === 1 ? '' : 's'}:`,
+        '',
+        flushRes.text,
+      ].join('\n');
+    } else {
+      replyText = `🟢 Available Mode ON (${saved.dateIst}, mode=FORCE_FREE). No queued quiet-hours alerts pending.`;
+    }
   } else if (cmd === '/resume') {
     await orchestrator.resumeFromKillSwitch(
       'Owner resumed operations via Telegram /resume',
@@ -1441,7 +1692,7 @@ export async function handleTelegramUpdate(
     replyText = 'Emergency Kill Switch disengaged. Autonomous operations resumed.';
   } else {
     replyText =
-      'Supported commands: /status, /health, /heal, /stats, /pricing, /outreach <id>, /deals, /sync, /brief <deal_id>, /academy, /train <agent_id> <topic>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
+      'Supported commands: /status, /health, /heal, /stats, /pricing, /outreach <id>, /deals, /sync, /brief <deal_id>, /schedule, /busy, /free, /academy, /train <agent_id> <topic>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
   }
 
   await orchestrator.appendAudit({

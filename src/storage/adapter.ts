@@ -846,6 +846,11 @@ export interface StorageAdapter {
   incrementAcademyQuotaUsage(dateKey: string, amount?: number): Promise<number>;
   getAcademyScheduleState(): AcademyScheduleState | null;
   saveAcademyScheduleState(scheduleState: AcademyScheduleState): Promise<void>;
+  getOwnerDailyScheduleRow?(dateIst: string): Record<string, unknown> | null;
+  upsertOwnerDailyScheduleRow?(row: Record<string, unknown>): Record<string, unknown> | null;
+  enqueueOwnerNotificationRow?(row: Record<string, unknown>): void;
+  listUndeliveredOwnerNotifications?(): Array<Record<string, unknown>>;
+  markOwnerNotificationsDelivered?(ids: string[], deliveredAt?: string): number;
   appendAudit(entry: AuditEntry): Promise<void>;
   reset(): Promise<PersistedCorpState>;
 }
@@ -856,6 +861,8 @@ export class InMemoryStorageAdapter implements StorageAdapter {
   private telegramState = new Map<string, string>();
   private academyQuota = new Map<string, number>();
   private academyScheduleState: AcademyScheduleState | null = null;
+  private ownerSchedules = new Map<string, Record<string, unknown>>();
+  private queuedOwnerNotifications = new Map<string, Record<string, unknown>>();
 
   async init(): Promise<PersistedCorpState> {
     if (!this.state) {
@@ -1095,6 +1102,47 @@ export class InMemoryStorageAdapter implements StorageAdapter {
     this.academyScheduleState = { ...scheduleState };
   }
 
+  getOwnerDailyScheduleRow(dateIst: string): Record<string, unknown> | null {
+    const found = this.ownerSchedules.get(dateIst);
+    return found ? { ...found } : null;
+  }
+
+  upsertOwnerDailyScheduleRow(row: Record<string, unknown>): Record<string, unknown> {
+    const key = String(row.dateIst);
+    const prev = this.ownerSchedules.get(key);
+    const merged: Record<string, unknown> = {
+      ...row,
+      nightlyPromptSentAt:
+        row.nightlyPromptSentAt ?? (prev?.nightlyPromptSentAt as string | null) ?? null,
+      updatedAt: (row.updatedAt as string) || nowIso(),
+    };
+    this.ownerSchedules.set(key, merged);
+    return { ...merged };
+  }
+
+  enqueueOwnerNotificationRow(row: Record<string, unknown>): void {
+    const key = String(row.id);
+    this.queuedOwnerNotifications.set(key, { ...row, deliveredAt: row.deliveredAt ?? null });
+  }
+
+  listUndeliveredOwnerNotifications(): Array<Record<string, unknown>> {
+    return [...this.queuedOwnerNotifications.values()]
+      .filter((r) => !r.deliveredAt)
+      .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  }
+
+  markOwnerNotificationsDelivered(ids: string[], deliveredAt = nowIso()): number {
+    let count = 0;
+    for (const id of ids) {
+      const existing = this.queuedOwnerNotifications.get(id);
+      if (existing && !existing.deliveredAt) {
+        existing.deliveredAt = deliveredAt;
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   async appendAudit(entry: AuditEntry): Promise<void> {
     this.getState().auditLog.push(entry);
   }
@@ -1104,6 +1152,8 @@ export class InMemoryStorageAdapter implements StorageAdapter {
     this.telegramState.clear();
     this.academyQuota.clear();
     this.academyScheduleState = null;
+    this.ownerSchedules.clear();
+    this.queuedOwnerNotifications.clear();
     this.state = await createBootstrapState();
     return this.getState();
   }

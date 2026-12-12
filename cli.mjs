@@ -62,6 +62,18 @@ import { CORE_DEPARTMENTS } from './src/core/registry.ts';
 import { verifyAuditChain } from './src/core/security.ts';
 import { ToolExecutionEngine } from './src/core/toolEngine.ts';
 import {
+  evaluateOwnerAvailability,
+  flushOwnerDigestIfDue,
+  formatOwnerScheduleStatusCard,
+  getIstTimeInfo,
+  getOwnerDailySchedule,
+  listPendingOwnerNotifications,
+  normalizeWindowsList,
+  resolveTargetDateIst,
+  setOwnerDailySchedule,
+  setOwnerOverrideMode,
+} from './src/core/ownerSchedule.ts';
+import {
   getConnectionSnapshots,
   syncConnectionsToStorage,
   testAllIntegrations,
@@ -2354,6 +2366,143 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         console.log('Telegram Escalation Card Preview:');
         console.log(telegramCard.text);
       }
+      return;
+    }
+
+    if (cmd === 'schedule') {
+      const sub = (positionalArgs[0] ?? 'status').toLowerCase();
+      const jsonMode = positionalArgs.includes('--json');
+
+      const readFlag = (name) => {
+        const idx = positionalArgs.indexOf(name);
+        if (idx >= 0 && positionalArgs[idx + 1] && !positionalArgs[idx + 1].startsWith('--')) {
+          return positionalArgs[idx + 1];
+        }
+        return undefined;
+      };
+
+      if (sub === 'status') {
+        const nowDate = new Date();
+        const ist = getIstTimeInfo(nowDate);
+        const card = formatOwnerScheduleStatusCard(orchestrator, nowDate);
+        const payload = {
+          ok: true,
+          ist,
+          availability: card.availability,
+          today: card.todaySchedule,
+          tomorrow: card.tomorrowSchedule,
+          queuedNotifications: card.queuedCount,
+        };
+        if (jsonMode) {
+          console.log(JSON.stringify(payload, null, 2));
+        } else {
+          console.log(card.text);
+        }
+        return;
+      }
+
+      if (sub === 'set') {
+        const nowDate = new Date();
+        const presetRaw = readFlag('--preset');
+        if (!presetRaw) {
+          console.error(
+            'Usage: node cli.mjs schedule set --preset <NORMAL_COLLEGE|HOLIDAY_FREE|HALF_DAY|CUSTOM> [--date <YYYY-MM-DD|today|tomorrow>] [--busy <HH:MM-HH:MM,...>] [--break <HH:MM-HH:MM>] [--json]',
+          );
+          process.exitCode = 1;
+          return;
+        }
+        const dateFlag = readFlag('--date') ?? 'today';
+        const busyFlag = readFlag('--busy');
+        const breakFlag = readFlag('--break');
+        const dateIst = resolveTargetDateIst(dateFlag, nowDate);
+        const saved = setOwnerDailySchedule(orchestrator, {
+          dateIst,
+          preset: presetRaw.toUpperCase(),
+          busyWindows: busyFlag !== undefined ? normalizeWindowsList(busyFlag) : undefined,
+          breakWindows: breakFlag !== undefined ? normalizeWindowsList(breakFlag) : undefined,
+          now: nowDate,
+        });
+        await orchestrator.appendAudit({
+          actorId: 'human-owner',
+          eventType: 'OWNER_SCHEDULE_UPDATE',
+          targetId: `schedule:${saved.dateIst}`,
+          outcome: 'ALLOW',
+          details: `CLI schedule set ${saved.dateIst} -> ${saved.preset} (busy=${saved.busyWindows.join(',') || 'none'}, break=${saved.breakWindows.join(',') || 'none'})`,
+        });
+        const availability = evaluateOwnerAvailability(orchestrator, nowDate);
+        if (jsonMode) {
+          console.log(JSON.stringify({ ok: true, schedule: saved, availability }, null, 2));
+        } else {
+          console.log(`Saved Owner Schedule for ${saved.dateIst}: ${saved.preset}`);
+          console.log(`  Busy Windows : ${saved.busyWindows.join(', ') || 'None'}`);
+          console.log(`  Break Windows: ${saved.breakWindows.join(', ') || 'None'}`);
+          console.log(`  Override Mode: ${saved.overrideMode}`);
+        }
+        return;
+      }
+
+      if (sub === 'mode') {
+        const nowDate = new Date();
+        const rawMode = (positionalArgs[1] ?? '').toLowerCase();
+        const modeMap = {
+          auto: 'AUTO',
+          busy: 'FORCE_BUSY',
+          force_busy: 'FORCE_BUSY',
+          free: 'FORCE_FREE',
+          force_free: 'FORCE_FREE',
+        };
+        const resolvedMode = modeMap[rawMode];
+        if (!resolvedMode) {
+          console.error('Usage: node cli.mjs schedule mode <auto|busy|free> [--json]');
+          process.exitCode = 1;
+          return;
+        }
+        const saved = setOwnerOverrideMode(orchestrator, resolvedMode, nowDate);
+        let flushResult = null;
+        if (resolvedMode === 'FORCE_FREE') {
+          flushResult = await flushOwnerDigestIfDue(orchestrator, {
+            now: nowDate,
+            force: true,
+          });
+        }
+        await orchestrator.appendAudit({
+          actorId: 'human-owner',
+          eventType: 'OWNER_SCHEDULE_MODE',
+          targetId: `schedule:${saved.dateIst}`,
+          outcome: 'ALLOW',
+          details: `CLI schedule mode -> ${resolvedMode} for ${saved.dateIst}`,
+        });
+        const availability = evaluateOwnerAvailability(orchestrator, nowDate);
+        const queuedRemaining = listPendingOwnerNotifications(orchestrator).length;
+        if (jsonMode) {
+          console.log(
+            JSON.stringify(
+              {
+                ok: true,
+                mode: resolvedMode,
+                schedule: saved,
+                availability,
+                flushResult,
+                queuedRemaining,
+              },
+              null,
+              2,
+            ),
+          );
+        } else {
+          console.log(`Owner schedule mode updated for ${saved.dateIst}: ${resolvedMode} (status=${availability.status})`);
+          if (flushResult?.flushed && flushResult.text) {
+            console.log('');
+            console.log(flushResult.text);
+          }
+        }
+        return;
+      }
+
+      console.error(
+        'Usage: node cli.mjs schedule <status | set --preset ... [--date ...] [--busy ...] [--break ...] | mode <auto|busy|free>> [--json]',
+      );
+      process.exitCode = 1;
       return;
     }
 

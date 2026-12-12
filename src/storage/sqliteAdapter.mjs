@@ -487,6 +487,26 @@ CREATE TABLE IF NOT EXISTS academy_schedule_state (
   updated_at TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS owner_daily_schedules (
+  date_ist TEXT PRIMARY KEY,
+  preset TEXT NOT NULL CHECK (preset IN ('NORMAL_COLLEGE', 'HOLIDAY_FREE', 'HALF_DAY', 'CUSTOM')),
+  busy_windows_json TEXT NOT NULL,
+  break_windows_json TEXT NOT NULL,
+  override_mode TEXT NOT NULL DEFAULT 'AUTO' CHECK (override_mode IN ('AUTO', 'FORCE_BUSY', 'FORCE_FREE')),
+  nightly_prompt_sent_at TEXT,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS queued_owner_notifications (
+  id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  category TEXT NOT NULL,
+  deal_id TEXT,
+  summary TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  delivered_at TEXT
+) STRICT;
+
 CREATE INDEX IF NOT EXISTS idx_policy_category ON policy_rules(action_category);
 CREATE INDEX IF NOT EXISTS idx_integrations_status ON integrations(status, category);
 CREATE INDEX IF NOT EXISTS idx_dlq_status ON dead_letter_queue(status, created_at);
@@ -500,6 +520,7 @@ CREATE INDEX IF NOT EXISTS idx_deal_events_deal ON deal_events(deal_id, created_
 CREATE INDEX IF NOT EXISTS idx_telegram_callbacks_deal ON telegram_callbacks(deal_id, processed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_company_brain_cat ON company_brain(category, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sop_proposals_agent_status ON sop_upgrade_proposals(target_agent_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_queued_owner_notif_undelivered ON queued_owner_notifications(delivered_at, created_at ASC);
 `;
 
 export class SqliteStorageAdapter {
@@ -2657,6 +2678,100 @@ export class SqliteStorageAdapter {
       );
   }
 
+  getOwnerDailyScheduleRow(dateIst) {
+    const r = this.db
+      .prepare('SELECT * FROM owner_daily_schedules WHERE date_ist = ?')
+      .get(dateIst);
+    if (!r) return null;
+    return {
+      dateIst: String(r.date_ist),
+      preset: String(r.preset),
+      busyWindows: JSON.parse(String(r.busy_windows_json || '[]')),
+      breakWindows: JSON.parse(String(r.break_windows_json || '[]')),
+      overrideMode: String(r.override_mode || 'AUTO'),
+      nightlyPromptSentAt: r.nightly_prompt_sent_at ? String(r.nightly_prompt_sent_at) : null,
+      updatedAt: String(r.updated_at),
+    };
+  }
+
+  upsertOwnerDailyScheduleRow(row) {
+    const updatedAt = row.updatedAt || new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO owner_daily_schedules (
+          date_ist, preset, busy_windows_json, break_windows_json,
+          override_mode, nightly_prompt_sent_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(date_ist) DO UPDATE SET
+          preset = excluded.preset,
+          busy_windows_json = excluded.busy_windows_json,
+          break_windows_json = excluded.break_windows_json,
+          override_mode = excluded.override_mode,
+          nightly_prompt_sent_at = COALESCE(excluded.nightly_prompt_sent_at, owner_daily_schedules.nightly_prompt_sent_at),
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        String(row.dateIst),
+        String(row.preset),
+        JSON.stringify(Array.isArray(row.busyWindows) ? row.busyWindows : []),
+        JSON.stringify(Array.isArray(row.breakWindows) ? row.breakWindows : []),
+        String(row.overrideMode || 'AUTO'),
+        row.nightlyPromptSentAt ?? null,
+        updatedAt,
+      );
+    return this.getOwnerDailyScheduleRow(String(row.dateIst));
+  }
+
+  enqueueOwnerNotificationRow(row) {
+    this.db
+      .prepare(
+        `INSERT INTO queued_owner_notifications (
+          id, created_at, category, deal_id, summary, payload_json, delivered_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        String(row.id),
+        String(row.createdAt),
+        String(row.category),
+        row.dealId ? String(row.dealId) : null,
+        String(row.summary),
+        typeof row.payloadJson === 'string'
+          ? row.payloadJson
+          : JSON.stringify(row.payload ?? {}),
+        row.deliveredAt ?? null,
+      );
+  }
+
+  listUndeliveredOwnerNotifications() {
+    return this.db
+      .prepare(
+        'SELECT * FROM queued_owner_notifications WHERE delivered_at IS NULL ORDER BY created_at ASC, id ASC',
+      )
+      .all()
+      .map((r) => ({
+        id: String(r.id),
+        createdAt: String(r.created_at),
+        category: String(r.category),
+        dealId: r.deal_id ? String(r.deal_id) : null,
+        summary: String(r.summary),
+        payload: JSON.parse(String(r.payload_json || '{}')),
+        deliveredAt: r.delivered_at ? String(r.delivered_at) : null,
+      }));
+  }
+
+  markOwnerNotificationsDelivered(ids, deliveredAt = new Date().toISOString()) {
+    if (!Array.isArray(ids) || ids.length === 0) return 0;
+    const stmt = this.db.prepare(
+      'UPDATE queued_owner_notifications SET delivered_at = ? WHERE id = ? AND delivered_at IS NULL',
+    );
+    let updated = 0;
+    for (const id of ids) {
+      const info = stmt.run(String(deliveredAt), String(id));
+      updated += Number(info?.changes ?? 0);
+    }
+    return updated;
+  }
+
   /**
    * Reloads fresh audit_log rows directly from SQLite (used for tamper verification).
    */
@@ -2752,6 +2867,8 @@ export class SqliteStorageAdapter {
       DELETE FROM sop_upgrade_proposals;
       DELETE FROM academy_quota;
       DELETE FROM academy_schedule_state;
+      DELETE FROM owner_daily_schedules;
+      DELETE FROM queued_owner_notifications;
       DELETE FROM audit_log;
       DELETE FROM agent_prompt_versions;
       DELETE FROM agents;

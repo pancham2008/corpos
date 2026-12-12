@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.14.0 Automated Security & Architecture Test Suite (144 Tests)
+ * CorpOS v4.15.0 Automated Security & Architecture Test Suite (146 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -99,6 +99,21 @@ import {
   verifyAuditChain,
   verifyResourceToken,
 } from '../src/core/security.ts';
+import {
+  buildNightlyScheduleTelegramCard,
+  enqueueOrDispatchOwnerAlert,
+  evaluateOwnerAvailability,
+  flushOwnerDigestIfDue,
+  formatOwnerScheduleStatusCard,
+  getIstTimeInfo,
+  getOwnerDailySchedule,
+  listPendingOwnerNotifications,
+  maybeSendNightlySchedulePrompt,
+  parseTelegramScheduleSetCommand,
+  SCHEDULE_PRESETS,
+  setOwnerDailySchedule,
+  setOwnerOverrideMode,
+} from '../src/core/ownerSchedule.ts';
 import {
   evaluateActionPolicy,
   evaluateActionPolicyAudited,
@@ -15295,6 +15310,486 @@ test('144. Part 10B Public Agency Showcase Safe Contact (Janeb+Gobo Hybrid) & Ep
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// Part 11 (v4.15.0) Tests 145–146: Owner Smart Routine, Quiet Hours & Nightly Planner
+// ============================================================================
+
+test('145. Part 11 Owner Smart Routine & Quiet Hours (ownerSchedule.ts): evaluates NORMAL_COLLEGE (11:15 IST BUSY_QUIET, 13:10 IST BREAK_DIGEST, 18:00 IST ACTIVE), queues non-emergency alerts silently during college hours while allowing EMERGENCY bypass, flushes ONE bundled digest at 13:10 IST idempotently, and honors /busy & /free overrides', async () => {
+  const { dir, dbPath } = makeTempDbPath('part11-owner-routine');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+  try {
+    const gateway = createOfflineGateway(storage);
+    const orchestrator = new CorpOSOrchestrator(storage, gateway);
+    const meetings = new BlackboardMeetingEngine(storage, gateway);
+
+    // 1. Verify IST clock math & Sunday vs Weekday default schedules
+    // 2026-04-12 is Sunday; 2026-04-13 is Monday
+    const sun1115Ist = new Date('2026-04-12T05:45:00.000Z'); // 11:15 IST Sunday
+    const sunIst = getIstTimeInfo(sun1115Ist);
+    assert.equal(sunIst.dateIst, '2026-04-12');
+    assert.equal(sunIst.tomorrowDateIst, '2026-04-13');
+    assert.equal(sunIst.dayOfWeek, 0);
+    assert.equal(sunIst.hhmm, '11:15');
+    const sunEval = evaluateOwnerAvailability(orchestrator, sun1115Ist);
+    assert.equal(sunEval.preset, 'HOLIDAY_FREE');
+    assert.equal(sunEval.status, 'ACTIVE');
+
+    // Monday 2026-04-13 defaults to NORMAL_COLLEGE (busy 10:00-13:00, 13:30-17:30; break 13:00-13:30)
+    const mon1115Ist = new Date('2026-04-13T05:45:00.000Z'); // 11:15 IST
+    const mon1310Ist = new Date('2026-04-13T07:40:00.000Z'); // 13:10 IST
+    const mon1800Ist = new Date('2026-04-13T12:30:00.000Z'); // 18:00 IST
+    const mon2330Ist = new Date('2026-04-13T18:00:00.000Z'); // 23:30 IST
+
+    const eval1115 = evaluateOwnerAvailability(orchestrator, mon1115Ist);
+    assert.equal(eval1115.preset, 'NORMAL_COLLEGE');
+    assert.equal(eval1115.status, 'BUSY_QUIET');
+    assert.deepEqual(eval1115.busyWindows, SCHEDULE_PRESETS.NORMAL_COLLEGE.busyWindows);
+    assert.deepEqual(eval1115.breakWindows, SCHEDULE_PRESETS.NORMAL_COLLEGE.breakWindows);
+
+    const eval1310 = evaluateOwnerAvailability(orchestrator, mon1310Ist);
+    assert.equal(eval1310.status, 'BREAK_DIGEST');
+
+    const eval1800 = evaluateOwnerAvailability(orchestrator, mon1800Ist);
+    assert.equal(eval1800.status, 'ACTIVE');
+
+    const eval2330 = evaluateOwnerAvailability(orchestrator, mon2330Ist);
+    assert.equal(eval2330.status, 'BUSY_QUIET');
+    assert.equal(eval2330.sleepQuietActive, true);
+
+    // 2. During college hours (11:15 IST), non-emergency alerts queue silently (ZERO pings) and scrub secrets/UPI
+    const livePings = [];
+    const q1 = await enqueueOrDispatchOwnerAlert(orchestrator, {
+      category: 'LEAD_REPLY',
+      dealId: 'deal-p11-01',
+      summary: 'Client replied asking about QR Menu pricing; UPI testowner@okicici should be scrubbed',
+      payload: { apiKey: 'AIzaSyFakeSecretKey1234567890abcdef', note: 'token gsk_abcdef1234567890xyz' },
+      urgency: 'NORMAL',
+      now: mon1115Ist,
+      sendFn: (m) => {
+        livePings.push(m);
+        return { ok: true };
+      },
+    });
+    assert.equal(q1.queued, true);
+    assert.equal(q1.sent, false);
+    assert.equal(q1.status, 'BUSY_QUIET');
+    assert.ok(q1.notificationId);
+
+    const q2 = await enqueueOrDispatchOwnerAlert(orchestrator, {
+      category: 'FOLLOWUP_DUE',
+      dealId: 'deal-p11-02',
+      summary: 'Kabir Touch-2 follow-up ready for Sunrise Dental Clinic',
+      urgency: 'NORMAL',
+      now: new Date(mon1115Ist.getTime() + 60_000),
+      sendFn: (m) => {
+        livePings.push(m);
+        return { ok: true };
+      },
+    });
+    assert.equal(q2.queued, true);
+    assert.equal(q2.sent, false);
+    assert.equal(livePings.length, 0, 'Non-emergency alerts must NOT ping during BUSY_QUIET');
+    assert.equal(listPendingOwnerNotifications(orchestrator).length, 2);
+
+    // Verify secret & UPI redaction in SQLite queued_owner_notifications
+    const rawNotifRows = storage.db
+      .prepare('SELECT summary, payload_json FROM queued_owner_notifications')
+      .all();
+    const rawBlob = JSON.stringify(rawNotifRows);
+    assert.equal(rawBlob.includes('testowner@okicici'), false, 'UPI ID must be redacted before SQLite storage');
+    assert.equal(rawBlob.includes('AIzaSyFakeSecretKey'), false, 'API key must be redacted before SQLite storage');
+    assert.equal(rawBlob.includes('gsk_abcdef1234567890xyz'), false, 'Groq key must be redacted before SQLite storage');
+
+    // 3. EMERGENCY alert bypasses quiet hours immediately
+    const em = await enqueueOrDispatchOwnerAlert(orchestrator, {
+      category: 'KILL_SWITCH',
+      summary: 'Critical watchdog escalation — immediate review required',
+      urgency: 'EMERGENCY',
+      now: mon1115Ist,
+      sendFn: (m) => {
+        livePings.push(m);
+        return { ok: true };
+      },
+    });
+    assert.equal(em.queued, false);
+    assert.equal(em.sent, true);
+    assert.equal(em.bypassedQuietHours, true);
+    assert.equal(livePings.length, 1);
+
+    // Flushing during BUSY_QUIET (11:20 IST) must do nothing
+    const blockedFlush = await flushOwnerDigestIfDue(orchestrator, {
+      now: new Date(mon1115Ist.getTime() + 5 * 60_000),
+      sendFn: () => ({ ok: true }),
+    });
+    assert.equal(blockedFlush.flushed, false);
+    assert.equal(blockedFlush.reason, 'OWNER_BUSY_QUIET');
+    assert.equal(listPendingOwnerNotifications(orchestrator).length, 2);
+
+    // 4. At 13:10 IST (BREAK_DIGEST), flush sends ONE bundled digest and marks rows delivered idempotently
+    const sentDigests = [];
+    const flush1 = await flushOwnerDigestIfDue(orchestrator, {
+      now: mon1310Ist,
+      sendFn: (d) => {
+        sentDigests.push(d);
+        return { ok: true };
+      },
+    });
+    assert.equal(flush1.flushed, true);
+    assert.equal(flush1.count, 2);
+    assert.equal(flush1.markedDelivered, 2);
+    assert.equal(flush1.status, 'BREAK_DIGEST');
+    assert.equal(sentDigests.length, 1, 'Break digest must send exactly ONE bundled message');
+    assert.match(sentDigests[0].text, /Break Digest \(13:10 IST\)/);
+    assert.match(sentDigests[0].text, /LEAD_REPLY: 1/);
+    assert.match(sentDigests[0].text, /FOLLOWUP_DUE: 1/);
+    assert.equal(listPendingOwnerNotifications(orchestrator).length, 0);
+
+    // Second flush call 5 minutes later must produce ZERO duplicates
+    const flush2 = await flushOwnerDigestIfDue(orchestrator, {
+      now: new Date(mon1310Ist.getTime() + 5 * 60_000),
+      sendFn: (d) => {
+        sentDigests.push(d);
+        return { ok: true };
+      },
+    });
+    assert.equal(flush2.flushed, false);
+    assert.equal(flush2.count, 0);
+    assert.equal(flush2.reason, 'NO_QUEUED_ALERTS');
+    assert.equal(sentDigests.length, 1, 'Idempotent digest flush must never resend delivered items');
+
+    // 5. Verify Telegram /busy and /free instant overrides via handleTelegramUpdate
+    const ownerChatId = '99887766';
+    const tgEnv = {
+      CORPOS_TELEGRAM_BOT_TOKEN: '123456789:mock_bot_token_hermetic_test_0001',
+      CORPOS_TELEGRAM_CHAT_ID: ownerChatId,
+    };
+    const tgOutbound = [];
+    const mockFetch = async (url, init) => {
+      tgOutbound.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 700 + tgOutbound.length } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    // At 18:00 IST (normally ACTIVE), /busy forces BUSY_QUIET
+    const busyRes = await handleTelegramUpdate(
+      orchestrator,
+      meetings,
+      {
+        update_id: 91001,
+        message: { message_id: 11, text: '/busy', chat: { id: ownerChatId } },
+      },
+      { env: tgEnv, fetchImpl: mockFetch, now: mon1800Ist },
+    );
+    assert.equal(busyRes.accepted, true);
+    assert.match(busyRes.replyText, /FORCE_BUSY/);
+    assert.equal(evaluateOwnerAvailability(orchestrator, mon1800Ist).status, 'BUSY_QUIET');
+
+    // Queue an alert while /busy is active
+    const q3 = await enqueueOrDispatchOwnerAlert(orchestrator, {
+      category: 'BUILD_READY',
+      dealId: 'deal-p11-03',
+      summary: 'Aditi + Zoya completed 100/100 QA preview for Pune Cafe',
+      now: mon1800Ist,
+    });
+    assert.equal(q3.queued, true);
+
+    // Sending /free sets FORCE_FREE and immediately flushes the queued alert
+    const freeRes = await handleTelegramUpdate(
+      orchestrator,
+      meetings,
+      {
+        update_id: 91002,
+        message: { message_id: 12, text: '/free', chat: { id: ownerChatId } },
+      },
+      { env: tgEnv, fetchImpl: mockFetch, now: mon1800Ist },
+    );
+    assert.equal(freeRes.accepted, true);
+    assert.match(freeRes.replyText, /FORCE_FREE/);
+    assert.match(freeRes.replyText, /Flushed 1 queued alert/);
+    assert.match(freeRes.replyText, /Pune Cafe/);
+    assert.equal(evaluateOwnerAvailability(orchestrator, mon1800Ist).status, 'ACTIVE');
+    assert.equal(listPendingOwnerNotifications(orchestrator).length, 0);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('146. Part 11 Nightly Tomorrow-Schedule Check-In, Telegram Callbacks & CLI: sends 21:35 IST 1-Click tomorrow planner card once per evening (and skips under CORPOS_CLOUD_EPHEMERAL=1), persists sched_set:<tomorrow>:HOLIDAY_FREE and custom \'/schedule set\' timings across SQLite reload preserving SHA-256 audit chain with zero secret leaks, and CLI \'schedule status/set/mode\' executes hermetically', async () => {
+  const { dir, dbPath } = makeTempDbPath('part11-nightly-cli');
+  let storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+  try {
+    const gateway = createOfflineGateway(storage);
+    const orchestrator = new CorpOSOrchestrator(storage, gateway);
+    const meetings = new BlackboardMeetingEngine(storage, gateway);
+
+    // 2026-04-13 20:00 IST = 14:30Z (outside window)
+    const eightPmIst = new Date('2026-04-13T14:30:00.000Z');
+    // 2026-04-13 21:35 IST = 16:05Z (inside 21:30–22:30 IST nightly window; tomorrow = 2026-04-14)
+    const nineThirtyFivePmIst = new Date('2026-04-13T16:05:00.000Z');
+    const nineFiftyPmIst = new Date('2026-04-13T16:20:00.000Z');
+
+    // 1. Outside nightly window -> skipped
+    const outsideRes = await maybeSendNightlySchedulePrompt(orchestrator, {
+      now: eightPmIst,
+      env: {},
+    });
+    assert.equal(outsideRes.sent, false);
+    assert.equal(outsideRes.reason, 'OUTSIDE_NIGHTLY_WINDOW');
+
+    // 2. Under CORPOS_CLOUD_EPHEMERAL=1 -> skipped even at 21:35 IST
+    const ephemeralRes = await maybeSendNightlySchedulePrompt(orchestrator, {
+      now: nineThirtyFivePmIst,
+      env: { CORPOS_CLOUD_EPHEMERAL: '1' },
+    });
+    assert.equal(ephemeralRes.sent, false);
+    assert.equal(ephemeralRes.reason, 'EPHEMERAL_CLOUD_RUNNER');
+
+    // 3. At 21:35 IST on persistent runner -> sends 1-Click tomorrow planner card ONCE
+    const sentCards = [];
+    const nightly1 = await maybeSendNightlySchedulePrompt(orchestrator, {
+      now: nineThirtyFivePmIst,
+      env: {},
+      sendFn: (card) => {
+        sentCards.push(card);
+        return { ok: true };
+      },
+    });
+    assert.equal(nightly1.sent, true);
+    assert.equal(nightly1.reason, 'SENT');
+    assert.equal(nightly1.tomorrowDateIst, '2026-04-14');
+    assert.equal(sentCards.length, 1);
+    const kb = sentCards[0].reply_markup.inline_keyboard;
+    assert.equal(kb.length, 4);
+    assert.equal(kb[0][0].callback_data, 'sched_set:2026-04-14:NORMAL_COLLEGE');
+    assert.equal(kb[1][0].callback_data, 'sched_set:2026-04-14:HOLIDAY_FREE');
+    assert.equal(kb[2][0].callback_data, 'sched_set:2026-04-14:HALF_DAY');
+    assert.equal(kb[3][0].callback_data, 'sched_custom_help:2026-04-14');
+
+    // Repeat at 21:50 IST -> skipped idempotently (ALREADY_SENT)
+    const nightly2 = await maybeSendNightlySchedulePrompt(orchestrator, {
+      now: nineFiftyPmIst,
+      env: {},
+      sendFn: (card) => {
+        sentCards.push(card);
+        return { ok: true };
+      },
+    });
+    assert.equal(nightly2.sent, false);
+    assert.equal(nightly2.reason, 'ALREADY_SENT');
+    assert.equal(sentCards.length, 1);
+
+    // 4. Telegram callback `sched_set:2026-04-14:HOLIDAY_FREE` & `sched_custom_help:2026-04-14`
+    const ownerChatId = '77665544';
+    const tgEnv = {
+      CORPOS_TELEGRAM_BOT_TOKEN: '123456789:mock_bot_token_hermetic_test_0002',
+      CORPOS_TELEGRAM_CHAT_ID: ownerChatId,
+    };
+    const tgCalls = [];
+    const mockFetch = async (url, init) => {
+      tgCalls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 800 + tgCalls.length } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const cbHoliday = await handleTelegramUpdate(
+      orchestrator,
+      meetings,
+      {
+        update_id: 92001,
+        callback_query: {
+          id: 'cb-p11-holiday-1',
+          from: { id: ownerChatId, username: 'owner' },
+          message: { message_id: 501, chat: { id: ownerChatId } },
+          data: 'sched_set:2026-04-14:HOLIDAY_FREE',
+        },
+      },
+      { env: tgEnv, fetchImpl: mockFetch, now: nineThirtyFivePmIst },
+    );
+    assert.equal(cbHoliday.accepted, true);
+    assert.match(cbHoliday.replyText, /HOLIDAY_FREE/);
+    assert.equal(getOwnerDailySchedule(orchestrator, '2026-04-14').preset, 'HOLIDAY_FREE');
+    // Confirm 2026-04-14 11:15 IST is now ACTIVE (not BUSY_QUIET!)
+    assert.equal(
+      evaluateOwnerAvailability(orchestrator, new Date('2026-04-14T05:45:00.000Z')).status,
+      'ACTIVE',
+    );
+
+    const cbHelp = await handleTelegramUpdate(
+      orchestrator,
+      meetings,
+      {
+        update_id: 92002,
+        callback_query: {
+          id: 'cb-p11-custom-help',
+          from: { id: ownerChatId, username: 'owner' },
+          message: { message_id: 502, chat: { id: ownerChatId } },
+          data: 'sched_custom_help:2026-04-14',
+        },
+      },
+      { env: tgEnv, fetchImpl: mockFetch, now: nineThirtyFivePmIst },
+    );
+    assert.equal(cbHelp.accepted, true);
+    assert.match(cbHelp.replyText, /\/schedule set tomorrow 11:00-16:00 break 13:00-13:30/);
+
+    // 5. Telegram `/schedule` card and `/schedule set tomorrow 11:00-16:00 break 13:00-13:30`
+    const parsedCmd = parseTelegramScheduleSetCommand(
+      '/schedule set tomorrow 11:00-16:00 break 13:00-13:30',
+      nineThirtyFivePmIst,
+    );
+    assert.equal(parsedCmd.ok, true);
+    assert.equal(parsedCmd.dateIst, '2026-04-14');
+    assert.deepEqual(parsedCmd.busyWindows, ['11:00-16:00']);
+    assert.deepEqual(parsedCmd.breakWindows, ['13:00-13:30']);
+
+    const schedStatusCmd = await handleTelegramUpdate(
+      orchestrator,
+      meetings,
+      {
+        update_id: 92003,
+        message: { message_id: 21, text: '/schedule', chat: { id: ownerChatId } },
+      },
+      { env: tgEnv, fetchImpl: mockFetch, now: nineThirtyFivePmIst },
+    );
+    assert.equal(schedStatusCmd.accepted, true);
+    assert.match(schedStatusCmd.replyText, /Owner Routine & Quiet Hours/);
+    assert.ok(schedStatusCmd.replyMarkup?.inline_keyboard?.length === 4);
+
+    const customSetCmd = await handleTelegramUpdate(
+      orchestrator,
+      meetings,
+      {
+        update_id: 92004,
+        message: {
+          message_id: 22,
+          text: '/schedule set 2026-04-15 11:00-16:00 break 13:00-13:30',
+          chat: { id: ownerChatId },
+        },
+      },
+      { env: tgEnv, fetchImpl: mockFetch, now: nineThirtyFivePmIst },
+    );
+    assert.equal(customSetCmd.accepted, true);
+    assert.match(customSetCmd.replyText, /Custom Schedule Saved for 2026-04-15/);
+
+    // Close and reopen SQLite from disk to verify durable persistence & intact SHA-256 audit chain
+    storage.close();
+    storage = new SqliteStorageAdapter(dbPath);
+    await storage.init();
+
+    const reloaded14 = getOwnerDailySchedule(storage, '2026-04-14');
+    assert.equal(reloaded14.preset, 'HOLIDAY_FREE');
+    assert.ok(reloaded14.nightlyPromptSentAt, 'nightly_prompt_sent_at must persist across reload');
+
+    const reloaded15 = getOwnerDailySchedule(storage, '2026-04-15');
+    assert.equal(reloaded15.preset, 'CUSTOM');
+    assert.deepEqual(reloaded15.busyWindows, ['11:00-16:00']);
+    assert.deepEqual(reloaded15.breakWindows, ['13:00-13:30']);
+    assert.equal(
+      evaluateOwnerAvailability(storage, new Date('2026-04-15T06:00:00.000Z')).status, // 11:30 IST
+      'BUSY_QUIET',
+    );
+    assert.equal(
+      evaluateOwnerAvailability(storage, new Date('2026-04-15T07:45:00.000Z')).status, // 13:15 IST
+      'BREAK_DIGEST',
+    );
+
+    const auditCheck = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(auditCheck.valid, true, 'SHA-256 audit chain must remain 100% intact');
+
+    // Verify ZERO tokens/secrets leaked into schedule or audit tables
+    const schedDump = JSON.stringify(
+      storage.db.prepare('SELECT * FROM owner_daily_schedules').all(),
+    );
+    assert.equal(schedDump.includes('mock_bot_token'), false);
+    assert.equal(scanForSecrets(schedDump).clean, true);
+
+    storage.close();
+
+    // 6. Hermetic CLI verification: `schedule status`, `schedule set`, `schedule mode`
+    const runCli = (args) =>
+      spawnSync(process.execPath, ['cli.mjs', ...args], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          CORPOS_DB_PATH: dbPath,
+          CORPOS_OFFLINE_ONLY: '1',
+        },
+        encoding: 'utf8',
+      });
+
+    const cliStatus = runCli(['schedule', 'status', '--json']);
+    assert.equal(cliStatus.status, 0, cliStatus.stderr);
+    const statusJson = JSON.parse(cliStatus.stdout);
+    assert.equal(statusJson.ok, true);
+    assert.ok(statusJson.ist?.dateIst);
+    assert.ok(['ACTIVE', 'BUSY_QUIET', 'BREAK_DIGEST'].includes(statusJson.availability.status));
+
+    const cliSetHalf = runCli([
+      'schedule',
+      'set',
+      '--preset',
+      'HALF_DAY',
+      '--date',
+      '2026-05-02',
+      '--json',
+    ]);
+    assert.equal(cliSetHalf.status, 0, cliSetHalf.stderr);
+    const halfJson = JSON.parse(cliSetHalf.stdout);
+    assert.equal(halfJson.ok, true);
+    assert.equal(halfJson.schedule.preset, 'HALF_DAY');
+    assert.deepEqual(halfJson.schedule.busyWindows, ['10:00-13:30']);
+
+    const cliSetCustom = runCli([
+      'schedule',
+      'set',
+      '--preset',
+      'CUSTOM',
+      '--date',
+      '2026-05-03',
+      '--busy',
+      '11:00-15:00',
+      '--break',
+      '13:00-13:30',
+      '--json',
+    ]);
+    assert.equal(cliSetCustom.status, 0, cliSetCustom.stderr);
+    const customJson = JSON.parse(cliSetCustom.stdout);
+    assert.equal(customJson.schedule.preset, 'CUSTOM');
+    assert.deepEqual(customJson.schedule.busyWindows, ['11:00-15:00']);
+    assert.deepEqual(customJson.schedule.breakWindows, ['13:00-13:30']);
+
+    const cliModeBusy = runCli(['schedule', 'mode', 'busy', '--json']);
+    assert.equal(cliModeBusy.status, 0, cliModeBusy.stderr);
+    const modeBusyJson = JSON.parse(cliModeBusy.stdout);
+    assert.equal(modeBusyJson.mode, 'FORCE_BUSY');
+    assert.equal(modeBusyJson.availability.status, 'BUSY_QUIET');
+
+    const cliModeAuto = runCli(['schedule', 'mode', 'auto', '--json']);
+    assert.equal(cliModeAuto.status, 0, cliModeAuto.stderr);
+    const modeAutoJson = JSON.parse(cliModeAuto.stdout);
+    assert.equal(modeAutoJson.mode, 'AUTO');
+
+    // Final audit verification after CLI writes
+    storage = new SqliteStorageAdapter(dbPath);
+    await storage.init();
+    assert.equal((await verifyAuditChain(storage.readAuditLogFromDisk())).valid, true);
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 
 
 
