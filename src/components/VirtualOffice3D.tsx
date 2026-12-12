@@ -2,19 +2,27 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
   ChevronDown,
   ChevronUp,
   Compass,
   Map as MapIcon,
+  Play,
   RotateCcw,
+  Square,
   Users,
 } from 'lucide-react';
 import type { PersistedCorpState } from '../core/types.ts';
 import {
   getZoneForAgentId,
+  OFFICE_ZONES,
   type AgentOfficePresence,
   type AgentVisualState,
+  type OfficeZoneId,
 } from '../core/virtualOffice.ts';
 import {
   buildDesk3DLayout,
@@ -22,9 +30,28 @@ import {
   OFFICE_FLOOR_3D,
   OFFICE_ZONES_3D,
   SCRUM_TABLE_3D,
+  ZONE_CAMERA_PRESETS_3D,
 } from '../core/virtualOffice3d.ts';
+import {
+  createConcretePlanter,
+  createCurvedWorkstation,
+  createHolographicWarRoom,
+  createOffice3DAssetKit,
+  createSculptedDroidAvatar,
+  createSocServerRacks,
+} from './office3d/proceduralModels.ts';
+import {
+  createCompactNameTexture,
+  createContactShadowTexture,
+  createExpandedBadgeTexture,
+  createObsidianSlateFloorTextures,
+  createZonePillTexture,
+  statusHexForState,
+} from './office3d/proceduralTextures.ts';
 
-interface VirtualOffice3DProps {
+export type GraphicsQualityMode = 'ultra' | 'balanced';
+
+export interface VirtualOffice3DProps {
   state: PersistedCorpState;
   presences: AgentOfficePresence[];
   visibleAgentIds: Set<string>;
@@ -33,6 +60,12 @@ interface VirtualOffice3DProps {
   onFallbackTo2D: () => void;
   /** Renders 100dvh edge-to-edge full-screen HQ mode without outer card chrome */
   fullScreen?: boolean;
+  /** Ultra enables selective UnrealBloomPass (skipped automatically on software WebGL); Balanced renders direct PBR */
+  graphicsMode?: GraphicsQualityMode;
+  /** Incrementing command token to fly camera smoothly to a specific agent desk */
+  focusAgentRequest?: { agentId: string; seq: number } | null;
+  /** Incrementing command token to fly camera smoothly to one of the 6 department zones */
+  focusZoneRequest?: { zoneId: OfficeZoneId; seq: number } | null;
 }
 
 type CameraPresetId = 'isometric' | 'scrum' | 'sales' | 'soc';
@@ -41,18 +74,19 @@ const CAMERA_PRESETS: Record<
   CameraPresetId,
   { pos: [number, number, number]; target: [number, number, number]; label: string }
 > = {
-  isometric: { pos: [20.5, 18.2, 22.0], target: [0, 0.7, 0.4], label: 'Isometric' },
-  scrum: { pos: [7.6, 8.2, 8.8], target: [0, 0.9, 0.4], label: 'Scrum' },
-  sales: { pos: [-17.5, 11.4, 11.4], target: [-10.3, 0.8, 0.6], label: 'Sales' },
-  soc: { pos: [0.5, 10.2, 4.6], target: [0, 1.1, -7.8], label: 'SOC' },
+  isometric: { pos: [21.5, 18.6, 22.8], target: [0, 0.85, 0.3], label: 'Isometric' },
+  scrum: { pos: [7.6, 8.2, 8.8], target: [0, 1.35, 0.4], label: 'Scrum' },
+  sales: { pos: [-18.2, 11.4, 10.8], target: [-10.3, 0.85, 0.6], label: 'Sales' },
+  soc: { pos: [0.6, 9.8, 3.8], target: [0, 1.15, -8.1], label: 'SOC' },
 };
 
 // Module-scoped scratch vectors for zero-GC animation ticks
 const _camPosTarget = new THREE.Vector3();
 const _camLookTarget = new THREE.Vector3();
 const _pointerNdc = new THREE.Vector2();
+const _actorPosScratch = new THREE.Vector3();
 
-function detectSoftwareWebGL(): { available: boolean; isSoftwareGl: boolean } {
+function detectWebGLCapability(): { available: boolean; isSoftwareGl: boolean } {
   try {
     const canvas = document.createElement('canvas');
     const gl =
@@ -71,271 +105,41 @@ function detectSoftwareWebGL(): { available: boolean; isSoftwareGl: boolean } {
   }
 }
 
-function statusHexForState(visualState: AgentVisualState): string {
-  switch (visualState) {
-    case 'WORKING':
-      return '#22D3EE'; // Cyan
-    case 'AWAITING_APPROVAL':
-      return '#F59E0B'; // Amber
-    case 'QUARANTINED':
-      return '#F43F5E'; // Red
-    case 'PAUSED':
-      return '#64748B'; // Slate
-    case 'IDLE':
-    default:
-      return '#10B981'; // Emerald
-  }
+function isMobileViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.innerWidth < 768 ||
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+  );
 }
 
-function createFloorGridTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const size = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#0a101d';
-    ctx.fillRect(0, 0, size, size);
-
-    // Subtle dark architectural slate tile variation
-    ctx.fillStyle = '#0e1628';
-    ctx.fillRect(0, 0, size / 2, size / 2);
-    ctx.fillRect(size / 2, size / 2, size / 2, size / 2);
-
-    // Subtle secondary sheen grid
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.09)';
-    ctx.lineWidth = 2;
-    const step = 64;
-    for (let i = 0; i <= size; i += step) {
-      ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i, size);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(0, i);
-      ctx.lineTo(size, i);
-      ctx.stroke();
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(9, 7);
-  tex.anisotropy = Math.min(8, maxAnisotropy);
-  return tex;
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-function createContactShadowTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createRadialGradient(
-      size / 2,
-      size / 2,
-      4,
-      size / 2,
-      size / 2,
-      size / 2,
-    );
-    grad.addColorStop(0, 'rgba(0, 0, 0, 0.58)');
-    grad.addColorStop(0.6, 'rgba(0, 0, 0, 0.24)');
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
-  }
-  return new THREE.CanvasTexture(canvas);
-}
-
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
-
-/**
- * Compact anti-overlap Name-only pill for IDLE / STANDBY agents.
- * Narrow footprint keeps all 34 agents readable without visual pile-up on 390px mobile screens.
- */
-function createCompactNameTexture(
-  shortName: string,
-  visualState: AgentVisualState,
-  maxAnisotropy: number,
-): THREE.CanvasTexture {
-  const width = 184;
-  const height = 48;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, width, height);
-    const accent = statusHexForState(visualState);
-
-    drawRoundedRect(ctx, 6, 6, width - 12, height - 12, 16);
-    ctx.fillStyle = 'rgba(8, 13, 24, 0.86)';
-    ctx.fill();
-    ctx.lineWidth = 2.2;
-    ctx.strokeStyle = accent;
-    ctx.stroke();
-
-    // Small left status dot inside canvas texture
-    ctx.beginPath();
-    ctx.arc(24, height / 2, 5, 0, Math.PI * 2);
-    ctx.fillStyle = accent;
-    ctx.fill();
-
-    ctx.fillStyle = '#F1F5F9';
-    ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(shortName.slice(0, 11), width / 2 + 8, height / 2 + 1);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(4, maxAnisotropy);
-  return tex;
-}
-
-/**
- * Expanded rich badge with Name + Role + Live Speech Bubble.
- * Shown ONLY for WORKING, AWAITING_APPROVAL, Selected, or Hovered agents.
- */
-function createExpandedBadgeTexture(
-  shortName: string,
-  roleTag: string,
-  visualState: AgentVisualState,
-  bubbleText: string | null,
-  inScrum: boolean,
-  isSelected: boolean,
-  maxAnisotropy: number,
-): THREE.CanvasTexture {
-  const width = 340;
-  const height = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, width, height);
-    const borderHex = isSelected ? '#38BDF8' : statusHexForState(visualState);
-
-    // Speech bubble header pill (top section)
-    const cleanBubble = (
-      visualState === 'AWAITING_APPROVAL'
-        ? 'Needs 1-Click Approval'
-        : bubbleText || (inScrum ? 'In Executive Scrum' : 'Ready for command')
-    ).slice(0, 30);
-
-    drawRoundedRect(ctx, 18, 6, width - 36, 36, 12);
-    ctx.fillStyle =
-      visualState === 'AWAITING_APPROVAL'
-        ? 'rgba(245, 158, 11, 0.94)'
-        : visualState === 'WORKING'
-          ? 'rgba(8, 145, 178, 0.94)'
-          : 'rgba(15, 23, 42, 0.95)';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = borderHex;
-    ctx.stroke();
-
-    ctx.fillStyle =
-      visualState === 'AWAITING_APPROVAL' ? '#090D16' : '#F8FAFC';
-    ctx.font = '700 18px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(cleanBubble, width / 2, 24);
-
-    // Main Name + Role Card (bottom section)
-    drawRoundedRect(ctx, 10, 48, width - 20, 72, 16);
-    ctx.fillStyle = 'rgba(8, 13, 24, 0.94)';
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = borderHex;
-    ctx.stroke();
-
-    ctx.fillStyle = '#F8FAFC';
-    ctx.font = '700 28px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(shortName.slice(0, 14), width / 2, 74);
-
-    const subtitle = inScrum ? `${roleTag} · Scrum` : roleTag;
-    ctx.fillStyle =
-      visualState === 'AWAITING_APPROVAL'
-        ? '#FDE68A'
-        : visualState === 'WORKING'
-          ? '#67E8F9'
-          : '#94A3B8';
-    ctx.font = '600 18px "JetBrains Mono", monospace';
-    ctx.fillText(subtitle.slice(0, 22), width / 2, 102);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(4, maxAnisotropy);
-  return tex;
-}
-
-function createZoneSignTexture(
-  label: string,
-  accentHex: string,
-  maxAnisotropy: number,
-): THREE.CanvasTexture {
-  const width = 512;
-  const height = 88;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, width, height);
-    drawRoundedRect(ctx, 8, 12, width - 16, height - 24, 14);
-    ctx.fillStyle = 'rgba(9, 14, 26, 0.84)';
-    ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = accentHex;
-    ctx.stroke();
-
-    ctx.fillStyle = '#E2E8F0';
-    ctx.font = '700 25px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label.toUpperCase(), width / 2, height / 2);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(4, maxAnisotropy);
-  return tex;
+function shortestAngleDelta(from: number, to: number): number {
+  let diff = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
 }
 
 interface AgentActor3D {
   agentId: string;
   actorIndex: number;
+  zoneId: OfficeZoneId;
   root: THREE.Group;
   bodyGroup: THREE.Group;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  headGroup: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
   leftArmPivot: THREE.Group;
   rightArmPivot: THREE.Group;
+  leftForearmPivot: THREE.Group;
+  rightForearmPivot: THREE.Group;
   visorMesh: THREE.Mesh;
   haloMesh: THREE.Mesh;
+  pulseRingMesh: THREE.Mesh;
   badgeSprite: THREE.Sprite;
   monitorScreens: [THREE.Mesh, THREE.Mesh];
   hitProxy: THREE.Mesh;
@@ -349,19 +153,7 @@ interface AgentActor3D {
   visualState: AgentVisualState;
   inScrum: boolean;
   badgeKey: string;
-}
-
-interface BlinkingLed3D {
-  material: THREE.MeshStandardMaterial;
-  baseIntensity: number;
-  speed: number;
-  phase: number;
-}
-
-function shortestAngleDelta(from: number, to: number): number {
-  let diff = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
-  if (diff < -Math.PI) diff += Math.PI * 2;
-  return diff;
+  isExpandedBadge: boolean;
 }
 
 export function VirtualOffice3D({
@@ -372,12 +164,17 @@ export function VirtualOffice3D({
   onSelectAgent,
   onFallbackTo2D,
   fullScreen = false,
+  graphicsMode = 'ultra',
+  focusAgentRequest = null,
+  focusZoneRequest = null,
 }: VirtualOffice3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [contextLost, setContextLost] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [manualScrum, setManualScrum] = useState(false);
-  const [activePreset, setActivePreset] = useState<CameraPresetId>('isometric');
+  const [autoTour, setAutoTour] = useState(false);
+  const [activePreset, setActivePreset] = useState<CameraPresetId | OfficeZoneId>('isometric');
   const [hoveredName, setHoveredName] = useState<string | null>(null);
 
   const scrumState = useMemo(
@@ -403,24 +200,55 @@ export function VirtualOffice3D({
   const scrumStateRef = useRef(scrumState);
   scrumStateRef.current = scrumState;
 
+  const graphicsModeRef = useRef<GraphicsQualityMode>(graphicsMode);
+  graphicsModeRef.current = graphicsMode;
+
+  const autoTourRef = useRef<boolean>(autoTour);
+  autoTourRef.current = autoTour;
+
   const triggerPresetRef = useRef<((preset: CameraPresetId) => void) | null>(null);
+  const triggerZoneFocusRef = useRef<((zoneId: OfficeZoneId) => void) | null>(null);
+  const triggerAgentFocusRef = useRef<((agentId: string) => void) | null>(null);
   const syncActorsRef = useRef<(() => void) | null>(null);
+  const syncGraphicsRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     syncActorsRef.current?.();
   }, [presences, visibleAgentIds, selectedAgentId, scrumState]);
 
   useEffect(() => {
+    syncGraphicsRef.current?.();
+  }, [graphicsMode]);
+
+  useEffect(() => {
+    if (focusAgentRequest?.agentId) {
+      setAutoTour(false);
+      triggerAgentFocusRef.current?.(focusAgentRequest.agentId);
+    }
+  }, [focusAgentRequest]);
+
+  useEffect(() => {
+    if (focusZoneRequest?.zoneId) {
+      setAutoTour(false);
+      setActivePreset(focusZoneRequest.zoneId);
+      triggerZoneFocusRef.current?.(focusZoneRequest.zoneId);
+    }
+  }, [focusZoneRequest]);
+
+  useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    const { available, isSoftwareGl } = detectSoftwareWebGL();
+    const { available, isSoftwareGl } = detectWebGLCapability();
     if (!available) {
       setWebglError(
-        'WebGL context is unavailable on this browser. Switch to the responsive 2D Floorplan.',
+        'WebGL 3D acceleration is unavailable on this browser. Switched cleanly to 2D Office Fallback.',
       );
       return;
     }
+
+    const reducedMotion = prefersReducedMotion();
+    const mobileDevice = isMobileViewport();
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -431,10 +259,17 @@ export function VirtualOffice3D({
       });
     } catch {
       setWebglError(
-        'Unable to initialize WebGL 3D renderer on this device. Use 2D Floorplan instead.',
+        'Unable to initialize WebGL 3D renderer on this device. Use 2D Office Fallback instead.',
       );
       return;
     }
+
+    const getCappedDpr = (mode: GraphicsQualityMode): number => {
+      if (isSoftwareGl) return 1;
+      const raw = window.devicePixelRatio || 1;
+      if (mobileDevice) return Math.min(raw, mode === 'ultra' ? 1.5 : 1.25);
+      return Math.min(raw, mode === 'ultra' ? 1.75 : 1.4);
+    };
 
     const initW = Math.max(320, container.clientWidth);
     const initH = Math.max(380, container.clientHeight);
@@ -442,9 +277,7 @@ export function VirtualOffice3D({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
-    renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5),
-    );
+    renderer.setPixelRatio(getCappedDpr(graphicsModeRef.current));
     renderer.setSize(initW, initH, false);
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -458,20 +291,25 @@ export function VirtualOffice3D({
 
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 
-    // Scene & Fog
+    // === SCENE, HORIZON FOG & STUDIO ROOM ENVIRONMENT (PBR Reflections) ===
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#070b14');
-    scene.fog = new THREE.FogExp2('#070b14', 0.0108);
+    scene.background = new THREE.Color('#060a12');
+    scene.fog = new THREE.FogExp2('#060a12', 0.0095);
 
-    // Mandatory studio reflections (RoomEnvironment)
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envTarget.texture;
     pmremGenerator.dispose();
 
-    // Isometric-angle Perspective Camera (tight 34deg FOV; step back slightly on narrow portrait phones)
-    const portraitScale = initW / initH < 0.75 ? 1.32 : 1;
-    const camera = new THREE.PerspectiveCamera(34, initW / initH, 0.5, 180);
+    // Isometric-angle Perspective Camera (wider portrait framing on mobile)
+    const isPortrait = initW / initH < 0.78;
+    const portraitScale = isPortrait ? 1.44 : 1;
+    const camera = new THREE.PerspectiveCamera(
+      isPortrait ? 40 : 34,
+      initW / initH,
+      0.5,
+      190,
+    );
     camera.position.set(
       CAMERA_PRESETS.isometric.pos[0] * portraitScale,
       CAMERA_PRESETS.isometric.pos[1] * portraitScale,
@@ -482,83 +320,119 @@ export function VirtualOffice3D({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(...CAMERA_PRESETS.isometric.target);
     controls.enableDamping = !isSoftwareGl;
-    controls.dampingFactor = 0.08;
+    controls.dampingFactor = 0.075;
     controls.enablePan = true;
     controls.enableZoom = true;
     controls.enableRotate = true;
     controls.screenSpacePanning = false;
-    controls.minDistance = 8.0;
-    controls.maxDistance = 54;
-    controls.maxPolarAngle = Math.PI / 2.25;
-    controls.minPolarAngle = 0.28;
+    controls.minDistance = 6.5;
+    controls.maxDistance = 56;
+    controls.maxPolarAngle = Math.PI / 2.22;
+    controls.minPolarAngle = 0.25;
     controls.touches = {
       ONE: THREE.TOUCH.ROTATE,
       TWO: THREE.TOUCH.DOLLY_PAN,
     };
     controls.update();
 
-    // 3-Point Studio Lighting (Warm Key + Cool Hemisphere + Crisp Cyan Rim)
-    const hemiLight = new THREE.HemisphereLight('#93c5fd', '#0f172a', 0.9);
+    // === SELECTIVE CINEMATIC BLOOM COMPOSER (Ultra mode on GPU; auto-skipped on SwiftShader/Balanced) ===
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    if (!isSoftwareGl) {
+      composer = new EffectComposer(renderer);
+      const renderPass = new RenderPass(scene, camera);
+      composer.addPass(renderPass);
+
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(initW, initH),
+        0.45, // strength
+        0.35, // radius
+        0.72, // threshold: ONLY emissive holograms, visors, LED strips & screens bloom
+      );
+      composer.addPass(bloomPass);
+
+      const outputPass = new OutputPass();
+      composer.addPass(outputPass);
+    }
+
+    syncGraphicsRef.current = () => {
+      const mode = graphicsModeRef.current;
+      renderer.setPixelRatio(getCappedDpr(mode));
+      const w = Math.max(280, container.clientWidth);
+      const h = Math.max(320, container.clientHeight);
+      renderer.setSize(w, h, false);
+      if (composer && bloomPass) {
+        composer.setPixelRatio(getCappedDpr(mode));
+        composer.setSize(w, h);
+        bloomPass.resolution.set(w, h);
+        bloomPass.enabled = mode === 'ultra';
+      }
+    };
+
+    // === 3-POINT ARCHITECTURAL LIGHTING RIG (Warm Key + Cool Hemisphere + Crisp Cyan Rim) ===
+    const hemiLight = new THREE.HemisphereLight('#93c5fd', '#090e1a', 0.85);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight('#fff1e0', 1.7);
-    keyLight.position.set(16, 26, 18);
+    const keyLight = new THREE.DirectionalLight('#fff2e2', 1.65);
+    keyLight.position.set(17, 27, 19);
     if (!isSoftwareGl) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(1024, 1024);
-      keyLight.shadow.camera.left = -20;
-      keyLight.shadow.camera.right = 20;
-      keyLight.shadow.camera.top = 16;
-      keyLight.shadow.camera.bottom = -16;
+      keyLight.shadow.camera.left = -21;
+      keyLight.shadow.camera.right = 21;
+      keyLight.shadow.camera.top = 17;
+      keyLight.shadow.camera.bottom = -17;
       keyLight.shadow.camera.near = 6;
-      keyLight.shadow.camera.far = 64;
+      keyLight.shadow.camera.far = 68;
       keyLight.shadow.bias = -0.0005;
       keyLight.shadow.normalBias = 0.02;
     }
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.72);
-    rimLight.position.set(-18, 12, -16);
+    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.78);
+    rimLight.position.set(-19, 13, -17);
     scene.add(rimLight);
 
-    // Track disposable resources for clean unmount
+    // Track disposable resources for leak-free unmount
     const geometries: THREE.BufferGeometry[] = [];
     const materials: THREE.Material[] = [];
     const textures: THREE.Texture[] = [];
 
-    const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
-      geometries.push(g);
-      return g;
-    };
-    const trackMat = <T extends THREE.Material>(m: T): T => {
-      materials.push(m);
-      return m;
-    };
-    const trackTex = <T extends THREE.Texture>(t: T): T => {
-      textures.push(t);
-      return t;
-    };
-
-    // === ARCHITECTURAL OFFICE BASE SLAB ===
-    const floorGridTex = trackTex(createFloorGridTexture(maxAnisotropy));
-    const contactShadowTex = trackTex(createContactShadowTexture());
-
-    const floorSlabGeo = trackGeo(
-      new THREE.BoxGeometry(OFFICE_FLOOR_3D.width, 0.36, OFFICE_FLOOR_3D.depth),
+    const kit = createOffice3DAssetKit(
+      isSoftwareGl,
+      maxAnisotropy,
+      geometries,
+      materials,
+      textures,
     );
-    const floorTopMat = trackMat(
+
+    // === POLISHED OBSIDIAN-SLATE REFLECTIVE FLOOR SLAB ===
+    const slateTex = createObsidianSlateFloorTextures(maxAnisotropy);
+    kit.trackTex(slateTex.map);
+    kit.trackTex(slateTex.bumpMap);
+    kit.trackTex(slateTex.roughnessMap);
+    const contactShadowTex = kit.trackTex(createContactShadowTexture());
+
+    const floorSlabGeo = kit.trackGeo(
+      new THREE.BoxGeometry(OFFICE_FLOOR_3D.width, 0.44, OFFICE_FLOOR_3D.depth),
+    );
+    const floorTopMat = kit.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        map: floorGridTex,
-        roughness: 0.72,
-        metalness: 0.16,
+        color: '#dde6f2',
+        map: slateTex.map,
+        bumpMap: slateTex.bumpMap,
+        bumpScale: 0.022,
+        roughnessMap: slateTex.roughnessMap,
+        roughness: 0.30,
+        metalness: 0.26,
+        envMapIntensity: 0.55,
       }),
     );
-    const floorSideMat = trackMat(
+    const floorSideMat = kit.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#111827',
-        roughness: 0.65,
-        metalness: 0.35,
+        color: '#0b111e',
+        roughness: 0.45,
+        metalness: 0.55,
       }),
     );
     const floorMesh = new THREE.Mesh(floorSlabGeo, [
@@ -569,78 +443,83 @@ export function VirtualOffice3D({
       floorSideMat,
       floorSideMat,
     ]);
-    floorMesh.position.set(0, -0.18, 0.2);
+    floorMesh.position.set(0, -0.22, 0.2);
     floorMesh.receiveShadow = !isSoftwareGl;
     scene.add(floorMesh);
 
-    // Low architectural back-wall along North perimeter (open cutaway front for isometric clarity)
-    const wallMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#121c30',
-        roughness: 0.78,
-        metalness: 0.2,
-      }),
+    // Subtle outer architectural plinth trim with soft ambient perimeter glow
+    const plinthLip = new THREE.Mesh(
+      kit.trackGeo(new THREE.BoxGeometry(OFFICE_FLOOR_3D.width + 0.5, 0.14, OFFICE_FLOOR_3D.depth + 0.5)),
+      kit.gunmetalMat,
     );
-    const wallTrimMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#334155',
-        roughness: 0.32,
-        metalness: 0.76,
-      }),
-    );
+    plinthLip.position.set(0, -0.37, 0.2);
+    scene.add(plinthLip);
 
+    // Architectural North Back-Wall + Recessed Cove Lighting
+    const wallMat = kit.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#0e1626',
+        roughness: 0.65,
+        metalness: 0.32,
+      }),
+    );
     const northWall = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(OFFICE_FLOOR_3D.width, 2.25, 0.28)),
+      kit.trackGeo(new THREE.BoxGeometry(OFFICE_FLOOR_3D.width, 2.5, 0.3)),
       wallMat,
     );
-    northWall.position.set(0, 1.12, -OFFICE_FLOOR_3D.depth / 2 + 0.34);
+    northWall.position.set(0, 1.25, -OFFICE_FLOOR_3D.depth / 2 + 0.35);
     northWall.receiveShadow = !isSoftwareGl;
     scene.add(northWall);
 
     const northWallCap = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(OFFICE_FLOOR_3D.width, 0.08, 0.34)),
-      wallTrimMat,
+      kit.trackGeo(new THREE.BoxGeometry(OFFICE_FLOOR_3D.width, 0.09, 0.36)),
+      kit.gunmetalMat,
     );
-    northWallCap.position.set(0, 2.26, -OFFICE_FLOOR_3D.depth / 2 + 0.34);
+    northWallCap.position.set(0, 2.52, -OFFICE_FLOOR_3D.depth / 2 + 0.35);
     scene.add(northWallCap);
 
-    // Subtle North Wall ambient LED cove strip
-    const northCove = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(OFFICE_FLOOR_3D.width - 0.6, 0.045, 0.05)),
-      trackMat(
-        new THREE.MeshStandardMaterial({
-          color: '#38bdf8',
-          emissive: '#0284c7',
-          emissiveIntensity: 0.7,
-          roughness: 0.25,
-          metalness: 0.3,
-        }),
-      ),
-    );
-    northCove.position.set(0, 2.12, -OFFICE_FLOOR_3D.depth / 2 + 0.5);
-    scene.add(northCove);
+    // Color-coded cove strips along North Wing wall (Ice Blue | Crimson | Electric Cyan)
+    const addWallCove = (cx: number, width: number, hex: string) => {
+      const cove = new THREE.Mesh(
+        kit.trackGeo(new THREE.BoxGeometry(width, 0.048, 0.05)),
+        kit.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: hex,
+            emissive: hex,
+            emissiveIntensity: 1.4,
+            roughness: 0.2,
+            metalness: 0.2,
+          }),
+        ),
+      );
+      cove.position.set(cx, 2.34, -OFFICE_FLOOR_3D.depth / 2 + 0.52);
+      scene.add(cove);
+    };
+    addWallCove(-10.5, 9.0, '#38BDF8');
+    addWallCove(0, 9.2, '#F43F5E');
+    addWallCove(10.5, 9.0, '#06B6D4');
 
-    // === GLASS PARTITION WALLS SEPARATING DEPARTMENTAL ZONES ===
-    // Software-WebGL-safe translucent glass panels with slim brushed metallic mullions
-    const glassMat = trackMat(
+    // === DARK-TINTED FROSTED GLASS PARTITIONS WITH BRUSHED GUNMETAL FRAMES ===
+    const frostedGlassMat = kit.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#7dd3fc',
-        emissive: '#0c4a6e',
-        emissiveIntensity: 0.16,
+        color: '#1e3a5f',
+        emissive: '#0c2740',
+        emissiveIntensity: 0.18,
         transparent: true,
-        opacity: 0.14,
-        roughness: 0.12,
-        metalness: 0.3,
+        opacity: 0.24,
+        roughness: 0.22,
+        metalness: 0.42,
         depthWrite: false,
         side: THREE.DoubleSide,
       }),
     );
 
-    const addGlassPartition = (
+    const addFrostedGlassPartition = (
       x: number,
       z: number,
       length: number,
       rotY: number,
+      accentHex: string,
       height = 1.95,
     ) => {
       const part = new THREE.Group();
@@ -648,84 +527,124 @@ export function VirtualOffice3D({
       part.rotation.y = rotY;
 
       const pane = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(length, height, 0.04)),
-        glassMat,
+        kit.trackGeo(new THREE.BoxGeometry(length, height, 0.042)),
+        frostedGlassMat,
       );
-      pane.position.y = height / 2 + 0.06;
+      pane.position.y = height / 2 + 0.08;
 
       const bottomRail = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(length + 0.06, 0.08, 0.09)),
-        wallTrimMat,
+        kit.trackGeo(new THREE.BoxGeometry(length + 0.08, 0.1, 0.11)),
+        kit.gunmetalMat,
       );
-      bottomRail.position.y = 0.04;
+      bottomRail.position.y = 0.05;
 
       const topRail = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(length + 0.06, 0.06, 0.08)),
-        wallTrimMat,
+        kit.trackGeo(new THREE.BoxGeometry(length + 0.08, 0.065, 0.095)),
+        kit.gunmetalMat,
       );
-      topRail.position.y = height + 0.07;
+      topRail.position.y = height + 0.09;
 
-      const postGeo = trackGeo(new THREE.BoxGeometry(0.07, height + 0.08, 0.09));
-      const postL = new THREE.Mesh(postGeo, wallTrimMat);
-      postL.position.set(-length / 2, height / 2 + 0.04, 0);
-      const postR = new THREE.Mesh(postGeo, wallTrimMat);
-      postR.position.set(length / 2, height / 2 + 0.04, 0);
+      const ledBaseStrip = new THREE.Mesh(
+        kit.trackGeo(new THREE.BoxGeometry(length - 0.12, 0.025, 0.12)),
+        kit.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: accentHex,
+            emissive: accentHex,
+            emissiveIntensity: 1.25,
+            roughness: 0.22,
+            metalness: 0.2,
+          }),
+        ),
+      );
+      ledBaseStrip.position.y = 0.022;
 
-      part.add(pane, bottomRail, topRail, postL, postR);
+      const postGeo = kit.trackGeo(new THREE.BoxGeometry(0.085, height + 0.12, 0.11));
+      const postL = new THREE.Mesh(postGeo, kit.gunmetalMat);
+      postL.position.set(-length / 2, height / 2 + 0.06, 0);
+      const postR = new THREE.Mesh(postGeo, kit.gunmetalMat);
+      postR.position.set(length / 2, height / 2 + 0.06, 0);
+      const postMid = new THREE.Mesh(
+        kit.trackGeo(new THREE.BoxGeometry(0.05, height + 0.06, 0.08)),
+        kit.gunmetalMat,
+      );
+      postMid.position.set(0, height / 2 + 0.06, 0);
+
+      part.add(pane, bottomRail, topRail, ledBaseStrip, postL, postR, postMid);
       scene.add(part);
     };
 
     // North Wing dividers: Executive | SOC | Engineering
-    addGlassPartition(-5.3, -7.8, 5.2, Math.PI / 2, 1.95);
-    addGlassPartition(5.3, -7.8, 5.2, Math.PI / 2, 1.95);
-    // Partial wing dividers separating Sales & R&D from North Wing
-    addGlassPartition(-11.2, -4.65, 6.2, 0, 1.6);
-    addGlassPartition(11.2, -4.65, 6.2, 0, 1.6);
+    addFrostedGlassPartition(-5.3, -7.8, 5.4, Math.PI / 2, '#38BDF8', 2.0);
+    addFrostedGlassPartition(5.3, -7.8, 5.4, Math.PI / 2, '#06B6D4', 2.0);
+    // Wing dividers separating Sales (West) & R&D (East) from North Wing
+    addFrostedGlassPartition(-10.8, -4.65, 7.2, 0, '#10B981', 1.55);
+    addFrostedGlassPartition(10.8, -4.65, 7.2, 0, '#F59E0B', 1.55);
+    // Low architectural frosted glass framing South Ops Wing
+    addFrostedGlassPartition(-11.45, 8.4, 4.6, Math.PI / 2, '#A855F7', 1.35);
+    addFrostedGlassPartition(11.45, 8.4, 4.6, Math.PI / 2, '#A855F7', 1.35);
 
-    // === 6 DEPARTMENTAL ZONE FLOOR PADS, GLOWING BORDERS & FLOATING SIGNS ===
+    // === 6 COLOR-CODED ZONE PADS, GLOWING LED FLOOR BORDERS & GLASSMORPHIC PILLS ===
+    const zoneCountById = new Map(OFFICE_ZONES.map((z) => [z.id, z.agentIds.length]));
+    const zoneSigns: THREE.Sprite[] = [];
+
+    const zonePillLabels: Record<OfficeZoneId, string> = {
+      executive: 'EXECUTIVE SUITE',
+      cybersecurity: 'CYBERSECURITY SOC',
+      engineering: 'ENGINEERING & QA LAB',
+      sales_growth: 'SALES & GROWTH',
+      ops_admin: 'OPS · HR · FINANCE · LEGAL',
+      rnd_data: 'R&D · PRODUCT · DATA',
+    };
+
     for (const zDef of OFFICE_ZONES_3D) {
       const zoneGroup = new THREE.Group();
-      const padGeo = trackGeo(new THREE.BoxGeometry(zDef.width, 0.04, zDef.depth));
-      const padMat = trackMat(
-        new THREE.MeshStandardMaterial({
-          color: '#101a2e',
-          roughness: 0.82,
-          metalness: 0.12,
-        }),
+
+      // Subtle translucent dark matte zone tint so beveled obsidian-slate floor tiles stay visible without white-out glare
+      const pad = new THREE.Mesh(
+        kit.trackGeo(new THREE.PlaneGeometry(zDef.width - 0.14, zDef.depth - 0.14)),
+        kit.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: '#070d19',
+            emissive: zDef.accentHex,
+            emissiveIntensity: 0.05,
+            transparent: true,
+            opacity: 0.32,
+            roughness: 0.88,
+            metalness: 0.04,
+            envMapIntensity: 0.12,
+            depthWrite: false,
+          }),
+        ),
       );
-      const pad = new THREE.Mesh(padGeo, padMat);
-      pad.position.set(zDef.cx, 0.02, zDef.cz);
-      pad.receiveShadow = !isSoftwareGl;
+      pad.rotation.x = -Math.PI / 2;
+      pad.position.set(zDef.cx, 0.012, zDef.cz);
       zoneGroup.add(pad);
 
-      // Glowing 4-sided architectural perimeter border strips
-      const borderMat = trackMat(
-        new THREE.MeshStandardMaterial({
-          color: zDef.accentHex,
-          emissive: zDef.accentHex,
-          emissiveIntensity: 0.58,
-          roughness: 0.28,
-          metalness: 0.4,
-        }),
-      );
-      const hBarGeo = trackGeo(new THREE.BoxGeometry(zDef.width, 0.052, 0.08));
-      const vBarGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.052, zDef.depth));
+      // Glowing 4-sided LED floor borders
+      const borderMat = kit.zoneAccentMats.get(zDef.id) ?? kit.gunmetalMat;
+      const hBarGeo = kit.trackGeo(new THREE.BoxGeometry(zDef.width, 0.044, 0.08));
+      const vBarGeo = kit.trackGeo(new THREE.BoxGeometry(0.08, 0.044, zDef.depth));
 
       const topBar = new THREE.Mesh(hBarGeo, borderMat);
-      topBar.position.set(zDef.cx, 0.03, zDef.cz - zDef.depth / 2 + 0.04);
+      topBar.position.set(zDef.cx, 0.028, zDef.cz - zDef.depth / 2 + 0.04);
       const botBar = new THREE.Mesh(hBarGeo, borderMat);
-      botBar.position.set(zDef.cx, 0.03, zDef.cz + zDef.depth / 2 - 0.04);
+      botBar.position.set(zDef.cx, 0.028, zDef.cz + zDef.depth / 2 - 0.04);
       const leftBar = new THREE.Mesh(vBarGeo, borderMat);
-      leftBar.position.set(zDef.cx - zDef.width / 2 + 0.04, 0.03, zDef.cz);
+      leftBar.position.set(zDef.cx - zDef.width / 2 + 0.04, 0.028, zDef.cz);
       const rightBar = new THREE.Mesh(vBarGeo, borderMat);
-      rightBar.position.set(zDef.cx + zDef.width / 2 - 0.04, 0.03, zDef.cz);
+      rightBar.position.set(zDef.cx + zDef.width / 2 - 0.04, 0.028, zDef.cz);
       zoneGroup.add(topBar, botBar, leftBar, rightBar);
 
-      // Floating Zone Signboard
-      const signTex = trackTex(
-        createZoneSignTexture(zDef.name, zDef.accentHex, maxAnisotropy),
+      // Clean non-overlapping glassmorphic Department Pill positioned cleanly above back edge
+      const signTex = kit.trackTex(
+        createZonePillTexture(
+          zonePillLabels[zDef.id] ?? zDef.name,
+          zoneCountById.get(zDef.id) ?? 0,
+          zDef.accentHex,
+          maxAnisotropy,
+        ),
       );
-      const signMat = trackMat(
+      const signMat = kit.trackMat(
         new THREE.SpriteMaterial({
           map: signTex,
           transparent: true,
@@ -733,445 +652,64 @@ export function VirtualOffice3D({
         }),
       );
       const signSprite = new THREE.Sprite(signMat);
-      signSprite.position.set(zDef.cx, 2.7, zDef.cz - zDef.depth / 2 + 0.35);
-      signSprite.scale.set(4.1, 0.72, 1);
+      const signY = zDef.id === 'ops_admin' ? 2.65 : 3.05;
+      const signZ =
+        zDef.id === 'ops_admin'
+          ? zDef.cz + zDef.depth / 2 - 0.18
+          : zDef.cz - zDef.depth / 2 + 0.25;
+      signSprite.position.set(zDef.cx, signY, signZ);
+      signSprite.scale.set(4.75, 0.72, 1);
       zoneGroup.add(signSprite);
+      zoneSigns.push(signSprite);
 
       scene.add(zoneGroup);
     }
 
-    // === CENTRAL EXECUTIVE ROUND SCRUM TABLE (10 ERGONOMIC CHAIRS + HOLOGRAPHIC CORE) ===
-    const scrumGroup = new THREE.Group();
-    scrumGroup.position.set(SCRUM_TABLE_3D.cx, 0, SCRUM_TABLE_3D.cz);
+    // === CENTRAL HOLOGRAPHIC WAR-ROOM TABLE ===
+    const warRoom = createHolographicWarRoom(kit);
+    scene.add(warRoom.group);
 
-    const rugMesh = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(SCRUM_TABLE_3D.rugRadius, SCRUM_TABLE_3D.rugRadius, 0.03, 36)),
-      trackMat(
-        new THREE.MeshStandardMaterial({
-          color: '#132038',
-          roughness: 0.9,
-          metalness: 0.06,
-        }),
-      ),
-    );
-    rugMesh.position.y = 0.025;
-    rugMesh.receiveShadow = !isSoftwareGl;
-    scrumGroup.add(rugMesh);
+    // === CYBERSECURITY SOC SERVER CABINETS ===
+    const socRacks = createSocServerRacks(kit);
+    scene.add(socRacks.group);
 
-    const rugRim = new THREE.Mesh(
-      trackGeo(new THREE.RingGeometry(SCRUM_TABLE_3D.rugRadius - 0.1, SCRUM_TABLE_3D.rugRadius, 44)),
-      trackMat(
-        new THREE.MeshStandardMaterial({
-          color: '#38bdf8',
-          emissive: '#38bdf8',
-          emissiveIntensity: 0.45,
-          roughness: 0.35,
-          metalness: 0.3,
-          side: THREE.DoubleSide,
-        }),
-      ),
-    );
-    rugRim.rotation.x = -Math.PI / 2;
-    rugRim.position.y = 0.046;
-    scrumGroup.add(rugRim);
-
-    const pedestalMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#334155',
-        roughness: 0.28,
-        metalness: 0.82,
-      }),
-    );
-    const pedBase = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.95, 1.12, 0.1, 24)),
-      pedestalMat,
-    );
-    pedBase.position.y = 0.08;
-    scrumGroup.add(pedBase);
-
-    const pedCol = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.32, 0.42, 0.72, 18)),
-      pedestalMat,
-    );
-    pedCol.position.y = 0.45;
-    scrumGroup.add(pedCol);
-
-    const tableTop = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(SCRUM_TABLE_3D.tableRadius, SCRUM_TABLE_3D.tableRadius * 0.96, 0.12, 36)),
-      trackMat(
-        new THREE.MeshStandardMaterial({
-          color: '#1a2740',
-          roughness: 0.38,
-          metalness: 0.28,
-        }),
-      ),
-    );
-    tableTop.position.y = 0.84;
-    tableTop.castShadow = !isSoftwareGl;
-    tableTop.receiveShadow = !isSoftwareGl;
-    scrumGroup.add(tableTop);
-
-    const tableRing = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(SCRUM_TABLE_3D.tableRadius, 0.038, 10, 44)),
-      trackMat(
-        new THREE.MeshStandardMaterial({
-          color: '#38bdf8',
-          emissive: '#0284c7',
-          emissiveIntensity: 0.55,
-          roughness: 0.22,
-          metalness: 0.75,
-        }),
-      ),
-    );
-    tableRing.rotation.x = Math.PI / 2;
-    tableRing.position.y = 0.86;
-    scrumGroup.add(tableRing);
-
-    const holoCenterMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#22d3ee',
-        emissive: '#06b6d4',
-        emissiveIntensity: 0.78,
-        roughness: 0.18,
-        metalness: 0.45,
-      }),
-    );
-    const holoCore = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.54, 0.62, 0.04, 24)),
-      holoCenterMat,
-    );
-    holoCore.position.y = 0.92;
-    scrumGroup.add(holoCore);
-
-    // Floating holographic projection ring above center table
-    const holoFloatMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: '#38bdf8',
-        transparent: true,
-        opacity: 0.42,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    const holoFloatRing = new THREE.Mesh(
-      trackGeo(new THREE.RingGeometry(0.78, 0.92, 32)),
-      holoFloatMat,
-    );
-    holoFloatRing.rotation.x = -Math.PI / 2;
-    holoFloatRing.position.y = 1.08;
-    scrumGroup.add(holoFloatRing);
-
-    // 10 Surrounding Ergonomic Conference Chairs around the Round Table
-    const confBaseGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.22, 0.4, 8));
-    const confSeatGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.07, 0.4));
-    const confBackGeo = trackGeo(new THREE.BoxGeometry(0.4, 0.44, 0.07));
-    const confChairMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#1e293b',
-        roughness: 0.72,
-        metalness: 0.16,
-      }),
-    );
-    for (let i = 0; i < 10; i += 1) {
-      const ang = (i / 10) * Math.PI * 2 - Math.PI / 2;
-      const sx = Math.cos(ang) * (SCRUM_TABLE_3D.tableRadius + 0.62);
-      const sz = Math.sin(ang) * (SCRUM_TABLE_3D.tableRadius + 0.62);
-      const chairGrp = new THREE.Group();
-      chairGrp.position.set(sx, 0, sz);
-      // Face toward table center (0, 0)
-      chairGrp.rotation.y = Math.atan2(-sx, -sz);
-
-      const cBase = new THREE.Mesh(confBaseGeo, pedestalMat);
-      cBase.position.y = 0.22;
-      const cSeat = new THREE.Mesh(confSeatGeo, confChairMat);
-      cSeat.position.y = 0.45;
-      const cBack = new THREE.Mesh(confBackGeo, confChairMat);
-      cBack.position.set(0, 0.7, -0.18);
-      cBack.rotation.x = -0.12;
-      chairGrp.add(cBase, cSeat, cBack);
-      scrumGroup.add(chairGrp);
-    }
-    scene.add(scrumGroup);
-
-    // === CYBERSECURITY SOC ANIMATED BLINKING SERVER RACKS ===
-    const socRackGroup = new THREE.Group();
-    socRackGroup.position.set(0, 0, -10.55);
-    const rackBodyMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#0d1526',
-        roughness: 0.34,
-        metalness: 0.8,
-      }),
-    );
-    const rackBodyGeo = trackGeo(new THREE.BoxGeometry(0.96, 2.38, 0.74));
-    const rackCapGeo = trackGeo(new THREE.BoxGeometry(1.02, 0.08, 0.8));
-    const rackLedGeo = trackGeo(new THREE.BoxGeometry(0.68, 0.052, 0.04));
-    const rackDotGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.052, 0.05));
-
-    const socBlinkLeds: BlinkingLed3D[] = [];
-    const ledPalette = ['#22d3ee', '#34d399', '#fb7185', '#f59e0b'];
-
-    [-1.45, 0, 1.45].forEach((rx, rIdx) => {
-      const rack = new THREE.Group();
-      rack.position.set(rx, 0, 0);
-      const body = new THREE.Mesh(rackBodyGeo, rackBodyMat);
-      body.position.y = 1.19;
-      body.castShadow = !isSoftwareGl;
-      const cap = new THREE.Mesh(rackCapGeo, wallTrimMat);
-      cap.position.y = 2.41;
-      rack.add(body, cap);
-
-      for (let u = 0; u < 5; u += 1) {
-        const hex =
-          u === 4
-            ? '#fb7185'
-            : u === 2 && rIdx === 1
-              ? '#f59e0b'
-              : ledPalette[(rIdx + u) % 2];
-        const ledMat = trackMat(
-          new THREE.MeshStandardMaterial({
-            color: hex,
-            emissive: hex,
-            emissiveIntensity: 0.95,
-            roughness: 0.2,
-            metalness: 0.1,
-          }),
-        );
-        const ledBar = new THREE.Mesh(rackLedGeo, ledMat);
-        ledBar.position.set(-0.04, 0.48 + u * 0.38, 0.375);
-        rack.add(ledBar);
-
-        const statusDot = new THREE.Mesh(rackDotGeo, ledMat);
-        statusDot.position.set(0.37, 0.48 + u * 0.38, 0.378);
-        rack.add(statusDot);
-
-        socBlinkLeds.push({
-          material: ledMat,
-          baseIntensity: u === 4 ? 1.1 : 0.85,
-          speed: 2.2 + ((rIdx * 5 + u) % 4) * 1.15,
-          phase: rIdx * 1.7 + u * 0.9,
-        });
-      }
-      socRackGroup.add(rack);
-    });
-    scene.add(socRackGroup);
-
-    // === EXECUTIVE LOUNGE SOFA + COFFEE TABLE + AMBIENT LAMP + POTTED PLANTS ===
-    const loungeGroup = new THREE.Group();
-    loungeGroup.position.set(-14.2, 0, 8.6);
-    const sofaMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#1e293b',
-        roughness: 0.88,
-        metalness: 0.05,
-      }),
-    );
-    const cushionMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#28364f',
-        roughness: 0.85,
-        metalness: 0.04,
-      }),
-    );
-    const sofaBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.1, 0.42, 1.05)), sofaMat);
-    sofaBase.position.set(0, 0.25, -0.5);
-    const sofaBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.1, 0.78, 0.24)), sofaMat);
-    sofaBack.position.set(0, 0.62, -0.92);
-    const sofaSide = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 0.42, 1.65)), sofaMat);
-    sofaSide.position.set(-1.1, 0.25, 0.78);
-    const sofaCush1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.92, 0.16, 0.74)), cushionMat);
-    sofaCush1.position.set(-0.95, 0.5, -0.44);
-    const sofaCush2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.92, 0.16, 0.74)), cushionMat);
-    sofaCush2.position.set(0.05, 0.5, -0.44);
-    const sofaCush3 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.92, 0.16, 0.74)), cushionMat);
-    sofaCush3.position.set(1.05, 0.5, -0.44);
-
-    const coffeeTop = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(1.45, 0.08, 0.82)),
-      trackMat(
-        new THREE.MeshStandardMaterial({
-          color: '#334155',
-          roughness: 0.25,
-          metalness: 0.5,
-        }),
-      ),
-    );
-    coffeeTop.position.set(0.45, 0.42, 0.92);
-    const coffeeLeg = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.9, 0.36, 0.45)),
-      pedestalMat,
-    );
-    coffeeLeg.position.set(0.45, 0.2, 0.92);
-
-    // Warm modern lounge floor lamp
-    const lampPole = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.03, 0.04, 1.72, 8)),
-      pedestalMat,
-    );
-    lampPole.position.set(1.72, 0.86, -0.78);
-    const lampShade = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.18, 0.26, 0.32, 14)),
-      trackMat(
-        new THREE.MeshStandardMaterial({
-          color: '#fde68a',
-          emissive: '#f59e0b',
-          emissiveIntensity: 0.85,
-          roughness: 0.35,
-          metalness: 0.1,
-        }),
-      ),
-    );
-    lampShade.position.set(1.72, 1.72, -0.78);
-
-    loungeGroup.add(
-      sofaBase,
-      sofaBack,
-      sofaSide,
-      sofaCush1,
-      sofaCush2,
-      sofaCush3,
-      coffeeTop,
-      coffeeLeg,
-      lampPole,
-      lampShade,
-    );
-    scene.add(loungeGroup);
-
-    // Potted Low-Poly Office Plants
-    const potMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.7, metalness: 0.2 }),
-    );
-    const stemMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#4d3b2c', roughness: 0.9, metalness: 0.0 }),
-    );
-    const leafMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.72, metalness: 0.05 }),
-    );
-    const potGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.24, 0.48, 10));
-    const stemGeo = trackGeo(new THREE.CylinderGeometry(0.05, 0.07, 0.75, 6));
-    const leafGeo = trackGeo(new THREE.DodecahedronGeometry(0.36, 0));
-
-    [
-      [-15.6, -10.2],
-      [15.6, -10.2],
-      [14.8, 9.2],
-      [-15.9, 7.1],
-    ].forEach(([px, pz]) => {
-      const plant = new THREE.Group();
-      plant.position.set(px, 0, pz);
-      const pot = new THREE.Mesh(potGeo, potMat);
-      pot.position.y = 0.24;
-      const stem = new THREE.Mesh(stemGeo, stemMat);
-      stem.position.y = 0.76;
-      const crown1 = new THREE.Mesh(leafGeo, leafMat);
-      crown1.position.set(0, 1.24, 0);
-      const crown2 = new THREE.Mesh(leafGeo, leafMat);
-      crown2.scale.set(0.75, 0.75, 0.75);
-      crown2.position.set(0.22, 1.05, 0.14);
-      const crown3 = new THREE.Mesh(leafGeo, leafMat);
-      crown3.scale.set(0.7, 0.7, 0.7);
-      crown3.position.set(-0.2, 1.08, -0.15);
-      plant.add(pot, stem, crown1, crown2, crown3);
-      scene.add(plant);
+    // === MINIMALIST CONCRETE PLANTERS FRAMING WAR ROOM & CORNERS ===
+    const planterCoords: [number, number, number][] = [
+      [-4.65, -3.55, 0.92],
+      [4.65, -3.55, 0.92],
+      [-4.65, 4.35, 0.92],
+      [4.65, 4.35, 0.92],
+      [-15.7, -10.3, 1.1],
+      [15.7, -10.3, 1.1],
+      [-15.6, 10.2, 1.05],
+      [15.6, 10.2, 1.05],
+    ];
+    planterCoords.forEach(([px, pz, sc]) => {
+      const planter = createConcretePlanter(kit, sc);
+      planter.position.set(px, 0, pz);
+      scene.add(planter);
     });
 
-    // === SHARED DETAILED WORKSTATION & AVATAR GEOMETRIES (High Mobile FPS) ===
-    const deskTopGeo = trackGeo(new THREE.BoxGeometry(1.44, 0.08, 0.76));
-    const deskLegGeo = trackGeo(new THREE.BoxGeometry(0.06, 0.68, 0.06));
-    // Dual angled monitor rig
-    const monitorStandGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.22, 0.08));
-    const monitorBarGeo = trackGeo(new THREE.BoxGeometry(0.68, 0.04, 0.04));
-    const dualMonitorFrameGeo = trackGeo(new THREE.BoxGeometry(0.54, 0.34, 0.045));
-    const dualMonitorScreenGeo = trackGeo(new THREE.PlaneGeometry(0.48, 0.28));
-    // Keyboard pad + mouse pad + desk lamp
-    const deskMatGeo = trackGeo(new THREE.BoxGeometry(0.72, 0.014, 0.24));
-    const keyboardGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.028, 0.14));
-    const mouseGeo = trackGeo(new THREE.BoxGeometry(0.07, 0.025, 0.1));
-    const deskLampBaseGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.07, 0.03, 10));
-    const deskLampArmGeo = trackGeo(new THREE.BoxGeometry(0.025, 0.28, 0.025));
-    const deskLampHeadGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.03, 0.05));
-    const deskAccentGeo = trackGeo(new THREE.BoxGeometry(1.42, 0.032, 0.045));
+    // Shared actor floor shadows, status halos, pulse rings & raycast proxies
+    const haloGeo = kit.trackGeo(new THREE.RingGeometry(0.42, 0.54, 28));
+    const pulseRingGeo = kit.trackGeo(new THREE.RingGeometry(0.56, 0.66, 28));
+    const contactGeo = kit.trackGeo(new THREE.CircleGeometry(0.5, 22));
+    const hitProxyGeo = kit.trackGeo(new THREE.CylinderGeometry(0.62, 0.62, 2.35, 10));
 
-    // Ergonomic office chair
-    const chairSeatGeo = trackGeo(new THREE.BoxGeometry(0.46, 0.08, 0.44));
-    const chairBackGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.48, 0.07));
-    const chairHeadrestGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.12, 0.06));
-    const chairBaseGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.22, 0.4, 8));
-
-    const deskTopMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#1b263b', roughness: 0.52, metalness: 0.22 }),
-    );
-    const deskPadMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#0b1220', roughness: 0.88, metalness: 0.05 }),
-    );
-    const monitorFrameMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#090d16', roughness: 0.34, metalness: 0.62 }),
-    );
-    const chairMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#162033', roughness: 0.78, metalness: 0.14 }),
-    );
-    const deskLampBulbMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#e0f2fe',
-        emissive: '#7dd3fc',
-        emissiveIntensity: 0.8,
-        roughness: 0.2,
-        metalness: 0.1,
-      }),
-    );
-
-    // Avatar parts (grounded at y = 0, with animated shoulder-pivoted arms!)
-    const legGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.46, 0.15));
-    const torsoGeo = trackGeo(new THREE.BoxGeometry(0.44, 0.54, 0.26));
-    const armGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.4, 0.12));
-    const handGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.09, 0.1));
-    const collarGeo = trackGeo(new THREE.BoxGeometry(0.22, 0.1, 0.28));
-    const headGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.34, 0.34));
-    const visorGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.1, 0.06));
-    const haloGeo = trackGeo(new THREE.RingGeometry(0.44, 0.57, 24));
-    const contactGeo = trackGeo(new THREE.CircleGeometry(0.48, 20));
-    const hitProxyGeo = trackGeo(new THREE.CylinderGeometry(0.6, 0.6, 2.35, 10));
-
-    const legMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.8, metalness: 0.1 }),
-    );
-    const headMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.48, metalness: 0.25 }),
-    );
-    const handMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.6, metalness: 0.1 }),
-    );
-    const contactMat = trackMat(
+    const contactMat = kit.trackMat(
       new THREE.MeshBasicMaterial({
         map: contactShadowTex,
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.68,
         depthWrite: false,
       }),
     );
-    const hitProxyMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }));
+    const hitProxyMat = kit.trackMat(new THREE.MeshBasicMaterial({ visible: false }));
 
-    // Build all 34 Detailed Desks + 34 Animated Agent Avatars
+    // === BUILD ALL 41 CURVED WORKSTATIONS + 41 SCULPTED DROID SPECIALISTS ===
     const deskLayout = buildDesk3DLayout();
     const actors = new Map<string, AgentActor3D>();
     const hitTargets: THREE.Object3D[] = [];
-
-    // Share one accent strip material per zone to reduce draw-state switches
-    const zoneAccentMats = new Map<string, THREE.MeshStandardMaterial>();
-    for (const zDef of OFFICE_ZONES_3D) {
-      zoneAccentMats.set(
-        zDef.id,
-        trackMat(
-          new THREE.MeshStandardMaterial({
-            color: zDef.accentHex,
-            emissive: zDef.accentHex,
-            emissiveIntensity: 0.55,
-            roughness: 0.28,
-            metalness: 0.4,
-          }),
-        ),
-      );
-    }
 
     presencesRef.current.forEach((p, actorIndex) => {
       const zone = getZoneForAgentId(p.agent.id);
@@ -1183,120 +721,27 @@ export function VirtualOffice3D({
         facingYaw: 0,
       };
 
-      // --- Detailed Workstation Desk Group ---
-      const deskGroup = new THREE.Group();
-      deskGroup.position.set(pose.x, 0, pose.z);
-      deskGroup.rotation.y = pose.facingYaw;
-
-      const tabletop = new THREE.Mesh(deskTopGeo, deskTopMat);
-      tabletop.position.set(0, 0.72, 0.34);
-      tabletop.castShadow = !isSoftwareGl;
-      tabletop.receiveShadow = !isSoftwareGl;
-      deskGroup.add(tabletop);
-
-      // 4 metallic legs
-      [
-        [-0.64, 0.02],
-        [0.64, 0.02],
-        [-0.64, 0.66],
-        [0.64, 0.66],
-      ].forEach(([lx, lz]) => {
-        const leg = new THREE.Mesh(deskLegGeo, pedestalMat);
-        leg.position.set(lx, 0.34, lz);
-        deskGroup.add(leg);
-      });
-
-      // Dual Angled Glowing Monitors on Dual-Arm Stand
-      const stand = new THREE.Mesh(monitorStandGeo, pedestalMat);
-      stand.position.set(0, 0.86, 0.52);
-      const crossbar = new THREE.Mesh(monitorBarGeo, pedestalMat);
-      crossbar.position.set(0, 0.96, 0.52);
-
-      const screenMat = trackMat(
+      // Live Procedural Emissive Monitor Screen Material (per workstation so real status modulates brightness)
+      const deptScreenTex = kit.deptScreenTextures.get(zone.id) ?? null;
+      const screenMat = kit.trackMat(
         new THREE.MeshStandardMaterial({
-          color: zone.accentHex,
+          color: 0xffffff,
+          map: deptScreenTex,
           emissive: zone.accentHex,
-          emissiveIntensity: 0.45,
-          roughness: 0.2,
-          metalness: 0.1,
+          emissiveMap: deptScreenTex,
+          emissiveIntensity: 0.95,
+          roughness: 0.16,
+          metalness: 0.12,
         }),
       );
 
-      // Left Monitor (slightly angled inward)
-      const leftMonGrp = new THREE.Group();
-      leftMonGrp.position.set(-0.29, 1.05, 0.48);
-      leftMonGrp.rotation.y = 0.22;
-      const leftFrame = new THREE.Mesh(dualMonitorFrameGeo, monitorFrameMat);
-      const leftScreen = new THREE.Mesh(dualMonitorScreenGeo, screenMat);
-      leftScreen.position.z = -0.025;
-      leftScreen.rotation.y = Math.PI;
-      leftMonGrp.add(leftFrame, leftScreen);
+      // Curved Workstation + Ergonomic Mesh Swivel Chair
+      const workstation = createCurvedWorkstation(kit, zone, screenMat);
+      workstation.group.position.set(pose.x, 0, pose.z);
+      workstation.group.rotation.y = pose.facingYaw;
+      scene.add(workstation.group);
 
-      // Right Monitor (slightly angled inward)
-      const rightMonGrp = new THREE.Group();
-      rightMonGrp.position.set(0.29, 1.05, 0.48);
-      rightMonGrp.rotation.y = -0.22;
-      const rightFrame = new THREE.Mesh(dualMonitorFrameGeo, monitorFrameMat);
-      const rightScreen = new THREE.Mesh(dualMonitorScreenGeo, screenMat);
-      rightScreen.position.z = -0.025;
-      rightScreen.rotation.y = Math.PI;
-      rightMonGrp.add(rightFrame, rightScreen);
-
-      // Keyboard Pad + Keyboard + Mouse
-      const deskPad = new THREE.Mesh(deskMatGeo, deskPadMat);
-      deskPad.position.set(0, 0.768, 0.22);
-      const kb = new THREE.Mesh(keyboardGeo, monitorFrameMat);
-      kb.position.set(-0.06, 0.785, 0.22);
-      const mouse = new THREE.Mesh(mouseGeo, monitorFrameMat);
-      mouse.position.set(0.24, 0.784, 0.22);
-
-      // Miniature Modern Desk Lamp (right corner)
-      const lampBase = new THREE.Mesh(deskLampBaseGeo, pedestalMat);
-      lampBase.position.set(0.58, 0.775, 0.52);
-      const lampArm = new THREE.Mesh(deskLampArmGeo, pedestalMat);
-      lampArm.position.set(0.58, 0.91, 0.5);
-      lampArm.rotation.x = 0.22;
-      const lampHead = new THREE.Mesh(deskLampHeadGeo, deskLampBulbMat);
-      lampHead.position.set(0.55, 1.04, 0.44);
-
-      // Ergonomic Office Chair behind desk
-      const cBase = new THREE.Mesh(chairBaseGeo, pedestalMat);
-      cBase.position.set(0, 0.22, -0.34);
-      const cSeat = new THREE.Mesh(chairSeatGeo, chairMat);
-      cSeat.position.set(0, 0.45, -0.34);
-      const cBack = new THREE.Mesh(chairBackGeo, chairMat);
-      cBack.position.set(0, 0.72, -0.54);
-      cBack.rotation.x = -0.08;
-      const cHeadrest = new THREE.Mesh(chairHeadrestGeo, chairMat);
-      cHeadrest.position.set(0, 1.0, -0.57);
-
-      // Glowing Zone LED Accent Strip along front edge of desk
-      const deskAccent = new THREE.Mesh(
-        deskAccentGeo,
-        zoneAccentMats.get(zone.id) ?? pedestalMat,
-      );
-      deskAccent.position.set(0, 0.73, 0.72);
-
-      deskGroup.add(
-        stand,
-        crossbar,
-        leftMonGrp,
-        rightMonGrp,
-        deskPad,
-        kb,
-        mouse,
-        lampBase,
-        lampArm,
-        lampHead,
-        cBase,
-        cSeat,
-        cBack,
-        cHeadrest,
-        deskAccent,
-      );
-      scene.add(deskGroup);
-
-      // --- Agent Character Group (pivoted at bottom-center y = 0) ---
+      // Sculpted Humanoid-Droid Specialist (grounded bottom-center at y = 0)
       const charRoot = new THREE.Group();
       const seatOffsetX = -Math.sin(pose.facingYaw) * 0.28;
       const seatOffsetZ = -Math.cos(pose.facingYaw) * 0.28;
@@ -1305,105 +750,51 @@ export function VirtualOffice3D({
       charRoot.position.set(homeX, 0, homeZ);
       charRoot.rotation.y = pose.facingYaw;
 
-      const bodyGroup = new THREE.Group();
+      const droid = createSculptedDroidAvatar(kit, zone);
+      charRoot.add(droid.bodyGroup);
 
-      const leftLeg = new THREE.Mesh(legGeo, legMat);
-      leftLeg.position.set(-0.11, 0.23, 0);
-      const rightLeg = new THREE.Mesh(legGeo, legMat);
-      rightLeg.position.set(0.11, 0.23, 0);
-
-      const jacketMat = trackMat(
-        new THREE.MeshStandardMaterial({
-          color: zone.jacketHex,
-          roughness: 0.62,
-          metalness: 0.16,
-        }),
-      );
-      const torso = new THREE.Mesh(torsoGeo, jacketMat);
-      torso.position.set(0, 0.73, 0);
-      torso.castShadow = !isSoftwareGl;
-
-      // Shoulder-pivoted Left & Right Arms (for typing, walking stride, and alert wave!)
-      const leftArmPivot = new THREE.Group();
-      leftArmPivot.position.set(-0.28, 0.94, 0);
-      const leftArmMesh = new THREE.Mesh(armGeo, jacketMat);
-      leftArmMesh.position.set(0, -0.18, 0);
-      const leftHandMesh = new THREE.Mesh(handGeo, handMat);
-      leftHandMesh.position.set(0, -0.39, 0.02);
-      leftArmPivot.add(leftArmMesh, leftHandMesh);
-
-      const rightArmPivot = new THREE.Group();
-      rightArmPivot.position.set(0.28, 0.94, 0);
-      const rightArmMesh = new THREE.Mesh(armGeo, jacketMat);
-      rightArmMesh.position.set(0, -0.18, 0);
-      const rightHandMesh = new THREE.Mesh(handGeo, handMat);
-      rightHandMesh.position.set(0, -0.39, 0.02);
-      rightArmPivot.add(rightArmMesh, rightHandMesh);
-
-      const collarMat = trackMat(
-        new THREE.MeshStandardMaterial({
-          color: zone.accentHex,
-          roughness: 0.35,
-          metalness: 0.45,
-        }),
-      );
-      const collar = new THREE.Mesh(collarGeo, collarMat);
-      collar.position.set(0, 0.99, 0.01);
-
-      const head = new THREE.Mesh(headGeo, headMat);
-      head.position.set(0, 1.22, 0);
-      head.castShadow = !isSoftwareGl;
-
-      const visorMat = trackMat(
-        new THREE.MeshStandardMaterial({
-          color: zone.visorHex,
-          emissive: zone.visorHex,
-          emissiveIntensity: 0.8,
-          roughness: 0.18,
-          metalness: 0.2,
-        }),
-      );
-      const visor = new THREE.Mesh(visorGeo, visorMat);
-      visor.position.set(0, 1.24, 0.16);
-
-      bodyGroup.add(
-        leftLeg,
-        rightLeg,
-        torso,
-        leftArmPivot,
-        rightArmPivot,
-        collar,
-        head,
-        visor,
-      );
-      charRoot.add(bodyGroup);
-
-      // Contact shadow disc
+      // Grounding Contact Shadow
       const shadowDisc = new THREE.Mesh(contactGeo, contactMat);
       shadowDisc.rotation.x = -Math.PI / 2;
-      shadowDisc.position.y = 0.048;
+      shadowDisc.position.y = 0.044;
       charRoot.add(shadowDisc);
 
-      // Status Halo ring at feet
+      // Base Status Halo Ring
       const haloColor = statusHexForState(p.visualState);
-      const haloMat = trackMat(
+      const haloMat = kit.trackMat(
         new THREE.MeshBasicMaterial({
           color: haloColor,
           transparent: true,
-          opacity: 0.82,
+          opacity: 0.72,
           side: THREE.DoubleSide,
           depthWrite: false,
         }),
       );
       const haloMesh = new THREE.Mesh(haloGeo, haloMat);
       haloMesh.rotation.x = -Math.PI / 2;
-      haloMesh.position.y = 0.064;
+      haloMesh.position.y = 0.058;
       charRoot.add(haloMesh);
 
-      // Smart Anti-Overlap Label Sprite (starts compact or expanded depending on live state)
+      // Active Pulse Ring (TRUTHFULLY visible ONLY when status is WORKING or AWAITING_APPROVAL)
+      const pulseMat = kit.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: haloColor,
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      const pulseRingMesh = new THREE.Mesh(pulseRingGeo, pulseMat);
+      pulseRingMesh.rotation.x = -Math.PI / 2;
+      pulseRingMesh.position.y = 0.062;
+      pulseRingMesh.visible = false;
+      charRoot.add(pulseRingMesh);
+
+      // Distance-Aware Label Sprite
       const initExpanded =
         p.visualState === 'WORKING' || p.visualState === 'AWAITING_APPROVAL';
-      const badgeTex = trackTex(
+      const badgeTex = kit.trackTex(
         initExpanded
           ? createExpandedBadgeTexture(
               p.shortName,
@@ -1416,7 +807,7 @@ export function VirtualOffice3D({
             )
           : createCompactNameTexture(p.shortName, p.visualState, maxAnisotropy),
       );
-      const badgeMat = trackMat(
+      const badgeMat = kit.trackMat(
         new THREE.SpriteMaterial({
           map: badgeTex,
           transparent: true,
@@ -1424,11 +815,11 @@ export function VirtualOffice3D({
         }),
       );
       const badgeSprite = new THREE.Sprite(badgeMat);
-      const staggerY = (actorIndex % 3) * 0.055;
-      badgeSprite.position.set(0, initExpanded ? 2.12 : 1.78 + staggerY, 0);
+      const staggerY = (actorIndex % 3) * 0.05;
+      badgeSprite.position.set(0, initExpanded ? 2.15 : 1.76 + staggerY, 0);
       badgeSprite.scale.set(
-        initExpanded ? 2.25 : 1.18,
-        initExpanded ? 0.84 : 0.31,
+        initExpanded ? 2.18 : 1.12,
+        initExpanded ? 0.8 : 0.28,
         1,
       );
       charRoot.add(badgeSprite);
@@ -1446,16 +837,21 @@ export function VirtualOffice3D({
       actors.set(p.agent.id, {
         agentId: p.agent.id,
         actorIndex,
+        zoneId: zone.id,
         root: charRoot,
-        bodyGroup,
-        leftLeg,
-        rightLeg,
-        leftArmPivot,
-        rightArmPivot,
-        visorMesh: visor,
+        bodyGroup: droid.bodyGroup,
+        headGroup: droid.headGroup,
+        leftLeg: droid.leftLeg,
+        rightLeg: droid.rightLeg,
+        leftArmPivot: droid.leftArmPivot,
+        rightArmPivot: droid.rightArmPivot,
+        leftForearmPivot: droid.leftForearmPivot,
+        rightForearmPivot: droid.rightForearmPivot,
+        visorMesh: droid.visorMesh,
         haloMesh,
+        pulseRingMesh,
         badgeSprite,
-        monitorScreens: [leftScreen, rightScreen],
+        monitorScreens: workstation.screens,
         hitProxy,
         deskPos: { x: homeX, z: homeZ, yaw: pose.facingYaw },
         currentX: homeX,
@@ -1466,13 +862,14 @@ export function VirtualOffice3D({
         targetYaw: pose.facingYaw,
         visualState: p.visualState,
         inScrum: false,
+        isExpandedBadge: initExpanded,
         badgeKey: initExpanded
           ? `E|${p.shortName}|${p.roleTag}|${p.visualState}|${p.bubbleText}|false|false`
           : `C|${p.shortName}|${p.visualState}`,
       });
     });
 
-    // Sync React state -> 3D Actor targets, halos, dual screens, and anti-overlap labels
+    // === SYNC REACT STATE -> 3D ACTORS (Truthful Status Semantics) ===
     const syncActors = () => {
       const visible = visibleIdsRef.current;
       const selected = selectedIdRef.current;
@@ -1503,51 +900,48 @@ export function VirtualOffice3D({
 
         const isSelected = selected === p.agent.id;
         const isHovered = hovered === p.agent.id;
+        const isActiveWork =
+          p.visualState === 'WORKING' || p.visualState === 'AWAITING_APPROVAL';
 
         const statusHex = isSelected ? '#38BDF8' : statusHexForState(p.visualState);
         const haloMat = actor.haloMesh.material as THREE.MeshBasicMaterial;
         haloMat.color.set(statusHex);
-        haloMat.opacity =
-          isSelected ||
-          isHovered ||
-          p.visualState === 'WORKING' ||
-          p.visualState === 'AWAITING_APPROVAL'
-            ? 0.95
-            : 0.52;
+        haloMat.opacity = isSelected || isHovered || isActiveWork ? 0.92 : 0.4;
 
-        // Dual Monitors share one Material per workstation
+        // Truthful Status != Animation: Active pulse ring ONLY on real active/awaiting agents
+        actor.pulseRingMesh.visible = isActiveWork || isSelected;
+        const pulseMat = actor.pulseRingMesh.material as THREE.MeshBasicMaterial;
+        pulseMat.color.set(statusHex);
+
+        // Emissive Monitor Intensity reflects real agent status
         const screenMat = actor.monitorScreens[0].material as THREE.MeshStandardMaterial;
         const zone = getZoneForAgentId(p.agent.id);
         if (p.visualState === 'WORKING') {
-          screenMat.color.set('#22D3EE');
           screenMat.emissive.set('#22D3EE');
-          screenMat.emissiveIntensity = 1.15;
+          screenMat.emissiveIntensity = 1.45;
         } else if (p.visualState === 'AWAITING_APPROVAL') {
-          screenMat.color.set('#F59E0B');
           screenMat.emissive.set('#F59E0B');
-          screenMat.emissiveIntensity = 1.1;
+          screenMat.emissiveIntensity = 1.4;
         } else if (p.visualState === 'PAUSED' || p.visualState === 'QUARANTINED') {
-          screenMat.color.set('#334155');
           screenMat.emissive.set('#0f172a');
           screenMat.emissiveIntensity = 0.08;
         } else {
-          screenMat.color.set(zone.accentHex);
           screenMat.emissive.set(zone.accentHex);
-          screenMat.emissiveIntensity = 0.44;
+          screenMat.emissiveIntensity = 0.72;
         }
 
-        // Visor glow dim when paused/quarantined
+        // Visor glow reflects real status (bright emissive when active/standby, dimmed when paused/quarantined)
         const visorMat = actor.visorMesh.material as THREE.MeshStandardMaterial;
-        visorMat.emissiveIntensity =
-          p.visualState === 'PAUSED' || p.visualState === 'QUARANTINED' ? 0.12 : 0.82;
+        if (p.visualState === 'PAUSED' || p.visualState === 'QUARANTINED') {
+          visorMat.emissiveIntensity = 0.14;
+        } else if (isActiveWork) {
+          visorMat.emissiveIntensity = 1.65;
+        } else {
+          visorMat.emissiveIntensity = 0.95;
+        }
 
-        // Smart Anti-Overlap Label logic:
-        // Compact Name-only tag for standby/idle; Expanded Name + Role + Live Bubble for active/alert/selected/hovered
-        const shouldExpand =
-          p.visualState === 'WORKING' ||
-          p.visualState === 'AWAITING_APPROVAL' ||
-          isSelected ||
-          isHovered;
+        const shouldExpand = isActiveWork || isSelected || isHovered;
+        actor.isExpandedBadge = shouldExpand;
 
         const nextKey = shouldExpand
           ? `E|${p.shortName}|${p.roleTag}|${p.visualState}|${p.bubbleText}|${actor.inScrum}|${isSelected}`
@@ -1573,11 +967,11 @@ export function VirtualOffice3D({
           spriteMat.needsUpdate = true;
           if (oldMap) oldMap.dispose();
 
-          const staggerY = (actor.actorIndex % 3) * 0.055;
-          actor.badgeSprite.position.set(0, shouldExpand ? 2.14 : 1.78 + staggerY, 0);
+          const staggerY = (actor.actorIndex % 3) * 0.05;
+          actor.badgeSprite.position.set(0, shouldExpand ? 2.18 : 1.76 + staggerY, 0);
           actor.badgeSprite.scale.set(
-            shouldExpand ? 2.25 : 1.18,
-            shouldExpand ? 0.84 : 0.31,
+            shouldExpand ? 2.18 : 1.12,
+            shouldExpand ? 0.8 : 0.28,
             1,
           );
         }
@@ -1587,21 +981,49 @@ export function VirtualOffice3D({
     syncActorsRef.current = syncActors;
     syncActors();
 
-    // Camera preset smooth glide state
+    // === CAMERA GLIDE CONTROLS (Presets, Department Focus, Agent Fly-To & Auto-Tour) ===
     let cameraAnimating = false;
+
+    const flyCameraTo = (
+      pos: [number, number, number],
+      target: [number, number, number],
+    ) => {
+      _camPosTarget.set(pos[0], pos[1], pos[2]);
+      _camLookTarget.set(target[0], target[1], target[2]);
+      cameraAnimating = true;
+    };
+
     triggerPresetRef.current = (preset: CameraPresetId) => {
       const cfg = CAMERA_PRESETS[preset];
-      _camPosTarget.set(...cfg.pos);
-      _camLookTarget.set(...cfg.target);
-      cameraAnimating = true;
+      flyCameraTo(cfg.pos, cfg.target);
+    };
+
+    triggerZoneFocusRef.current = (zoneId: OfficeZoneId) => {
+      const cfg = ZONE_CAMERA_PRESETS_3D[zoneId];
+      if (cfg) flyCameraTo(cfg.pos, cfg.target);
+    };
+
+    triggerAgentFocusRef.current = (agentId: string) => {
+      const actor = actors.get(agentId);
+      if (!actor) return;
+      const yaw = actor.targetYaw;
+      // Position camera cleanly in front & elevated above the agent's curved workstation
+      const frontDist = 5.4;
+      const sideOffset = 2.6;
+      const camX = actor.targetX + Math.sin(yaw) * frontDist + Math.cos(yaw) * sideOffset;
+      const camZ = actor.targetZ + Math.cos(yaw) * frontDist - Math.sin(yaw) * sideOffset;
+      flyCameraTo([camX, 5.2, camZ], [actor.targetX, 1.05, actor.targetZ]);
     };
 
     const handleControlStart = () => {
       cameraAnimating = false;
+      if (autoTourRef.current) {
+        setAutoTour(false);
+      }
     };
     controls.addEventListener('start', handleControlStart);
 
-    // Raycasting for 3D Tap & Hover (distinguishes tap from Orbit drag!)
+    // === RAYCASTING FOR 3D TAP & HOVER ===
     const raycaster = new THREE.Raycaster();
     let downX = 0;
     let downY = 0;
@@ -1640,7 +1062,7 @@ export function VirtualOffice3D({
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
       const now = performance.now();
-      if (now - lastHoverTime < 60) return;
+      if (now - lastHoverTime < 65) return;
       lastHoverTime = now;
       const hit = getHitAgent(e.clientX, e.clientY);
       renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
@@ -1659,11 +1081,19 @@ export function VirtualOffice3D({
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
 
+    // === GRACEFUL WEBGL CONTEXT LOSS & RECOVERY ===
+    let isContextLost = false;
     const onContextLost = (e: Event) => {
       e.preventDefault();
-      setWebglError('WebGL context was interrupted. Switch to 2D Floorplan or reload.');
+      isContextLost = true;
+      setContextLost(true);
+    };
+    const onContextRestored = () => {
+      isContextLost = false;
+      setContextLost(false);
     };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
     const resizeObserver = new ResizeObserver(() => {
       const w = Math.max(280, container.clientWidth);
@@ -1671,6 +1101,10 @@ export function VirtualOffice3D({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
+      if (composer && bloomPass) {
+        composer.setSize(w, h);
+        bloomPass.resolution.set(w, h);
+      }
     });
     resizeObserver.observe(container);
 
@@ -1678,11 +1112,13 @@ export function VirtualOffice3D({
       renderer.compile(scene, camera);
     }
 
-    // Software-WebGL-safe Animation Loop (afterDraw fenceSync on SwiftShader, 60fps rAF on GPU)
+    // === VISIBILITY-AWARE & SOFTWARE-WEBGL-SAFE ANIMATION LOOP ===
     let disposed = false;
     let frameId = 0;
+    let pausedByHidden = typeof document !== 'undefined' && document.hidden;
     const startMs = performance.now();
     let prevMs = startMs;
+    let tourAngle = Math.atan2(camera.position.z, camera.position.x);
 
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1693,7 +1129,7 @@ export function VirtualOffice3D({
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
-        if (disposed) {
+        if (disposed || pausedByHidden) {
           if (sync) gl.deleteSync(sync);
           return;
         }
@@ -1708,49 +1144,95 @@ export function VirtualOffice3D({
       frameId = window.setTimeout(poll, 6);
     };
 
+    const scheduleNext = () => {
+      if (disposed || pausedByHidden) return;
+      if (isSoftwareGl) afterDraw(tick);
+      else frameId = window.requestAnimationFrame(tick);
+    };
+
     const tick = () => {
-      if (disposed) return;
+      if (disposed || pausedByHidden) return;
+      if (isContextLost) {
+        scheduleNext();
+        return;
+      }
 
       const nowMs = performance.now();
       const dt = Math.min((nowMs - prevMs) / 1000, 0.08);
       prevMs = nowMs;
       const elapsed = (nowMs - startMs) / 1000;
+      const motionScale = reducedMotion ? 0 : 1;
 
-      // Smoothly glide camera on preset clicks
+      // Smooth Camera Glide OR Optional User-Triggered Auto-Tour
       if (cameraAnimating) {
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camPosTarget.x, 5.5, dt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camPosTarget.y, 5.5, dt);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camPosTarget.z, 5.5, dt);
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, _camLookTarget.x, 5.5, dt);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, _camLookTarget.y, 5.5, dt);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, _camLookTarget.z, 5.5, dt);
+        const dampRate = reducedMotion ? 100 : 5.2;
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camPosTarget.x, dampRate, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camPosTarget.y, dampRate, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camPosTarget.z, dampRate, dt);
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, _camLookTarget.x, dampRate, dt);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, _camLookTarget.y, dampRate, dt);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, _camLookTarget.z, dampRate, dt);
         if (
-          camera.position.distanceToSquared(_camPosTarget) < 0.01 &&
-          controls.target.distanceToSquared(_camLookTarget) < 0.01
+          camera.position.distanceToSquared(_camPosTarget) < 0.015 &&
+          controls.target.distanceToSquared(_camLookTarget) < 0.015
         ) {
           cameraAnimating = false;
         }
+      } else if (autoTourRef.current && !reducedMotion) {
+        tourAngle += dt * 0.14;
+        const radius = 26.5;
+        camera.position.x = THREE.MathUtils.damp(
+          camera.position.x,
+          Math.cos(tourAngle) * radius,
+          2.2,
+          dt,
+        );
+        camera.position.z = THREE.MathUtils.damp(
+          camera.position.z,
+          Math.sin(tourAngle) * radius,
+          2.2,
+          dt,
+        );
+        camera.position.y = THREE.MathUtils.damp(
+          camera.position.y,
+          16.8 + Math.sin(tourAngle * 2) * 1.6,
+          2.0,
+          dt,
+        );
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, 0, 2.5, dt);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, 0.9, 2.5, dt);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, 0.3, 2.5, dt);
       }
 
-      // Central Round Scrum Table holographic pulse
+      // === CENTRAL HOLOGRAPHIC WAR-ROOM CORE ANIMATION ===
       const scrumOn = scrumStateRef.current.active;
-      holoCenterMat.emissiveIntensity = scrumOn
-        ? 0.95 + Math.sin(elapsed * 3.4) * 0.25
-        : 0.52;
-      holoFloatRing.position.y = scrumOn
-        ? 1.14 + Math.sin(elapsed * 2.6) * 0.06
-        : 1.02;
-      holoFloatMat.opacity = scrumOn ? 0.55 : 0.22;
+      warRoom.globeMesh.rotation.y += dt * (scrumOn ? 0.55 : 0.28) * motionScale;
+      warRoom.orbitRingA.rotation.z += dt * 0.65 * motionScale;
+      warRoom.orbitRingB.rotation.z -= dt * 0.5 * motionScale;
+      warRoom.holoArcGroup.rotation.y -= dt * 0.24 * motionScale;
+      const holoHover = Math.sin(elapsed * 2.1) * 0.055 * motionScale;
+      warRoom.globeMesh.position.y = 2.02 + holoHover;
+      warRoom.innerCoreMesh.position.y = 2.02 + holoHover;
+      warRoom.orbitRingA.position.y = 2.02 + holoHover;
+      warRoom.orbitRingB.position.y = 2.02 + holoHover;
+      warRoom.holoCenterMat.emissiveIntensity = scrumOn
+        ? 2.1 + Math.sin(elapsed * 3.2) * 0.35 * motionScale
+        : 1.55 + Math.sin(elapsed * 1.8) * 0.18 * motionScale;
+      warRoom.holoPointLight.intensity = scrumOn ? 3.5 : 2.6;
 
-      // Animated Blinking SOC Server Rack LEDs
-      for (let i = 0; i < socBlinkLeds.length; i += 1) {
-        const led = socBlinkLeds[i];
+      // === SOC SERVER CABINET BLINKING LEDS ===
+      for (let i = 0; i < socRacks.blinkLeds.length; i += 1) {
+        const led = socRacks.blinkLeds[i];
         const wave = Math.sin(elapsed * led.speed + led.phase);
         led.material.emissiveIntensity =
-          wave > -0.15 ? led.baseIntensity + wave * 0.45 : 0.16;
+          reducedMotion
+            ? led.baseIntensity
+            : wave > -0.1
+              ? led.baseIntensity + wave * 0.55
+              : 0.2;
       }
 
-      // Animate all 34 agent characters (walking stride, desk typing arms, approval beacon, idle breathing)
+      // === 41 SCULPTED DROID SPECIALISTS (Truthful Status != Animation & Distance-Aware Labels) ===
       let idx = 0;
       for (const actor of actors.values()) {
         idx += 1;
@@ -1759,79 +1241,130 @@ export function VirtualOffice3D({
         const distSq = dx * dx + dz * dz;
 
         if (distSq > 0.0025) {
-          // Walking between desk and Round Scrum Table
-          actor.currentX = THREE.MathUtils.damp(actor.currentX, actor.targetX, 2.8, dt);
-          actor.currentZ = THREE.MathUtils.damp(actor.currentZ, actor.targetZ, 2.8, dt);
+          // Smooth walk to/from Central Holographic War Room
+          const moveRate = reducedMotion ? 60 : 2.8;
+          actor.currentX = THREE.MathUtils.damp(actor.currentX, actor.targetX, moveRate, dt);
+          actor.currentZ = THREE.MathUtils.damp(actor.currentZ, actor.targetZ, moveRate, dt);
           const walkYaw = Math.atan2(dx, dz);
           actor.currentYaw +=
             shortestAngleDelta(actor.currentYaw, walkYaw) * Math.min(1, dt * 8);
 
-          const stride = Math.sin(elapsed * 10 + idx) * 0.44;
+          const stride = Math.sin(elapsed * 9.5 + idx) * 0.42 * motionScale;
           actor.leftLeg.rotation.x = stride;
           actor.rightLeg.rotation.x = -stride;
-          // Counter-swinging arms while walking
-          actor.leftArmPivot.rotation.x = -stride * 0.85;
-          actor.rightArmPivot.rotation.x = stride * 0.85;
-          actor.bodyGroup.position.y = Math.abs(Math.sin(elapsed * 10 + idx)) * 0.07;
+          actor.leftArmPivot.rotation.x = -stride * 0.78;
+          actor.rightArmPivot.rotation.x = stride * 0.78;
+          actor.leftForearmPivot.rotation.x = -0.35;
+          actor.rightForearmPivot.rotation.x = -0.35;
+          actor.bodyGroup.position.y = Math.abs(Math.sin(elapsed * 9.5 + idx)) * 0.06 * motionScale;
         } else {
           actor.currentX = actor.targetX;
           actor.currentZ = actor.targetZ;
           actor.currentYaw +=
             shortestAngleDelta(actor.currentYaw, actor.targetYaw) * Math.min(1, dt * 6);
-          actor.leftLeg.rotation.x = THREE.MathUtils.damp(actor.leftLeg.rotation.x, 0, 8, dt);
-          actor.rightLeg.rotation.x = THREE.MathUtils.damp(actor.rightLeg.rotation.x, 0, 8, dt);
+
+          // Seated ergonomic leg angle when at workstation or Scrum chair
+          actor.leftLeg.rotation.x = THREE.MathUtils.damp(actor.leftLeg.rotation.x, -0.58, 8, dt);
+          actor.rightLeg.rotation.x = THREE.MathUtils.damp(actor.rightLeg.rotation.x, -0.58, 8, dt);
 
           if (actor.visualState === 'WORKING') {
-            // Active typing animation at desk (arms angled forward toward keyboard)
-            const typeWave = Math.sin(elapsed * 11 + idx * 1.3);
-            actor.leftArmPivot.rotation.x = -0.95 + typeWave * 0.18;
-            actor.rightArmPivot.rotation.x = -0.95 - typeWave * 0.18;
-            actor.bodyGroup.position.y = Math.sin(elapsed * 5.2 + idx) * 0.025;
+            // ACTIVE WORKING: articulated forearms typing + subtle focused head scan + active pulse ring
+            const typeWave = Math.sin(elapsed * 11.5 + idx * 1.4) * motionScale;
+            actor.leftArmPivot.rotation.x = THREE.MathUtils.damp(actor.leftArmPivot.rotation.x, -0.68, 8, dt);
+            actor.rightArmPivot.rotation.x = THREE.MathUtils.damp(actor.rightArmPivot.rotation.x, -0.68, 8, dt);
+            actor.leftForearmPivot.rotation.x = -0.62 + typeWave * 0.16;
+            actor.rightForearmPivot.rotation.x = -0.62 - typeWave * 0.16;
+            actor.headGroup.rotation.y = Math.sin(elapsed * 1.4 + idx) * 0.14 * motionScale;
+            actor.bodyGroup.position.y = -0.08 + Math.sin(elapsed * 4.5 + idx) * 0.018 * motionScale;
+
+            const pulseT = ((elapsed * 1.15 + idx * 0.17) % 1);
+            const s = 0.92 + pulseT * 0.42;
+            actor.pulseRingMesh.scale.set(s, s, 1);
+            (actor.pulseRingMesh.material as THREE.MeshBasicMaterial).opacity =
+              (1 - pulseT) * 0.85;
           } else if (actor.visualState === 'AWAITING_APPROVAL') {
-            // Attention beacon bounce + raised wave on right arm
-            actor.leftArmPivot.rotation.x = -0.25;
-            actor.rightArmPivot.rotation.x = -2.1 + Math.sin(elapsed * 7 + idx) * 0.25;
-            actor.bodyGroup.position.y = Math.abs(Math.sin(elapsed * 4.5 + idx)) * 0.08;
-          } else if (actor.visualState === 'IDLE') {
-            // Subtle calm idle breathing + relaxed typing/rest posture
-            const breath = Math.sin(elapsed * 1.9 + idx * 0.7);
-            actor.bodyGroup.position.y = breath * 0.016;
-            actor.leftArmPivot.rotation.x = THREE.MathUtils.damp(
-              actor.leftArmPivot.rotation.x,
-              actor.inScrum ? -0.35 : -0.45 + breath * 0.05,
-              6,
-              dt,
-            );
+            // AWAITING OWNER APPROVAL: raised alert forearm + pulsing amber ring
+            actor.leftArmPivot.rotation.x = THREE.MathUtils.damp(actor.leftArmPivot.rotation.x, -0.35, 6, dt);
             actor.rightArmPivot.rotation.x = THREE.MathUtils.damp(
               actor.rightArmPivot.rotation.x,
-              actor.inScrum ? -0.35 : -0.45 - breath * 0.05,
-              6,
+              -1.75 + Math.sin(elapsed * 6 + idx) * 0.18 * motionScale,
+              8,
               dt,
             );
+            actor.leftForearmPivot.rotation.x = -0.45;
+            actor.rightForearmPivot.rotation.x = -0.35;
+            actor.headGroup.rotation.y = Math.sin(elapsed * 2.2 + idx) * 0.18 * motionScale;
+            actor.bodyGroup.position.y = -0.06 + Math.abs(Math.sin(elapsed * 3.8 + idx)) * 0.05 * motionScale;
+
+            const pulseT = ((elapsed * 1.4 + idx * 0.21) % 1);
+            const s = 0.95 + pulseT * 0.52;
+            actor.pulseRingMesh.scale.set(s, s, 1);
+            (actor.pulseRingMesh.material as THREE.MeshBasicMaterial).opacity =
+              (1 - pulseT) * 0.95;
+          } else if (actor.visualState === 'IDLE') {
+            // STANDBY / IDLE: calmly seated, subtle breathing ONLY — NO fake typing or pulse ring!
+            const breath = Math.sin(elapsed * 1.6 + idx * 0.65) * motionScale;
+            actor.bodyGroup.position.y = -0.08 + breath * 0.01;
+            actor.leftArmPivot.rotation.x = THREE.MathUtils.damp(actor.leftArmPivot.rotation.x, -0.34, 6, dt);
+            actor.rightArmPivot.rotation.x = THREE.MathUtils.damp(actor.rightArmPivot.rotation.x, -0.34, 6, dt);
+            actor.leftForearmPivot.rotation.x = THREE.MathUtils.damp(actor.leftForearmPivot.rotation.x, -0.52, 6, dt);
+            actor.rightForearmPivot.rotation.x = THREE.MathUtils.damp(actor.rightForearmPivot.rotation.x, -0.52, 6, dt);
+            actor.headGroup.rotation.y = THREE.MathUtils.damp(actor.headGroup.rotation.y, 0, 5, dt);
           } else {
-            actor.bodyGroup.position.y = 0;
-            actor.leftArmPivot.rotation.x = THREE.MathUtils.damp(actor.leftArmPivot.rotation.x, 0, 6, dt);
-            actor.rightArmPivot.rotation.x = THREE.MathUtils.damp(actor.rightArmPivot.rotation.x, 0, 6, dt);
+            // PAUSED / QUARANTINED: completely still & dimmed
+            actor.bodyGroup.position.y = -0.08;
+            actor.leftArmPivot.rotation.x = THREE.MathUtils.damp(actor.leftArmPivot.rotation.x, -0.1, 6, dt);
+            actor.rightArmPivot.rotation.x = THREE.MathUtils.damp(actor.rightArmPivot.rotation.x, -0.1, 6, dt);
+            actor.leftForearmPivot.rotation.x = THREE.MathUtils.damp(actor.leftForearmPivot.rotation.x, -0.15, 6, dt);
+            actor.rightForearmPivot.rotation.x = THREE.MathUtils.damp(actor.rightForearmPivot.rotation.x, -0.15, 6, dt);
+            actor.headGroup.rotation.y = 0;
           }
         }
 
         actor.root.position.set(actor.currentX, 0, actor.currentZ);
         actor.root.rotation.y = actor.currentYaw;
 
-        if (actor.visualState === 'AWAITING_APPROVAL') {
-          const s = 1 + Math.sin(elapsed * 5 + idx) * 0.16;
-          actor.haloMesh.scale.set(s, s, 1);
+        // Distance-Aware Non-Overlapping Labels:
+        // Expanded badges (Working, Approval, Selected, Hovered) always remain crystal-clear;
+        // Compact Standby pills softly fade out when camera is zoomed far away so desks stay clean.
+        _actorPosScratch.set(actor.currentX, 1.7, actor.currentZ);
+        const camDist = camera.position.distanceTo(_actorPosScratch);
+        const badgeMat = actor.badgeSprite.material as THREE.SpriteMaterial;
+        if (actor.isExpandedBadge) {
+          actor.badgeSprite.visible = true;
+          badgeMat.opacity = 1;
+        } else if (camDist > 34) {
+          actor.badgeSprite.visible = false;
         } else {
-          actor.haloMesh.scale.set(1, 1, 1);
+          actor.badgeSprite.visible = true;
+          badgeMat.opacity = THREE.MathUtils.clamp((34 - camDist) / 10, 0.25, 0.92);
         }
       }
 
       controls.update();
-      renderer.render(scene, camera);
 
-      if (isSoftwareGl) afterDraw(tick);
-      else frameId = window.requestAnimationFrame(tick);
+      // Use Selective Bloom Composer in Ultra mode on GPU; direct render on Balanced or Software WebGL
+      if (composer && bloomPass && graphicsModeRef.current === 'ultra' && !isSoftwareGl) {
+        bloomPass.enabled = true;
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+
+      scheduleNext();
     };
+
+    const onVisibilityChange = () => {
+      pausedByHidden = document.hidden;
+      if (pausedByHidden) {
+        window.cancelAnimationFrame(frameId);
+        window.clearTimeout(frameId);
+      } else if (!disposed) {
+        prevMs = performance.now();
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     tick();
 
@@ -1839,6 +1372,7 @@ export function VirtualOffice3D({
       disposed = true;
       window.cancelAnimationFrame(frameId);
       window.clearTimeout(frameId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       resizeObserver.disconnect();
       controls.removeEventListener('start', handleControlStart);
       controls.dispose();
@@ -1846,6 +1380,8 @@ export function VirtualOffice3D({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      composer?.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       textures.forEach((t) => t.dispose());
@@ -1857,7 +1393,7 @@ export function VirtualOffice3D({
     };
   }, []);
 
-  // Keyboard shortcut H to toggle bottom HUD pill bar
+  // Keyboard shortcut H to toggle bottom camera dock
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -1872,26 +1408,32 @@ export function VirtualOffice3D({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  if (webglError) {
+  // Graceful Automatic Recoverable 2D Office Fallback when WebGL unavailable or context lost
+  if (webglError || contextLost) {
     return (
       <div
-        className={`flex flex-col items-center justify-center gap-3 bg-[#0B111D] p-8 text-center ${
-          fullScreen
-            ? 'h-dvh w-screen'
-            : 'rounded-xl border border-slate-800'
+        data-testid="webgl-fallback-panel"
+        className={`flex flex-col items-center justify-center gap-3 bg-[#070b14] p-8 text-center ${
+          fullScreen ? 'h-dvh w-screen' : 'rounded-xl border border-slate-800'
         }`}
       >
-        <p className="text-sm font-semibold text-slate-100">
-          3D WebGL Viewport Unavailable
+        <p className="font-display text-base font-semibold text-slate-100">
+          {contextLost
+            ? '3D Graphics Context Interrupted'
+            : '3D WebGL Viewport Unavailable'}
         </p>
-        <p className="max-w-md text-xs text-slate-400">{webglError}</p>
+        <p className="max-w-md text-xs text-slate-400">
+          {contextLost
+            ? 'Your device temporarily paused WebGL acceleration. Switch to the interactive 2D Office view without losing any workspace data.'
+            : webglError}
+        </p>
         <button
           type="button"
           onClick={onFallbackTo2D}
-          className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500"
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-sky-400"
         >
           <MapIcon className="h-4 w-4" />
-          <span>Switch to 2D Floorplan</span>
+          <span>Open 2D Office Fallback</span>
         </button>
       </div>
     );
@@ -1902,10 +1444,12 @@ export function VirtualOffice3D({
       data-testid="virtual-office-3d"
       data-scrum-active={scrumState.active ? 'true' : 'false'}
       data-fullscreen={fullScreen ? 'true' : 'false'}
+      data-graphics={graphicsMode}
+      data-autotour={autoTour ? 'true' : 'false'}
       className={
         fullScreen
-          ? 'relative h-dvh w-screen overflow-hidden bg-[#070b14]'
-          : 'w-full overflow-hidden rounded-xl border border-slate-800 bg-[#070b14]'
+          ? 'relative h-dvh w-screen overflow-hidden bg-[#060a12]'
+          : 'w-full overflow-hidden rounded-xl border border-slate-800 bg-[#060a12]'
       }
     >
       {/* Relative Canvas Stage */}
@@ -1915,20 +1459,20 @@ export function VirtualOffice3D({
           className={
             fullScreen
               ? 'h-full w-full'
-              : 'h-[460px] w-full sm:h-[540px] lg:h-[620px]'
+              : 'h-[480px] w-full sm:h-[560px] lg:h-[640px]'
           }
-          aria-label="Interactive 3D Isometric Virtual Company Office with 38 Agents and Central Round Scrum Table"
+          aria-label={`Interactive 3D Virtual Company Office with ${presences.length} Agents and Central Holographic War Room`}
         />
 
-        {/* Embedded mode context strip (hidden in fullScreen where App.tsx renders the floating HQ HUD) */}
+        {/* Embedded mode context strip (hidden in fullScreen where HqCommandBar renders top HUD) */}
         {!fullScreen && (
-          <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-slate-800/90 bg-[#090d16]/90 px-3 py-1.5 text-[11px] text-slate-300">
-            <span className="font-semibold text-slate-100">3D Isometric HQ</span>
+          <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-slate-800/90 bg-[#070c17]/94 px-3 py-1.5 text-[11px] text-slate-300">
+            <span className="font-semibold text-slate-100">3D Virtual HQ</span>
             <span aria-hidden="true" className="text-slate-600">·</span>
             <span className="font-mono text-slate-400">
               {scrumState.active
                 ? `${scrumState.reason} (${scrumState.participantIds.length} at table)`
-                : '38 desks · Drag to orbit · Pinch to zoom · Tap any agent'}
+                : `${presences.length} desks · Drag to orbit · Pinch to zoom · Tap any specialist`}
             </span>
             {hoveredName && (
               <>
@@ -1939,16 +1483,16 @@ export function VirtualOffice3D({
           </div>
         )}
 
-        {/* Subtle desktop hover indicator when in fullScreen */}
+        {/* Subtle desktop hover readout in fullScreen */}
         {fullScreen && hoveredName && (
-          <div className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-full border border-sky-500/50 bg-[#0b111d]/92 px-3 py-1 text-[11px] font-semibold text-sky-200 sm:top-3.5">
-            Tap to inspect {hoveredName}
+          <div className="pointer-events-none absolute left-1/2 top-[68px] z-20 -translate-x-1/2 rounded-lg border border-sky-500/45 bg-[#070c17]/94 px-3 py-1 text-xs font-medium text-sky-200 shadow-lg">
+            Click to inspect <span className="font-semibold text-white">{hoveredName}</span>
           </div>
         )}
 
-        {/* Compact Single-Row Auto-Collapsible Bottom Floating Pill Bar (zero backdrop-filter over WebGL) */}
+        {/* Unified Collapsible Bottom Camera & Department Control Dock (solid rgba — zero backdrop-filter over WebGL) */}
         <div
-          className={`pointer-events-none absolute inset-x-0 z-20 flex justify-center px-2.5 ${
+          className={`pointer-events-none absolute inset-x-0 z-20 flex flex-col items-center gap-1.5 px-2.5 ${
             fullScreen ? 'bottom-3.5 pb-safe' : 'bottom-3'
           }`}
         >
@@ -1958,71 +1502,132 @@ export function VirtualOffice3D({
               onClick={() => setDockCollapsed(false)}
               aria-expanded={false}
               aria-label="Expand 3D camera controls"
-              className="pointer-events-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-slate-700/90 bg-[#0b111d]/92 px-3.5 py-1 text-[11px] font-medium text-slate-200 shadow-lg hover:border-slate-500 hover:text-white"
+              className="pointer-events-auto inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-700/90 bg-[#070c17]/95 px-4 py-1.5 text-xs font-medium text-slate-200 shadow-xl hover:border-sky-500/60 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-400"
             >
               <Compass className="h-3.5 w-3.5 text-sky-400" />
-              <span>Controls</span>
+              <span>Camera & Zones</span>
               <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
             </button>
           ) : (
             <div
               data-testid="3d-floating-pill-bar"
-              className="pointer-events-auto flex max-w-[calc(100vw-16px)] items-center gap-0.5 rounded-full border border-slate-700/90 bg-[#0b111d]/92 px-1.5 py-1 shadow-2xl sm:gap-1 sm:px-2 sm:py-1.5"
+              className="pointer-events-auto flex max-w-[calc(100vw-16px)] flex-wrap items-center justify-center gap-1 rounded-2xl border border-slate-700/85 bg-[#070c17]/95 px-2 py-1.5 shadow-2xl sm:flex-nowrap sm:rounded-full sm:px-2.5"
             >
+              {/* Primary Camera Presets: Isometric, Scrum, Sales, SOC */}
               {(Object.keys(CAMERA_PRESETS) as CameraPresetId[]).map((id) => (
                 <button
                   key={id}
                   type="button"
                   onClick={() => {
+                    setAutoTour(false);
                     setActivePreset(id);
                     triggerPresetRef.current?.(id);
                   }}
-                  className={`min-h-[32px] shrink-0 rounded-full px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-2.5 ${
+                  className={`min-h-[36px] shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 sm:min-h-[34px] ${
                     activePreset === id
                       ? 'bg-sky-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      : 'text-slate-300 hover:bg-slate-800/90 hover:text-white'
                   }`}
                 >
                   {CAMERA_PRESETS[id].label}
                 </button>
               ))}
 
-              <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-slate-700/80" />
+              <span aria-hidden="true" className="mx-0.5 hidden h-4 w-px shrink-0 bg-slate-700/80 sm:inline-block" />
 
+              {/* Quick Department Swatches (Executive, Eng, Ops, R&D) on wider screens */}
+              <div className="hidden items-center gap-1 lg:flex" role="group" aria-label="Quick department focus">
+                {(
+                  [
+                    { id: 'executive', label: 'Exec', hex: '#38BDF8' },
+                    { id: 'engineering', label: 'Eng', hex: '#06B6D4' },
+                    { id: 'ops_admin', label: 'Ops', hex: '#A855F7' },
+                    { id: 'rnd_data', label: 'R&D', hex: '#F59E0B' },
+                  ] as const
+                ).map((z) => (
+                  <button
+                    key={z.id}
+                    type="button"
+                    onClick={() => {
+                      setAutoTour(false);
+                      setActivePreset(z.id);
+                      triggerZoneFocusRef.current?.(z.id);
+                    }}
+                    className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                      activePreset === z.id
+                        ? 'bg-slate-800 text-white ring-1 ring-slate-600'
+                        : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: z.hex }}
+                    />
+                    <span>{z.label}</span>
+                  </button>
+                ))}
+                <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-slate-700/80" />
+              </div>
+
+              {/* Gather at Holographic War-Room Table */}
               <button
                 type="button"
                 onClick={() => setManualScrum((v) => !v)}
-                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:px-2.5 ${
+                aria-pressed={manualScrum}
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 sm:min-h-[34px] ${
                   scrumState.active
                     ? 'border-amber-500/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
                     : 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
                 }`}
               >
                 <Users className="h-3.5 w-3.5 shrink-0" />
-                <span className="sm:hidden">{manualScrum ? 'Desks' : 'Gather'}</span>
-                <span className="hidden sm:inline">{manualScrum ? 'Desks' : 'Gather Table'}</span>
+                <span>{manualScrum ? 'Desks' : 'Gather'}</span>
               </button>
 
+              {/* Optional User-Triggered Auto-Tour Toggle */}
+              <button
+                type="button"
+                onClick={() => setAutoTour((v) => !v)}
+                aria-pressed={autoTour}
+                aria-label={autoTour ? 'Stop camera auto-tour' : 'Start camera auto-tour'}
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 sm:min-h-[34px] ${
+                  autoTour
+                    ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+                    : 'border-slate-700/90 bg-slate-900/70 text-slate-300 hover:border-slate-500 hover:text-white'
+                }`}
+              >
+                {autoTour ? (
+                  <Square className="h-3 w-3 shrink-0" />
+                ) : (
+                  <Play className="h-3 w-3 shrink-0" />
+                )}
+                <span className="hidden sm:inline">Auto-Tour</span>
+              </button>
+
+              {/* Reset View */}
               <button
                 type="button"
                 onClick={() => {
+                  setAutoTour(false);
                   setActivePreset('isometric');
                   triggerPresetRef.current?.('isometric');
                 }}
                 aria-label="Reset 3D camera view"
-                title="Reset camera"
-                className="hidden min-h-[32px] min-w-[32px] shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-slate-800 hover:text-white sm:inline-flex"
+                title="Reset View"
+                className="inline-flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-slate-800 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-400 sm:min-h-[34px] sm:min-w-[34px]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
 
+              {/* Collapse Dock */}
               <button
                 type="button"
                 onClick={() => setDockCollapsed(true)}
                 aria-expanded={true}
                 aria-label="Collapse 3D camera controls"
-                title="Collapse bar (H)"
-                className="inline-flex min-h-[32px] min-w-[30px] shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-800 hover:text-white sm:min-w-[32px]"
+                title="Hide Controls (H)"
+                className="inline-flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-800 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-400 sm:min-h-[34px] sm:min-w-[34px]"
               >
                 <ChevronDown className="h-3.5 w-3.5" />
               </button>
@@ -2033,10 +1638,10 @@ export function VirtualOffice3D({
 
       {/* Static Legend Footer (only shown in embedded Control Center mode) */}
       {!fullScreen && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 bg-[#090d16] px-4 py-2 text-[11px] text-slate-400">
-          <span>Tap any 3D agent character to open their 1-Click Control Drawer.</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 bg-[#070b14] px-4 py-2 text-[11px] text-slate-400">
+          <span>Tap any 3D specialist workstation to inspect status, logs & authorized controls.</span>
           <span className="font-mono text-slate-500">
-            Cyan Working · Amber Needs 1-Click · Emerald Standby · Red Locked
+            Cyan Working · Amber Needs Approval · Emerald Standby · Red Quarantined
           </span>
         </div>
       )}

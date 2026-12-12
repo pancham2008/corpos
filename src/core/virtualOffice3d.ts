@@ -94,7 +94,7 @@ export const OFFICE_ZONES_3D: readonly Zone3DFloorRect[] = [
   {
     id: 'engineering',
     name: 'Engineering & QA Lab',
-    accentHex: '#22D3EE',
+    accentHex: '#06B6D4',
     cx: 10.5,
     cz: -7.8,
     width: 9.2,
@@ -103,7 +103,7 @@ export const OFFICE_ZONES_3D: readonly Zone3DFloorRect[] = [
   {
     id: 'sales_growth',
     name: 'Sales, Growth & Deal Desk',
-    accentHex: '#34D399',
+    accentHex: '#10B981',
     cx: -10.3,
     cz: 0.6,
     width: 10.4,
@@ -111,7 +111,7 @@ export const OFFICE_ZONES_3D: readonly Zone3DFloorRect[] = [
   },
   {
     id: 'rnd_data',
-    name: 'R&D, Product & Data',
+    name: 'R&D, Product, Data & Meeting Room',
     accentHex: '#F59E0B',
     cx: 10.3,
     cz: 0.6,
@@ -120,14 +120,26 @@ export const OFFICE_ZONES_3D: readonly Zone3DFloorRect[] = [
   },
   {
     id: 'ops_admin',
-    name: 'Ops, HR, Finance & Legal',
-    accentHex: '#A78BFA',
+    name: 'Ops, HR, Finance & Legal Wing',
+    accentHex: '#A855F7',
     cx: 0,
     cz: 8.4,
     width: 22.8,
     depth: 5.2,
   },
 ] as const;
+
+export const ZONE_CAMERA_PRESETS_3D: Record<
+  OfficeZoneId,
+  { pos: [number, number, number]; target: [number, number, number] }
+> = {
+  executive: { pos: [-16.2, 9.8, 1.8], target: [-10.5, 0.9, -7.8] },
+  cybersecurity: { pos: [0.6, 9.8, 3.8], target: [0, 1.1, -8.1] },
+  engineering: { pos: [16.8, 10.4, 2.2], target: [10.5, 0.9, -7.8] },
+  sales_growth: { pos: [-18.5, 11.4, 10.8], target: [-10.3, 0.85, 0.6] },
+  rnd_data: { pos: [18.5, 11.4, 10.8], target: [10.3, 0.85, 0.6] },
+  ops_admin: { pos: [0.5, 12.2, 20.4], target: [0, 0.85, 8.2] },
+};
 
 const ZONE_GRID_COLS: Record<OfficeZoneId, number> = {
   executive: 2,

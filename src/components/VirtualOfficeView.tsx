@@ -682,7 +682,7 @@ export function VirtualOfficeView({
                 Loading 3D Isometric Virtual Office...
               </div>
               <p className="text-xs text-slate-400">
-                Building 34 procedural desks, 6 zones, and the Central Round Scrum Table
+                Building {presences.length} procedural desks, 6 zones, and the Central Holographic War Room
               </p>
             </div>
           }
@@ -810,7 +810,7 @@ export function VirtualOfficeView({
                 viewBox="0 0 1200 820"
                 className="block h-auto w-full select-none"
                 role="img"
-                aria-label="CorpOS Interactive 34-Agent Virtual Office Floorplan across 6 Departmental Zones"
+                aria-label={`CorpOS Interactive ${presences.length}-Agent Virtual Office Floorplan across 6 Departmental Zones`}
               >
                 <defs>
                   {/* Architectural Blueprint Hairline Grid */}
@@ -971,7 +971,7 @@ export function VirtualOfficeView({
                   </g>
                 )}
 
-                {/* All 34 Animated SVG Agent Characters */}
+                {/* All Animated SVG Agent Characters */}
                 {presences.map((presence) => (
                   <FloorplanAgentFigure
                     key={presence.agent.id}

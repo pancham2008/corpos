@@ -24,14 +24,20 @@ import { ApprovalCenterView } from './components/ApprovalCenterView.tsx';
 import { ConnectionCenterView } from './components/ConnectionCenterView.tsx';
 import { GatewayKernelDrawer } from './components/GatewayKernelDrawer.tsx';
 import { GrowthCrmView } from './components/GrowthCrmView.tsx';
+import { Hq2DListView } from './components/Hq2DListView.tsx';
+import { HqCommandBar, type HqSurfaceMode } from './components/HqCommandBar.tsx';
 import { MeetingsView } from './components/MeetingsView.tsx';
 import { ObjectivesTasksView } from './components/ObjectivesTasksView.tsx';
 import { OrgAgentsView } from './components/OrgAgentsView.tsx';
 import { OverviewView } from './components/OverviewView.tsx';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { SecurityAuditView } from './components/SecurityAuditView.tsx';
+import type { GraphicsQualityMode } from './components/VirtualOffice3D.tsx';
 import { VirtualOfficeView } from './components/VirtualOfficeView.tsx';
-import { buildVirtualOfficePresences } from './core/virtualOffice.ts';
+import {
+  buildVirtualOfficePresences,
+  type OfficeZoneId,
+} from './core/virtualOffice.ts';
 import { useCorpOS } from './hooks/useCorpOS.ts';
 
 const VirtualOffice3D = lazy(() =>
@@ -71,7 +77,7 @@ const NAV_ITEMS: ReadonlyArray<{
     id: 'office',
     label: 'Virtual Office',
     shortLabel: 'Office',
-    title: 'Virtual AI Company Office (38 Agents)',
+    title: 'Virtual AI Company Office (41 Agents)',
     icon: Building2,
   },
   {
@@ -130,11 +136,21 @@ const MOBILE_NAV_ITEMS = NAV_ITEMS.filter(
 );
 
 export default function App() {
-  // Default landing experience: Full-Screen 100dvh 3D Virtual Company HQ
+  // Default landing experience: Full-Screen 100dvh AAA 3D Virtual Company HQ
   const [shellMode, setShellMode] = useState<ShellMode>('hq3d');
+  const [hqViewMode, setHqViewMode] = useState<HqSurfaceMode>('3d');
+  const [graphicsMode, setGraphicsMode] = useState<GraphicsQualityMode>('ultra');
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [gatewayDrawerOpen, setGatewayDrawerOpen] = useState(false);
   const [hqSelectedAgentId, setHqSelectedAgentId] = useState<string | null>(null);
+  const [focusAgentRequest, setFocusAgentRequest] = useState<{
+    agentId: string;
+    seq: number;
+  } | null>(null);
+  const [focusZoneRequest, setFocusZoneRequest] = useState<{
+    zoneId: OfficeZoneId;
+    seq: number;
+  } | null>(null);
   const corp = useCorpOS();
 
   const officePresences = useMemo(
@@ -152,15 +168,34 @@ export default function App() {
     [officePresences, hqSelectedAgentId],
   );
 
+  function handleSearchSelectAgent(agentId: string) {
+    setHqSelectedAgentId(agentId);
+    if (hqViewMode === '3d') {
+      setFocusAgentRequest((prev) => ({ agentId, seq: (prev?.seq ?? 0) + 1 }));
+    }
+  }
+
+  function handleFocusAgentIn3D(agentId: string) {
+    setHqViewMode('3d');
+    setHqSelectedAgentId(agentId);
+    setFocusAgentRequest((prev) => ({ agentId, seq: (prev?.seq ?? 0) + 1 }));
+  }
+
+  function handleFocusZoneIn3D(zoneId: OfficeZoneId) {
+    setHqViewMode('3d');
+    setHqSelectedAgentId(null);
+    setFocusZoneRequest((prev) => ({ zoneId, seq: (prev?.seq ?? 0) + 1 }));
+  }
+
   if (!corp.ready || !corp.state || !corp.chainStatus) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#070B14] p-6 text-slate-300">
         <div className="w-full max-w-sm rounded-xl border border-slate-800 bg-[#0F1624] p-6">
           <div className="text-base font-semibold text-slate-100">
-            Initializing CorpOS HQ v4.0
+            Initializing CorpOS HQ v4.7
           </div>
           <p className="mt-2 text-xs text-slate-400">
-            Verifying 38 signed agent manifests across 12 departments, 45 MCP
+            Verifying 41 signed agent manifests across 12 departments, 45 MCP
             tool hashes, 19 L0–L5 policy rules, and SHA-256 audit chain...
           </p>
         </div>
@@ -174,12 +209,6 @@ export default function App() {
   const openDlqCount = corp.state.deadLetterQueue.filter(
     (d) => d.status === 'OPEN' || d.status === 'RETRIED',
   ).length;
-  const workingCount = officePresences.filter(
-    (p) => p.visualState === 'WORKING',
-  ).length;
-  const awaitingCount = officePresences.filter(
-    (p) => p.visualState === 'AWAITING_APPROVAL',
-  ).length;
   const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
 
   // =========================================================================
@@ -189,124 +218,73 @@ export default function App() {
     return (
       <div
         data-testid="fullscreen-3d-hq"
-        className="fixed inset-0 h-dvh w-screen overflow-hidden bg-[#070B14] text-[#E2E8F0]"
+        className="fixed inset-0 h-dvh w-screen overflow-hidden bg-[#060B15] text-[#E2E8F0]"
       >
-        <Suspense
-          fallback={
-            <div className="flex h-dvh w-screen flex-col items-center justify-center gap-2 bg-[#070B14] text-center">
-              <Box className="h-7 w-7 text-sky-400" />
-              <div className="text-sm font-semibold text-slate-100">
-                Loading Full-Screen 3D Virtual HQ...
-              </div>
-              <div className="text-xs text-slate-400">
-                34 dual-monitor workstations · 10-chair Executive Scrum Room
-              </div>
-            </div>
+        {/* Top Enterprise Command Bar (solid obsidian rgba — zero backdrop-filter over WebGL) */}
+        <HqCommandBar
+          state={corp.state}
+          presences={officePresences}
+          auditValid={corp.chainStatus.valid}
+          busy={corp.busy}
+          hqViewMode={hqViewMode}
+          graphicsMode={graphicsMode}
+          onChangeHqViewMode={setHqViewMode}
+          onToggleGraphicsMode={() =>
+            setGraphicsMode((prev) => (prev === 'ultra' ? 'balanced' : 'ultra'))
           }
-        >
-          <VirtualOffice3D
-            fullScreen
+          onSelectSearchAgent={handleSearchSelectAgent}
+          onOpenControlCenter={(tab) => {
+            setHqSelectedAgentId(null);
+            if (tab) setActiveTab(tab);
+            setShellMode('control_center');
+          }}
+          onToggleKillSwitch={() => corp.toggleKillSwitch()}
+        />
+
+        {/* Main HQ Surface: AAA 3D Virtual HQ OR Keyboard-Navigable 2D List View */}
+        {hqViewMode === '3d' ? (
+          <Suspense
+            fallback={
+              <div className="flex h-dvh w-screen flex-col items-center justify-center gap-2 bg-[#060B15] text-center">
+                <Box className="h-7 w-7 text-sky-400" />
+                <div className="text-sm font-semibold text-slate-100">
+                  Loading AAA 3D Virtual HQ...
+                </div>
+                <div className="text-xs text-slate-400">
+                  {corp.state.agents.length} sculpted specialists · 6 architectural zones · Holographic War Room
+                </div>
+              </div>
+            }
+          >
+            <VirtualOffice3D
+              fullScreen
+              state={corp.state}
+              presences={officePresences}
+              visibleAgentIds={allAgentIds}
+              selectedAgentId={hqSelectedAgentId}
+              graphicsMode={graphicsMode}
+              focusAgentRequest={focusAgentRequest}
+              focusZoneRequest={focusZoneRequest}
+              onSelectAgent={setHqSelectedAgentId}
+              onFallbackTo2D={() => setHqViewMode('2d')}
+            />
+          </Suspense>
+        ) : (
+          <Hq2DListView
             state={corp.state}
             presences={officePresences}
-            visibleAgentIds={allAgentIds}
             selectedAgentId={hqSelectedAgentId}
             onSelectAgent={setHqSelectedAgentId}
-            onFallbackTo2D={() => {
-              setActiveTab('office');
-              setShellMode('control_center');
-            }}
+            onFocusZoneIn3D={handleFocusZoneIn3D}
+            onFocusAgentIn3D={handleFocusAgentIn3D}
           />
-        </Suspense>
-
-        {/* Top-Left Compact Floating Pill (solid rgba — zero backdrop-filter over WebGL) */}
-        <div
-          data-testid="hq-top-left-pill"
-          className="pointer-events-auto fixed left-3 top-3 z-30 flex max-w-[54vw] items-center gap-2 rounded-full border border-slate-700/90 bg-[#0B111D]/92 px-3 py-1.5 shadow-xl sm:max-w-none"
-        >
-          <span className="font-display text-xs font-bold tracking-tight text-slate-100 whitespace-nowrap sm:text-sm">
-            CorpOS HQ
-          </span>
-          <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-slate-700" />
-          <div className="flex min-w-0 items-center gap-1.5 truncate font-mono text-[10px] tabular-nums text-slate-300 sm:text-[11px]">
-            <span className="text-slate-200 whitespace-nowrap">
-              {corp.state.agents.length} Agents
-            </span>
-            <span aria-hidden="true" className="hidden text-slate-600 sm:inline">·</span>
-            <span className="hidden text-cyan-300 whitespace-nowrap sm:inline">
-              {workingCount} Active
-            </span>
-            {(pendingApprovals > 0 || awaitingCount > 0) && (
-              <>
-                <span aria-hidden="true" className="text-slate-600">·</span>
-                <span className="font-semibold text-amber-300 whitespace-nowrap">
-                  {Math.max(pendingApprovals, awaitingCount)} Pending
-                </span>
-              </>
-            )}
-            {corp.state.company.emergencyStopped && (
-              <>
-                <span aria-hidden="true" className="text-slate-600">·</span>
-                <span className="font-semibold text-rose-400 whitespace-nowrap">
-                  STOPPED
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Top-Right Compact Floating Action Pills (Control Center + Kill Switch) */}
-        <div className="pointer-events-auto fixed right-3 top-3 z-30 flex items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="open-control-center-btn"
-            onClick={() => {
-              setHqSelectedAgentId(null);
-              setShellMode('control_center');
-            }}
-            aria-label="Open Control Center"
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-sky-500/60 bg-[#0B111D]/94 px-3 py-1.5 text-xs font-semibold text-slate-100 shadow-xl hover:border-sky-400 hover:bg-sky-600/20 whitespace-nowrap"
-          >
-            <LayoutDashboard className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-            <span>Control Center</span>
-            {pendingApprovals > 0 && (
-              <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-amber-300">
-                {pendingApprovals}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            disabled={corp.busy}
-            onClick={() => corp.toggleKillSwitch()}
-            aria-label={
-              corp.state.company.emergencyStopped
-                ? 'Resume operations'
-                : 'Engage emergency kill switch'
-            }
-            title={
-              corp.state.company.emergencyStopped
-                ? 'Resume Operations'
-                : 'Emergency Kill Switch'
-            }
-            className={`inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-semibold shadow-xl whitespace-nowrap sm:px-3 ${
-              corp.state.company.emergencyStopped
-                ? 'border border-emerald-400/70 bg-emerald-600 text-white hover:bg-emerald-500'
-                : 'border border-rose-500/55 bg-[#1B0D14]/94 text-rose-300 hover:bg-rose-950'
-            }`}
-          >
-            <ShieldAlert className="h-4 w-4 shrink-0" />
-            <span className="hidden sm:inline">
-              {corp.state.company.emergencyStopped ? 'Resume Ops' : 'Kill Switch'}
-            </span>
-          </button>
-        </div>
+        )}
 
         {/* Floating Runtime Error Toast */}
         {corp.error && (
           <div
             role="alert"
-            className="fixed left-1/2 top-16 z-40 flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-3 rounded-lg border border-rose-500/50 bg-[#1B0D14]/95 px-4 py-2.5 text-xs text-rose-200 shadow-xl"
+            className="fixed left-1/2 top-[76px] z-40 flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-3 rounded-xl border border-rose-500/50 bg-[#1B0D14]/95 px-4 py-2.5 text-xs text-rose-200 shadow-xl"
           >
             <span className="truncate">{corp.error}</span>
             <button
@@ -319,13 +297,14 @@ export default function App() {
           </div>
         )}
 
-        {/* In-Place 1-Click Agent Desk Drawer directly over Full-Screen 3D HQ */}
+        {/* In-Place 1-Click Agent Detail Panel / Mobile Bottom Sheet */}
         {selectedHqPresence && (
           <AgentDeskDrawer
             presence={selectedHqPresence}
             state={corp.state}
             busy={corp.busy}
             onClose={() => setHqSelectedAgentId(null)}
+            onLocateIn3D={handleFocusAgentIn3D}
             onSetAgentStatus={corp.setAgentStatus}
             onRollbackPrompt={corp.rollbackAgentPrompt}
             onDecideApproval={corp.decideApproval}
@@ -353,7 +332,7 @@ export default function App() {
               <span className="font-display text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap">
                 CorpOS
               </span>
-              <span className="font-mono text-[11px] text-slate-500">v4.0</span>
+              <span className="font-mono text-[11px] text-slate-500">v4.7</span>
             </div>
 
             <div className="border-b border-slate-800/80 p-3">
