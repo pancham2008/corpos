@@ -14170,9 +14170,13 @@ test('138. Part 8C Public Agency Showcase (public/agency.html) passes Zoya 100/1
   assert.equal(
     qa.passed,
     true,
-    `public/agency.html failed Zoya QA (${qa.score}/100): ${JSON.stringify(qa.issues)}`,
+    `public/agency.html failed Zoya QA (${qa.score}/100): ${qa.defects.join('; ')}`,
   );
-  assert.equal(qa.score, 100, `Expected Zoya score 100/100, got ${qa.score}/100: ${JSON.stringify(qa.issues)}`);
+  assert.equal(
+    qa.score,
+    100,
+    `Expected Zoya score 100/100, got ${qa.score}/100: ${qa.defects.join('; ')}`,
+  );
 
   // 2. Zero hardcoded secrets, zero broken wa.me/? links, and valid compilable inline JS
   const secretScan = scanForSecrets(html);
