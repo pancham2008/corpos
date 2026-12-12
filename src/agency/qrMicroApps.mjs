@@ -481,12 +481,47 @@ const ARCHETYPE_CONFIGS = {
   },
 };
 
-function normalizeItemsForArchetype(appType, customItems) {
+const EXTRACTED_MENU_ARCHETYPES = new Set([
+  'hotel_qr_menu',
+  'salon_gym_qr_booking',
+  'midc_qr_catalog',
+  'clinic_qr_token',
+]);
+
+function mapExtractedVegTag(veg, fallbackDiet) {
+  const tag = String(veg || '').trim().toUpperCase();
+  if (tag === 'VEG' || tag === 'PURE_VEG') return 'veg';
+  if (tag === 'NON_VEG' || tag === 'NONVEG') return 'nonveg';
+  if (tag === 'EGG') return 'egg';
+  return fallbackDiet || 'veg';
+}
+
+function normalizeItemsForArchetype(appType, customItems, extractedMenuItems) {
   const cfg = ARCHETYPE_CONFIGS[appType];
-  if (!Array.isArray(customItems) || customItems.length === 0) {
+  const hasExplicitItems = Array.isArray(customItems) && customItems.length > 0;
+  const hasExtractedItems =
+    !hasExplicitItems &&
+    EXTRACTED_MENU_ARCHETYPES.has(appType) &&
+    Array.isArray(extractedMenuItems) &&
+    extractedMenuItems.length > 0;
+
+  const sourceItems = hasExplicitItems
+    ? customItems
+    : hasExtractedItems
+      ? extractedMenuItems.map((m, idx) => ({
+          id: `vision-${idx + 1}`,
+          name: m.name,
+          category: m.category,
+          price: Number.isFinite(Number(m.priceInr)) ? Number(m.priceInr) : Number(m.price),
+          diet: mapExtractedVegTag(m.veg, cfg.defaultItems[idx % cfg.defaultItems.length]?.diet),
+          desc: m.description || m.desc || '',
+        }))
+      : null;
+
+  if (!sourceItems || sourceItems.length === 0) {
     return cfg.defaultItems;
   }
-  const cleaned = customItems
+  const cleaned = sourceItems
     .map((item, idx) => {
       if (typeof item === 'string') {
         const name = cleanText(item, 80);
@@ -500,23 +535,37 @@ function normalizeItemsForArchetype(appType, customItems) {
       }
       if (!item || typeof item !== 'object') return null;
       const base = cfg.defaultItems[idx % cfg.defaultItems.length];
+      const rawPrice = Number(item.priceInr ?? item.price);
+      const diet =
+        item.diet === 'nonveg'
+          ? 'nonveg'
+          : item.diet === 'egg'
+            ? 'egg'
+            : item.diet === 'veg'
+              ? 'veg'
+              : item.veg
+                ? mapExtractedVegTag(item.veg, base.diet)
+                : base.diet;
       return {
         ...base,
         id: cleanText(item.id || `item-${idx + 1}`, 32).replace(/[^A-Za-z0-9_-]/g, '') || `item-${idx + 1}`,
         name: cleanText(item.name || base.name, 90),
         category: cleanText(item.category || base.category, 40),
-        diet: item.diet === 'nonveg' ? 'nonveg' : item.diet === 'veg' ? 'veg' : base.diet,
-        price: Number.isFinite(Number(item.price)) && Number(item.price) > 0 ? Number(item.price) : base.price,
+        diet,
+        price: Number.isFinite(rawPrice) && rawPrice >= 0 ? Math.round(rawPrice) : base.price,
         moq: Number.isFinite(Number(item.moq)) && Number(item.moq) > 0 ? Number(item.moq) : base.moq,
         duration: item.duration ? cleanText(item.duration, 40) : base.duration,
         area: item.area ? cleanText(item.area, 40) : base.area,
         sku: item.sku ? cleanText(item.sku, 24) : base.sku,
         spec: item.spec ? cleanText(item.spec, 120) : base.spec,
-        desc: cleanText(item.desc || base.desc || '', 160),
+        desc: cleanText(item.desc || item.description || base.desc || '', 160),
         featured: idx === 0,
       };
     })
     .filter(Boolean);
+  if (cleaned.length === 0) {
+    return cfg.defaultItems;
+  }
   // Ensure at least 4 cards for Zoya agencyDepth QA
   while (cleaned.length < 4) {
     const fallback = cfg.defaultItems[cleaned.length % cfg.defaultItems.length];
@@ -626,7 +675,7 @@ function buildInteractivePanelHtml(appType, { items, slots, brochureUrl, whatsap
             (item, idx) => `
           <article class="service-card${idx === 0 ? ' service-card--featured' : ''}" data-item-id="${escapeHtmlLocal(item.id)}" data-diet="${escapeHtmlLocal(item.diet || 'veg')}" data-cat="${escapeHtmlLocal(item.category)}" data-price="${Number(item.price)}" data-name="${escapeHtmlLocal(item.name)}">
             <div class="card-top">
-              <span class="diet-badge diet-${escapeHtmlLocal(item.diet || 'veg')}">${item.diet === 'nonveg' ? 'Non-Veg' : 'Veg'}</span>
+              <span class="diet-badge diet-${escapeHtmlLocal(item.diet || 'veg')}">${item.diet === 'nonveg' ? 'Non-Veg' : item.diet === 'egg' ? 'Egg' : 'Veg'}</span>
               <span class="cat-tag">${escapeHtmlLocal(item.category)}</span>
             </div>
             <h3>${escapeHtmlLocal(item.name)}</h3>
@@ -1591,11 +1640,34 @@ export function buildQrMicroAppBundle({
     validTokenHashes[tok.resourceId] = tok.commitHash;
   }
 
-  const normalizedItems = normalizeItemsForArchetype(normalizedType, items);
-  const safeLogoUrl = sanitizeMediaUrl(clientBrief?.logo_url || '');
-  const safeOwnerPhoto = sanitizeMediaUrl(clientBrief?.owner_photo_url || '');
+  const normalizedItems = normalizeItemsForArchetype(
+    normalizedType,
+    items,
+    clientBrief?.extracted_menu_items,
+  );
+  const blockedRawImageUrls = Array.isArray(clientBrief?.blocked_raw_image_urls)
+    ? [...new Set(clientBrief.blocked_raw_image_urls.map((u) => String(u || '').trim()).filter(Boolean))]
+    : [];
+  const blockedUrlSet = new Set(blockedRawImageUrls.map((u) => u.toLowerCase()));
+  const allowCleanMediaUrl = (raw) => {
+    const safe = sanitizeMediaUrl(raw || '');
+    if (!safe) return '';
+    return blockedUrlSet.has(safe.trim().toLowerCase()) ? '' : safe;
+  };
+
+  const safeLogoUrl = allowCleanMediaUrl(
+    clientBrief?.media_pack?.logo_url || clientBrief?.logo_url || '',
+  );
+  const safeOwnerPhoto = allowCleanMediaUrl(
+    clientBrief?.media_pack?.owner_photo_url || clientBrief?.owner_photo_url || '',
+  );
+  const rawGalleryPool = [
+    ...(Array.isArray(clientBrief?.media_pack?.gallery_urls) ? clientBrief.media_pack.gallery_urls : []),
+    ...(Array.isArray(clientBrief?.gallery_images) ? clientBrief.gallery_images : []),
+  ];
+  const safeGalleryUrls = [...new Set(rawGalleryPool.map((u) => allowCleanMediaUrl(u)).filter(Boolean))].slice(0, 8);
   const safeBrochureUrl = sanitizeMediaUrl(clientBrief?.brochure_pdf_url || '');
-  const safeMapUrl = sanitizeMediaUrl(clientBrief?.map_url || '');
+  const safeMapUrl = sanitizeMediaUrl(clientBrief?.map_url || clientBrief?.google_maps_url || '');
 
   const p = cfg.palette;
   const directWaUrl = `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
@@ -1755,6 +1827,10 @@ export function buildQrMicroAppBundle({
     }
     .diet-veg { background: #DCFCE7; color: #166534; }
     .diet-nonveg { background: #FEE2E2; color: #991B1B; }
+    .diet-egg { background: #FEF3C7; color: #92400E; }
+    .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+    .gallery-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
+    .gallery-card img { width: 100%; height: 180px; object-fit: cover; display: block; }
     .service-card h3 { font-family: var(--font-heading); font-size: 20px; line-height: 1.25; }
     .card-desc { font-size: 14px; color: var(--muted); }
     .card-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 8px; border-top: 1px solid var(--border); }
@@ -1897,6 +1973,21 @@ export function buildQrMicroAppBundle({
 
     ${interactiveHtml}
 
+    ${safeGalleryUrls.length > 0 ? `<section class="section-block" id="gallery">
+      <span class="eyebrow">Signature Showcase</span>
+      <h2>Fresh From ${escapeHtmlLocal(businessName)}</h2>
+      <div class="gallery-grid">
+        ${safeGalleryUrls
+          .map(
+            (url, idx) => `
+          <figure class="gallery-card">
+            <img src="${escapeHtmlLocal(url)}" alt="${escapeHtmlLocal(businessName)} showcase photo ${idx + 1}" loading="lazy" decoding="async" />
+          </figure>`,
+          )
+          .join('')}
+      </div>
+    </section>` : ''}
+
     <section class="section-block" id="leader">
       <span class="eyebrow">Trusted Local Leadership</span>
       <h2>${escapeHtmlLocal(ownerName || cfg.leaderDefaults.title)}</h2>
@@ -1996,6 +2087,7 @@ export function buildQrMicroAppBundle({
     mode: 'final',
     whatsappNumber: whatsappDigits,
     ownerName: ownerName || undefined,
+    blockedRawImageUrls,
   });
 
   return {

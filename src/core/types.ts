@@ -1161,6 +1161,56 @@ export type OnboardingStatus =
 
 export type ClientDeliveryMode = 'file_handoff' | 'managed_live';
 
+export type VisionAssetCategory =
+  | 'PAPER_MENU_OR_RATE_CARD'
+  | 'VISITING_CARD'
+  | 'BRAND_LOGO'
+  | 'OWNER_OR_DOCTOR_PHOTO'
+  | 'SHOP_OR_PRODUCT_GALLERY'
+  | 'UNUSABLE_OR_IRRELEVANT';
+
+export interface ExtractedMenuItem {
+  name: string;
+  category: string;
+  priceInr: number;
+  veg: 'VEG' | 'NON_VEG' | 'EGG' | 'NA';
+  description?: string;
+}
+
+export interface ExtractedVisitingCard {
+  businessName?: string;
+  ownerName?: string;
+  phone?: string;
+  whatsapp?: string;
+  email?: string;
+  address?: string;
+  services?: string[];
+}
+
+export interface VisionExtractionResult {
+  category: VisionAssetCategory;
+  routingAction:
+    | 'EXTRACT_DATA_ONLY'
+    | 'PLACE_IN_MEDIA_SLOT'
+    | 'REJECT_POLITELY'
+    | 'NEEDS_MANUAL_REVIEW';
+  doNotRenderRawImage: boolean;
+  confidence: number;
+  menuItems: ExtractedMenuItem[];
+  visitingCard?: ExtractedVisitingCard;
+  suggestedSlot?: 'logo_url' | 'owner_photo_url' | 'gallery_urls';
+  sanitizedMediaUrl?: string;
+  warnings: string[];
+  trustTag: 'EXTERNAL_UNTRUSTED';
+  clientReplyHint?: string;
+}
+
+export interface ClientMediaPack {
+  logo_url?: string | null;
+  owner_photo_url?: string | null;
+  gallery_urls?: string[];
+}
+
 export interface ClientBrief {
   business_name: string;
   contact_name: string;
@@ -1179,6 +1229,9 @@ export interface ClientBrief {
   logo_url?: string | null;
   owner_photo_url?: string | null;
   gallery_images?: string[];
+  media_pack?: ClientMediaPack;
+  extracted_menu_items?: ExtractedMenuItem[];
+  blocked_raw_image_urls?: string[];
   video_url?: string | null;
   brochure_pdf_url?: string | null;
   map_url?: string | null;

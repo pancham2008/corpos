@@ -205,6 +205,27 @@ function isCleanStudioServiceTitle(raw, ownerName = null) {
   return true;
 }
 
+function buildBlockedImageUrlSet(clientBrief) {
+  const list = Array.isArray(clientBrief?.blocked_raw_image_urls)
+    ? clientBrief.blocked_raw_image_urls
+    : [];
+  const set = new Set();
+  for (const raw of list) {
+    const trimmed = String(raw || '').trim().toLowerCase();
+    if (trimmed) set.add(trimmed);
+    const safe = sanitizeMediaUrl(raw);
+    if (safe) set.add(safe.trim().toLowerCase());
+  }
+  return set;
+}
+
+function sanitizeAllowedMediaUrl(rawUrl, blockedSet) {
+  const safe = sanitizeMediaUrl(rawUrl);
+  if (!safe) return null;
+  if (blockedSet && blockedSet.has(safe.trim().toLowerCase())) return null;
+  return safe;
+}
+
 function sanitizeBriefForStudio(clientBrief) {
   if (!clientBrief || typeof clientBrief !== 'object') return clientBrief;
   const ownerName = clientBrief.owner_name ? sanitizeStudioField(clientBrief.owner_name, 80) : null;
@@ -212,14 +233,44 @@ function sanitizeBriefForStudio(clientBrief) {
     ? sanitizeStudioField(clientBrief.owner_qualification, 80)
     : null;
   const resolvedAddress = resolveBriefAddress(clientBrief);
-  const safeLogoUrl = sanitizeMediaUrl(clientBrief.logo_url);
-  const safeOwnerPhotoUrl = sanitizeMediaUrl(clientBrief.owner_photo_url);
-  const safeGalleryImages = Array.isArray(clientBrief.gallery_images)
-    ? [...new Set(clientBrief.gallery_images.map((u) => sanitizeMediaUrl(u)).filter(Boolean))].slice(0, 12)
+  const blockedSet = buildBlockedImageUrlSet(clientBrief);
+  const blockedRawImageUrls = Array.isArray(clientBrief.blocked_raw_image_urls)
+    ? [...new Set(clientBrief.blocked_raw_image_urls.map((u) => String(u || '').trim()).filter(Boolean))]
     : [];
+  const safeLogoUrl = sanitizeAllowedMediaUrl(
+    clientBrief.media_pack?.logo_url ?? clientBrief.logo_url,
+    blockedSet,
+  );
+  const safeOwnerPhotoUrl = sanitizeAllowedMediaUrl(
+    clientBrief.media_pack?.owner_photo_url ?? clientBrief.owner_photo_url,
+    blockedSet,
+  );
+  const combinedGallery = [
+    ...(Array.isArray(clientBrief.media_pack?.gallery_urls) ? clientBrief.media_pack.gallery_urls : []),
+    ...(Array.isArray(clientBrief.gallery_images) ? clientBrief.gallery_images : []),
+  ];
+  const safeGalleryImages = [
+    ...new Set(combinedGallery.map((u) => sanitizeAllowedMediaUrl(u, blockedSet)).filter(Boolean)),
+  ].slice(0, 12);
   const safeVideoUrl = sanitizeMediaUrl(clientBrief.video_url);
   const safeBrochurePdfUrl = sanitizeMediaUrl(clientBrief.brochure_pdf_url);
   const safeMapUrl = sanitizeMediaUrl(clientBrief.map_url || clientBrief.google_maps_url);
+
+  const rawServices = Array.isArray(clientBrief.services) ? clientBrief.services : [];
+  const fallbackMenuServices =
+    rawServices.length === 0 && Array.isArray(clientBrief.extracted_menu_items)
+      ? clientBrief.extracted_menu_items
+          .slice(0, 8)
+          .map((item) => {
+            const name = sanitizeStudioField(item?.name || '', 55);
+            const price = Number(item?.priceInr);
+            if (!name) return '';
+            return Number.isFinite(price) && price > 0 ? `${name} (₹${Math.round(price)})` : name;
+          })
+          .filter(Boolean)
+      : [];
+  const servicesSource = rawServices.length > 0 ? rawServices : fallbackMenuServices;
+
   return {
     ...clientBrief,
     business_name: clientBrief.business_name ? sanitizeStudioField(clientBrief.business_name, 100) : '',
@@ -235,16 +286,20 @@ function sanitizeBriefForStudio(clientBrief) {
     logo_url: safeLogoUrl,
     owner_photo_url: safeOwnerPhotoUrl,
     gallery_images: safeGalleryImages,
+    media_pack: {
+      logo_url: safeLogoUrl,
+      owner_photo_url: safeOwnerPhotoUrl,
+      gallery_urls: safeGalleryImages.slice(0, 8),
+    },
+    blocked_raw_image_urls: blockedRawImageUrls,
     video_url: safeVideoUrl,
     brochure_pdf_url: safeBrochurePdfUrl,
     brand_colors: clientBrief.brand_colors
       ? sanitizeStudioField(clientBrief.brand_colors, 60)
       : null,
-    services: Array.isArray(clientBrief.services)
-      ? clientBrief.services
-          .map((s) => sanitizeStudioField(s, 70))
-          .filter((s) => isCleanStudioServiceTitle(s, ownerName))
-      : [],
+    services: servicesSource
+      .map((s) => sanitizeStudioField(s, 70))
+      .filter((s) => isCleanStudioServiceTitle(s, ownerName)),
   };
 }
 
@@ -280,11 +335,22 @@ function isDirectVideoFileUrl(url) {
 }
 
 function resolveClientMediaPack(clientBrief) {
-  const logoUrl = sanitizeMediaUrl(clientBrief?.logo_url);
-  const ownerPhotoUrl = sanitizeMediaUrl(clientBrief?.owner_photo_url);
-  const galleryImages = Array.isArray(clientBrief?.gallery_images)
-    ? [...new Set(clientBrief.gallery_images.map((u) => sanitizeMediaUrl(u)).filter(Boolean))].slice(0, 12)
-    : [];
+  const blockedSet = buildBlockedImageUrlSet(clientBrief);
+  const logoUrl = sanitizeAllowedMediaUrl(
+    clientBrief?.media_pack?.logo_url ?? clientBrief?.logo_url,
+    blockedSet,
+  );
+  const ownerPhotoUrl = sanitizeAllowedMediaUrl(
+    clientBrief?.media_pack?.owner_photo_url ?? clientBrief?.owner_photo_url,
+    blockedSet,
+  );
+  const rawGallery = [
+    ...(Array.isArray(clientBrief?.media_pack?.gallery_urls) ? clientBrief.media_pack.gallery_urls : []),
+    ...(Array.isArray(clientBrief?.gallery_images) ? clientBrief.gallery_images : []),
+  ];
+  const galleryImages = [
+    ...new Set(rawGallery.map((u) => sanitizeAllowedMediaUrl(u, blockedSet)).filter(Boolean)),
+  ].slice(0, 12);
   const videoUrl = sanitizeMediaUrl(clientBrief?.video_url);
   const youtubeEmbedUrl = extractYouTubeEmbedUrl(videoUrl);
   const directVideoUrl = !youtubeEmbedUrl && isDirectVideoFileUrl(videoUrl) ? videoUrl : null;
@@ -4209,7 +4275,43 @@ export function runExecutableHtmlQa(html, context = {}) {
     defects.push('UNESCAPED_XSS_PAYLOAD');
   }
 
-  checks.securityAudit = !hasRawSecrets && !hasUnsafeUri && !hasInlineEventXss && !hasRawScriptBreakout;
+  // 18. Blocked Raw Paper-Menu / Visiting-Card Image Guard (Part 9 Smart Vision Photo Brain)
+  const blockedRawUrls = Array.isArray(context.blockedRawImageUrls)
+    ? context.blockedRawImageUrls
+    : Array.isArray(context.clientBrief?.blocked_raw_image_urls)
+      ? context.clientBrief.blocked_raw_image_urls
+      : [];
+  let hasBlockedRawImage = false;
+  if (blockedRawUrls.length > 0) {
+    const blockedNormalized = new Set(
+      blockedRawUrls
+        .map((u) => String(u || '').trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const imgSrcRe = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+    let imgMatch;
+    while ((imgMatch = imgSrcRe.exec(htmlWithoutScripts)) !== null) {
+      const rawSrc = (imgMatch[1] ?? imgMatch[2] ?? '')
+        .replace(/&amp;/gi, '&')
+        .trim()
+        .toLowerCase();
+      if (rawSrc && blockedNormalized.has(rawSrc)) {
+        hasBlockedRawImage = true;
+        break;
+      }
+    }
+    if (hasBlockedRawImage) {
+      defects.push('BLOCKED_RAW_IMAGE_RENDERED');
+    }
+  }
+  checks.noBlockedRawImages = !hasBlockedRawImage;
+
+  checks.securityAudit =
+    !hasRawSecrets &&
+    !hasUnsafeUri &&
+    !hasInlineEventXss &&
+    !hasRawScriptBreakout &&
+    !hasBlockedRawImage;
 
   const uniqueDefects = [...new Set(defects)];
   const penaltyPerDefect = 15;
@@ -4225,6 +4327,11 @@ export function runExecutableHtmlQa(html, context = {}) {
     serviceCardCount,
   };
 }
+
+/**
+ * Alias for Zoya QA HTML auditor (`auditWebsiteHtml` -> `runExecutableHtmlQa`).
+ */
+export const auditWebsiteHtml = runExecutableHtmlQa;
 
 /**
  * Full 4-Agent MetaGPT SOP Assembly-Line Orchestrator.
@@ -4319,6 +4426,7 @@ export function buildWebsiteWithWebStudio({
     mode,
     whatsappNumber: effectiveWaPhone,
     ownerName: cleanBrief?.owner_name || null,
+    blockedRawImageUrls: cleanBrief?.blocked_raw_image_urls || [],
   };
   let qa = runExecutableHtmlQa(html, qaContext);
   let repairPasses = 0;
@@ -6359,6 +6467,7 @@ ${serviceBookingHtml}`,
     mode,
     whatsappNumber: verifiedWaDigits,
     ownerName: cleanBrief?.owner_name || null,
+    blockedRawImageUrls: cleanBrief?.blocked_raw_image_urls || [],
   });
   emitStage('qa-design-critic', 'QA_CRITIC_PASSED', {
     mode,

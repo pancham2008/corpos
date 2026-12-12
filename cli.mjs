@@ -110,6 +110,8 @@ import {
   QR_MICRO_APP_TYPES,
   slugifyServiceName,
 } from './src/agency/web-studio.mjs';
+import { classifyAndExtractPhoto } from './src/agency/visionExtractor.ts';
+import { ingestClientPhotoAsset } from './src/agency/clientOnboarding.ts';
 import { deployDirectoryToCloudflarePages } from './src/integrations/cloudflarePages.ts';
 import {
   approveSopUpgrade,
@@ -211,6 +213,7 @@ Usage:
   node cli.mjs pipeline followups-due
   node cli.mjs pipeline analytics
   node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|followup_due|followup_approve|objection_send|revision_feedback_send|revision_approve>
+  node cli.mjs vision scan --file <path> [--deal <deal_id>] [--source-url <url>] [--mock-category <category>] [--json]
   node cli.mjs samples list
   node cli.mjs samples add "<title>" "<niche>" "<demo_url>" [--summary "<text>"] [--outcomes "<text>"]
   node cli.mjs media plan "<topic>"
@@ -2111,6 +2114,125 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       );
       if (!result.qa.passed) {
         process.exitCode = 1;
+      }
+      return;
+    }
+
+    if (cmd === 'vision') {
+      const sub = (positionalArgs[0] || '').toLowerCase();
+      if (sub !== 'scan') {
+        throw new Error(
+          'Usage: node cli.mjs vision scan --file <path> [--deal <deal_id>] [--source-url <url>] [--mock-category <category>] [--json]',
+        );
+      }
+
+      let rest = positionalArgs.slice(1);
+      const jsonMode = rest.includes('--json');
+      rest = rest.filter((token) => token !== '--json');
+
+      const takeFlag = (flag) => {
+        const parsed = extractFlagValue(rest, flag);
+        rest = parsed.remaining;
+        return parsed.value;
+      };
+
+      const filePath = (takeFlag('--file') || '').trim();
+      const dealId = (takeFlag('--deal') || '').trim() || undefined;
+      const sourceUrl = (takeFlag('--source-url') || '').trim() || undefined;
+      const mockCategory = (takeFlag('--mock-category') || '').trim() || undefined;
+
+      if (!filePath) {
+        throw new Error(
+          'Usage: node cli.mjs vision scan --file <path> [--deal <deal_id>] [--source-url <url>] [--mock-category <category>] [--json]',
+        );
+      }
+
+      const scanOpts = {
+        filePath,
+        sourceUrl,
+        mockCategory,
+        apiKey: env.CORPOS_GEMINI_KEY || env.CORPOS_GEMINI_API_KEY || undefined,
+        model: env.CORPOS_VISION_MODEL || undefined,
+        ...(runtimeDeps.fetchImpl ? { fetchImpl: runtimeDeps.fetchImpl } : {}),
+        ...(runtimeDeps.visionClassifier
+          ? { visionClassifier: runtimeDeps.visionClassifier }
+          : {}),
+      };
+
+      let extraction;
+      let ingestion = null;
+      if (dealId) {
+        ingestion = await ingestClientPhotoAsset({
+          ...scanOpts,
+          dealId,
+          storage,
+          orchestrator,
+        });
+        extraction = ingestion.extraction;
+      } else {
+        extraction = await classifyAndExtractPhoto(scanOpts);
+      }
+
+      if (jsonMode) {
+        const out = ingestion
+          ? {
+              dealId: ingestion.dealId,
+              eventType: ingestion.eventType ?? null,
+              persisted: ingestion.persisted,
+              eventLogged: ingestion.eventLogged,
+              extraction,
+              briefSummary: {
+                extractedMenuItems: ingestion.brief.extracted_menu_items?.length ?? 0,
+                blockedRawImageUrls: ingestion.brief.blocked_raw_image_urls ?? [],
+                mediaPack: ingestion.brief.media_pack ?? null,
+              },
+            }
+          : extraction;
+        console.log(JSON.stringify(out, null, 2));
+        return;
+      }
+
+      console.log('=== CorpOS Smart Vision Photo Brain ===');
+      console.log(`Category:             ${extraction.category}`);
+      console.log(`Routing Action:       ${extraction.routingAction}`);
+      console.log(`Do Not Render Raw:    ${extraction.doNotRenderRawImage}`);
+      console.log(`Confidence:           ${extraction.confidence}`);
+      console.log(`Trust Tag:            ${extraction.trustTag}`);
+      if (extraction.suggestedSlot) {
+        console.log(`Target Media Slot:    ${extraction.suggestedSlot}`);
+      }
+      if (extraction.sanitizedMediaUrl) {
+        console.log(`Sanitized Media URL:  ${extraction.sanitizedMediaUrl}`);
+      }
+      if (extraction.menuItems.length > 0) {
+        console.log(`Extracted Menu Items: ${extraction.menuItems.length}`);
+        for (const item of extraction.menuItems.slice(0, 10)) {
+          console.log(
+            `  - [${item.veg}] ${item.name} (${item.category}) — ₹${item.priceInr}`,
+          );
+        }
+      }
+      if (extraction.visitingCard) {
+        const c = extraction.visitingCard;
+        console.log('Extracted Visiting Card:');
+        if (c.businessName) console.log(`  Business:  ${c.businessName}`);
+        if (c.ownerName) console.log(`  Owner:     ${c.ownerName}`);
+        if (c.phone) console.log(`  Phone:     ${c.phone}`);
+        if (c.whatsapp) console.log(`  WhatsApp:  ${c.whatsapp}`);
+        if (c.email) console.log(`  Email:     ${c.email}`);
+        if (c.address) console.log(`  Address:   ${c.address}`);
+        if (c.services?.length) console.log(`  Services:  ${c.services.join(', ')}`);
+      }
+      if (extraction.warnings.length > 0) {
+        console.log(`Warnings:             ${extraction.warnings.join(' | ')}`);
+      }
+      if (extraction.clientReplyHint) {
+        console.log(`Client Reply Hint:    ${extraction.clientReplyHint}`);
+      }
+      if (ingestion) {
+        console.log(
+          `Deal Update:          ${ingestion.dealId} (persisted=${ingestion.persisted}, event=${ingestion.eventType ?? 'NONE'})`,
+        );
       }
       return;
     }

@@ -12,7 +12,13 @@
  *   - Telegram-friendly ClientBrief formatter for `/brief <deal_id>`
  */
 
-import type { ClientBrief } from '../core/types.ts';
+import type {
+  ClientBrief,
+  ClientMediaPack,
+  DealEvent,
+  ExtractedMenuItem,
+  VisionExtractionResult,
+} from '../core/types.ts';
 import {
   AGENCY_POSITIONING_TAGLINE,
   FREE_HOSTING_DOMAIN_NOTE,
@@ -26,6 +32,10 @@ import {
 } from '../core/pricingCatalog.ts';
 import { sanitizeMediaUrl } from '../core/security.ts';
 import { escapeHtml } from './deliverableGenerator.ts';
+import {
+  classifyAndExtractPhoto,
+  type ClassifyAndExtractPhotoOptions,
+} from './visionExtractor.ts';
 
 const INJECTION_PATTERNS: readonly RegExp[] = [
   /ignore\s+(?:all\s+)?(?:prior|previous)\s+instructions?/gi,
@@ -387,6 +397,13 @@ export function createEmptyClientBrief(defaults?: {
     logo_url: null,
     owner_photo_url: null,
     gallery_images: [],
+    media_pack: {
+      logo_url: null,
+      owner_photo_url: null,
+      gallery_urls: [],
+    },
+    extracted_menu_items: [],
+    blocked_raw_image_urls: [],
     video_url: null,
     brochure_pdf_url: null,
     map_url: null,
@@ -540,14 +557,46 @@ export function extractClientBrief(
       existingBrief?.delivery_mode === 'managed_live'
         ? existingBrief.delivery_mode
         : null,
-    logo_url: sanitizeMediaUrl(existingBrief?.logo_url) ?? null,
-    owner_photo_url: sanitizeMediaUrl(existingBrief?.owner_photo_url) ?? null,
-    gallery_images: Array.isArray(existingBrief?.gallery_images)
+    logo_url: sanitizeMediaUrl(existingBrief?.logo_url ?? existingBrief?.media_pack?.logo_url) ?? null,
+    owner_photo_url:
+      sanitizeMediaUrl(existingBrief?.owner_photo_url ?? existingBrief?.media_pack?.owner_photo_url) ?? null,
+    gallery_images: Array.isArray(existingBrief?.gallery_images) || Array.isArray(existingBrief?.media_pack?.gallery_urls)
       ? dedupeStrings(
-          existingBrief.gallery_images
+          [
+            ...(Array.isArray(existingBrief?.gallery_images) ? existingBrief.gallery_images : []),
+            ...(Array.isArray(existingBrief?.media_pack?.gallery_urls)
+              ? existingBrief.media_pack.gallery_urls
+              : []),
+          ]
             .map((u) => sanitizeMediaUrl(u))
             .filter((u): u is string => Boolean(u)),
-        )
+        ).slice(0, 8)
+      : [],
+    media_pack: {
+      logo_url:
+        sanitizeMediaUrl(existingBrief?.media_pack?.logo_url ?? existingBrief?.logo_url) ?? null,
+      owner_photo_url:
+        sanitizeMediaUrl(
+          existingBrief?.media_pack?.owner_photo_url ?? existingBrief?.owner_photo_url,
+        ) ?? null,
+      gallery_urls: Array.isArray(existingBrief?.media_pack?.gallery_urls) || Array.isArray(existingBrief?.gallery_images)
+        ? dedupeStrings(
+            [
+              ...(Array.isArray(existingBrief?.media_pack?.gallery_urls)
+                ? existingBrief.media_pack.gallery_urls
+                : []),
+              ...(Array.isArray(existingBrief?.gallery_images) ? existingBrief.gallery_images : []),
+            ]
+              .map((u) => sanitizeMediaUrl(u))
+              .filter((u): u is string => Boolean(u)),
+          ).slice(0, 8)
+        : [],
+    },
+    extracted_menu_items: Array.isArray(existingBrief?.extracted_menu_items)
+      ? [...existingBrief.extracted_menu_items]
+      : [],
+    blocked_raw_image_urls: Array.isArray(existingBrief?.blocked_raw_image_urls)
+      ? dedupeStrings(existingBrief.blocked_raw_image_urls)
       : [],
     video_url: sanitizeMediaUrl(existingBrief?.video_url) ?? null,
     brochure_pdf_url: sanitizeMediaUrl(existingBrief?.brochure_pdf_url) ?? null,
@@ -1296,3 +1345,361 @@ export function buildRevisionFeedbackEmail(input: {
 
   return { subject, textBody, htmlBody };
 }
+
+// ============================================================================
+// Part 9: Smart Vision Photo Brain Ingestion -> ClientBrief + SQLite Deal Events
+// ============================================================================
+
+interface SqliteStatementLike {
+  get(...params: unknown[]): unknown;
+  run(...params: unknown[]): unknown;
+}
+
+interface SqliteDbLike {
+  prepare(sql: string): SqliteStatementLike;
+}
+
+interface StorageLike {
+  db?: SqliteDbLike;
+  appendDealEvent?: (event: DealEvent) => Promise<void> | void;
+  _cache?: {
+    agencyDeals?: Array<{ dealId: string; clientBrief?: ClientBrief | null }>;
+  };
+}
+
+export interface IngestClientPhotoAssetOptions extends ClassifyAndExtractPhotoOptions {
+  dealId?: string;
+  db?: SqliteDbLike;
+  storage?: StorageLike;
+  orchestrator?: { storage?: StorageLike };
+  brief?: Partial<ClientBrief> | null;
+  agentId?: string;
+  now?: string;
+}
+
+export interface IngestClientPhotoAssetResult {
+  extraction: VisionExtractionResult;
+  brief: ClientBrief;
+  dealId?: string;
+  eventType?: 'VISION_MENU_EXTRACTED' | 'VISION_CARD_EXTRACTED' | 'VISION_MEDIA_ROUTED';
+  persisted: boolean;
+  eventLogged: boolean;
+}
+
+function normalizeUrlForBlockMatch(url: string | null | undefined): string {
+  return String(url || '').trim();
+}
+
+function syncBriefMediaAndBlockedUrls(brief: ClientBrief): ClientBrief {
+  const blockedList = dedupeStrings(
+    (Array.isArray(brief.blocked_raw_image_urls) ? brief.blocked_raw_image_urls : [])
+      .map((u) => normalizeUrlForBlockMatch(u))
+      .filter(Boolean),
+  );
+  const blockedSet = new Set(blockedList.map((u) => u.toLowerCase()));
+
+  const isNotBlocked = (u: string | null | undefined): u is string => {
+    if (!u) return false;
+    return !blockedSet.has(u.trim().toLowerCase());
+  };
+
+  const rawLogo = sanitizeMediaUrl(brief.media_pack?.logo_url ?? brief.logo_url) ?? null;
+  const rawOwner =
+    sanitizeMediaUrl(brief.media_pack?.owner_photo_url ?? brief.owner_photo_url) ?? null;
+  const rawGallery = dedupeStrings(
+    [
+      ...(Array.isArray(brief.media_pack?.gallery_urls) ? brief.media_pack.gallery_urls : []),
+      ...(Array.isArray(brief.gallery_images) ? brief.gallery_images : []),
+    ]
+      .map((u) => sanitizeMediaUrl(u))
+      .filter((u): u is string => Boolean(u)),
+  );
+
+  const safeLogo = isNotBlocked(rawLogo) ? rawLogo : null;
+  const safeOwner = isNotBlocked(rawOwner) ? rawOwner : null;
+  const safeGallery = rawGallery.filter((u) => isNotBlocked(u)).slice(0, 8);
+
+  const mediaPack: ClientMediaPack = {
+    logo_url: safeLogo,
+    owner_photo_url: safeOwner,
+    gallery_urls: safeGallery,
+  };
+
+  brief.logo_url = safeLogo;
+  brief.owner_photo_url = safeOwner;
+  brief.gallery_images = [...safeGallery];
+  brief.media_pack = mediaPack;
+  brief.blocked_raw_image_urls = blockedList;
+
+  const missing: string[] = [];
+  if (!brief.whatsapp_number) missing.push('whatsapp_number');
+  if (!brief.services || brief.services.length === 0) missing.push('services');
+  if (!brief.business_timings) missing.push('business_timings');
+  if (!brief.address) missing.push('address');
+  if (!brief.brand_colors) missing.push('brand_colors');
+  brief.missing_fields = missing;
+  brief.brief_complete = Boolean(brief.whatsapp_number && brief.services.length > 0);
+  return brief;
+}
+
+function mergeExtractedMenuItems(
+  existing: ExtractedMenuItem[] | undefined,
+  incoming: ExtractedMenuItem[],
+): ExtractedMenuItem[] {
+  const map = new Map<string, ExtractedMenuItem>();
+  for (const item of existing ?? []) {
+    if (!item?.name) continue;
+    const key = item.name.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!map.has(key)) map.set(key, item);
+  }
+  for (const item of incoming) {
+    if (!item?.name) continue;
+    const key = item.name.toLowerCase().replace(/\s+/g, ' ').trim();
+    map.set(key, item);
+  }
+  return Array.from(map.values()).slice(0, 80);
+}
+
+/**
+ * Ingests any client-sent photo asset through the Smart Vision Photo Brain (`visionExtractor.ts`),
+ * routes extracted paper-menu items / visiting-card data / brand media cleanly into `ClientBrief`,
+ * strictly blocks paper-menu & visiting-card URLs from `media_pack`, logs a zero-secret audit event
+ * into `deal_events`, and persists `client_brief_json` back to SQLite `agency_deals`.
+ */
+export async function ingestClientPhotoAsset(
+  options: IngestClientPhotoAssetOptions,
+): Promise<IngestClientPhotoAssetResult> {
+  const extraction = await classifyAndExtractPhoto(options);
+  const storage = options.storage ?? options.orchestrator?.storage;
+  const db: SqliteDbLike | undefined = options.db ?? storage?.db;
+  const dealId = options.dealId?.trim() || undefined;
+  const now = options.now || new Date().toISOString();
+  const agentId = options.agentId || 'sales-support';
+
+  // 1. Load existing ClientBrief from SQLite `agency_deals` (when available) or options.brief
+  let loadedFromDb: Partial<ClientBrief> | null = null;
+  let dbClientName: string | undefined;
+  if (db && dealId) {
+    try {
+      const row = db
+        .prepare('SELECT client_name, client_brief_json FROM agency_deals WHERE deal_id = ?')
+        .get(dealId) as { client_name?: string; client_brief_json?: string | null } | undefined;
+      if (row) {
+        dbClientName = row.client_name || undefined;
+        if (row.client_brief_json) {
+          const parsed = JSON.parse(row.client_brief_json);
+          if (parsed && typeof parsed === 'object') {
+            loadedFromDb = parsed as Partial<ClientBrief>;
+          }
+        }
+      }
+    } catch {
+      loadedFromDb = null;
+    }
+  }
+
+  const baseSource = loadedFromDb || options.brief || {};
+  const brief: ClientBrief = {
+    ...createEmptyClientBrief({
+      businessName: baseSource.business_name || dbClientName,
+      contactName: baseSource.contact_name,
+    }),
+    ...baseSource,
+    services: Array.isArray(baseSource.services) ? [...baseSource.services] : [],
+    special_requests: Array.isArray(baseSource.special_requests)
+      ? [...baseSource.special_requests]
+      : [],
+    selected_addons: Array.isArray(baseSource.selected_addons)
+      ? [...baseSource.selected_addons]
+      : [],
+    extracted_menu_items: Array.isArray(baseSource.extracted_menu_items)
+      ? [...baseSource.extracted_menu_items]
+      : [],
+    blocked_raw_image_urls: Array.isArray(baseSource.blocked_raw_image_urls)
+      ? [...baseSource.blocked_raw_image_urls]
+      : [],
+  };
+
+  let eventType: 'VISION_MENU_EXTRACTED' | 'VISION_CARD_EXTRACTED' | 'VISION_MEDIA_ROUTED' | undefined;
+  let eventPayload: Record<string, unknown> = {};
+
+  const recordBlockedSourceUrl = () => {
+    const rawUrl = normalizeUrlForBlockMatch(options.sourceUrl);
+    if (!rawUrl) return;
+    const safeCandidate = sanitizeMediaUrl(rawUrl) || rawUrl;
+    brief.blocked_raw_image_urls = dedupeStrings([
+      ...(brief.blocked_raw_image_urls ?? []),
+      rawUrl,
+      safeCandidate,
+    ]);
+  };
+
+  // 2. Apply strict 6-category routing rules
+  if (extraction.category === 'PAPER_MENU_OR_RATE_CARD') {
+    brief.extracted_menu_items = mergeExtractedMenuItems(
+      brief.extracted_menu_items,
+      extraction.menuItems,
+    );
+    if (brief.services.length === 0 && extraction.menuItems.length > 0) {
+      brief.services = dedupeStrings(
+        extraction.menuItems.slice(0, 8).map((item) => item.name),
+      );
+    }
+    recordBlockedSourceUrl();
+    eventType = 'VISION_MENU_EXTRACTED';
+    eventPayload = {
+      category: extraction.category,
+      routingAction: extraction.routingAction,
+      doNotRenderRawImage: true,
+      extractedItemCount: extraction.menuItems.length,
+      totalMenuItems: brief.extracted_menu_items.length,
+      trustTag: extraction.trustTag,
+    };
+  } else if (extraction.category === 'VISITING_CARD') {
+    const card = extraction.visitingCard;
+    if (card) {
+      if (card.businessName && !brief.business_name) {
+        brief.business_name = card.businessName;
+      }
+      if (card.ownerName && !brief.owner_name) {
+        brief.owner_name = card.ownerName;
+      }
+      if (card.whatsapp && !brief.whatsapp_number) {
+        const normWa = normalizeWhatsAppNumber(card.whatsapp);
+        if (normWa) brief.whatsapp_number = normWa;
+      }
+      if (card.phone && !brief.phone_number) {
+        const normPhone = normalizeWhatsAppNumber(card.phone);
+        if (normPhone) brief.phone_number = normPhone;
+      }
+      if (!brief.whatsapp_number && brief.phone_number) {
+        brief.whatsapp_number = brief.phone_number;
+      }
+      if (card.address && !brief.address) {
+        brief.address = card.address;
+      }
+      if (Array.isArray(card.services) && card.services.length > 0) {
+        brief.services = dedupeStrings([...brief.services, ...card.services]).slice(0, 15);
+      }
+    }
+    recordBlockedSourceUrl();
+    eventType = 'VISION_CARD_EXTRACTED';
+    eventPayload = {
+      category: extraction.category,
+      routingAction: extraction.routingAction,
+      doNotRenderRawImage: true,
+      fieldsExtracted: card ? Object.keys(card) : [],
+      trustTag: extraction.trustTag,
+    };
+  } else if (
+    extraction.category === 'BRAND_LOGO' ||
+    extraction.category === 'OWNER_OR_DOCTOR_PHOTO' ||
+    extraction.category === 'SHOP_OR_PRODUCT_GALLERY'
+  ) {
+    const safeUrl = extraction.sanitizedMediaUrl || sanitizeMediaUrl(options.sourceUrl) || undefined;
+    if (safeUrl) {
+      const currentPack: ClientMediaPack = {
+        logo_url: brief.media_pack?.logo_url ?? brief.logo_url ?? null,
+        owner_photo_url: brief.media_pack?.owner_photo_url ?? brief.owner_photo_url ?? null,
+        gallery_urls: dedupeStrings([
+          ...(brief.media_pack?.gallery_urls ?? []),
+          ...(brief.gallery_images ?? []),
+        ]),
+      };
+      if (extraction.category === 'BRAND_LOGO') {
+        currentPack.logo_url = safeUrl;
+        brief.logo_url = safeUrl;
+      } else if (extraction.category === 'OWNER_OR_DOCTOR_PHOTO') {
+        currentPack.owner_photo_url = safeUrl;
+        brief.owner_photo_url = safeUrl;
+      } else {
+        currentPack.gallery_urls = dedupeStrings([
+          ...(currentPack.gallery_urls ?? []),
+          safeUrl,
+        ]).slice(0, 8);
+        brief.gallery_images = [...currentPack.gallery_urls];
+      }
+      brief.media_pack = currentPack;
+    }
+    eventType = 'VISION_MEDIA_ROUTED';
+    eventPayload = {
+      category: extraction.category,
+      routingAction: extraction.routingAction,
+      doNotRenderRawImage: false,
+      targetSlot: extraction.suggestedSlot ?? null,
+      routed: Boolean(safeUrl),
+      trustTag: extraction.trustTag,
+    };
+  } else {
+    recordBlockedSourceUrl();
+  }
+
+  // Always enforce blocked-URL exclusion & media_pack <-> flat field sync
+  syncBriefMediaAndBlockedUrls(brief);
+
+  // 3. Persist updated client_brief_json to SQLite `agency_deals`
+  let persisted = false;
+  if (db && dealId) {
+    try {
+      const result = db
+        .prepare(
+          'UPDATE agency_deals SET client_brief_json = ?, updated_at = ? WHERE deal_id = ?',
+        )
+        .run(JSON.stringify(brief), now, dealId) as { changes?: number } | undefined;
+      persisted = (result?.changes ?? 0) > 0;
+      if (storage?._cache?.agencyDeals) {
+        const cached = storage._cache.agencyDeals.find((d) => d.dealId === dealId);
+        if (cached) {
+          cached.clientBrief = brief;
+        }
+      }
+    } catch {
+      persisted = false;
+    }
+  }
+
+  // 4. Append zero-secret audit event into `deal_events`
+  let eventLogged = false;
+  if (eventType && dealId && (storage?.appendDealEvent || db)) {
+    const dealEvent: DealEvent = {
+      id: `evt-vision-${dealId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      dealId,
+      agentId,
+      eventType,
+      payload: eventPayload,
+      createdAt: now,
+    };
+    try {
+      if (typeof storage?.appendDealEvent === 'function') {
+        await storage.appendDealEvent(dealEvent);
+        eventLogged = true;
+      } else if (db) {
+        db.prepare(
+          `INSERT OR IGNORE INTO deal_events (
+            id, deal_id, agent_id, event_type, payload_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?)`,
+        ).run(
+          dealEvent.id,
+          dealEvent.dealId,
+          dealEvent.agentId,
+          dealEvent.eventType,
+          JSON.stringify(dealEvent.payload),
+          dealEvent.createdAt,
+        );
+        eventLogged = true;
+      }
+    } catch {
+      eventLogged = false;
+    }
+  }
+
+  return {
+    extraction,
+    brief,
+    ...(dealId ? { dealId } : {}),
+    ...(eventType ? { eventType } : {}),
+    persisted,
+    eventLogged,
+  };
+}
+
