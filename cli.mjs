@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CorpOS v4.6.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 38 Agents, L0–L5 Policy Engine).
+ * CorpOS v4.6.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 41 Agents, L0–L5 Policy Engine).
  * Commands:
  *   corpos init
  *   corpos status
@@ -93,6 +93,13 @@ import { generateMondayDigest } from './src/agency/mondayDigest.ts';
 import { syncGmailReplies } from './src/agency/gmailSync.ts';
 import { runAgencyLoop } from './src/agency/runAgency.ts';
 import {
+  approveSopUpgrade,
+  listSopUpgradeProposals,
+  rejectSopUpgrade,
+  rollbackSopUpgrade,
+  runAcademyTrainingCycle,
+} from './src/agency/trainingAcademy.ts';
+import {
   collectAuthSystemHealth,
   formatAuthHealthReport,
   formatSelfHealingSummary,
@@ -126,12 +133,17 @@ function resolveDbPath(override, env = process.env) {
 }
 
 function printHelp() {
-  console.log(`CorpOS v4.6.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 38 Agents, L0–L5 Policy Engine)
+  console.log(`CorpOS v4.6.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 41 Agents, L0–L5 Policy Engine)
 Usage:
   node cli.mjs init
   node cli.mjs status
   node cli.mjs agent sop <agent_id>
   node cli.mjs agent audit-sops
+  node cli.mjs academy train <agent_id> "<topic>"
+  node cli.mjs academy list [agent_id]
+  node cli.mjs academy approve <proposal_id>
+  node cli.mjs academy reject <proposal_id>
+  node cli.mjs academy rollback <proposal_id>
   node cli.mjs auth health
   node cli.mjs edge drain
   node cli.mjs ops heal [--stall-ms <ms>]
@@ -1610,7 +1622,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       }
       if (sub === 'audit-sops') {
         const result = auditAllAgentSops(agents);
-        console.log(`=== CorpOS 38-Agent SOP Contract Audit ===`);
+        console.log(`=== CorpOS ${result.total}-Agent SOP Contract Audit ===`);
         if (result.failures.length === 0) {
           console.log(`${result.passed}/${result.total} PASSED`);
         } else {
@@ -1682,6 +1694,90 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       return;
     }
 
+    if (cmd === 'academy') {
+      const sub = (positionalArgs[0] || 'list').toLowerCase();
+      if (sub === 'train') {
+        const targetAgentId = positionalArgs[1];
+        const topic = positionalArgs.slice(2).join(' ').trim();
+        if (!targetAgentId || !topic) {
+          throw new Error('Usage: node cli.mjs academy train <agent_id> "<topic>"');
+        }
+        const res = await runAcademyTrainingCycle(orchestrator, {
+          targetAgentId,
+          topic,
+          env,
+          fetchImpl,
+          sourcesOverride: runtimeDeps.sourcesOverride,
+        });
+        console.log(res.summaryText);
+        if (res.proposal) {
+          console.log(
+            `Proposal: ${res.proposal.id} | Status: ${res.proposal.status} | Score: ${res.proposal.evalScore}/100 | Version: ${res.proposal.fromVersion} -> ${res.proposal.toVersion}`,
+          );
+        }
+        if (!res.ok) {
+          process.exitCode = 1;
+        }
+        return;
+      }
+
+      if (sub === 'list') {
+        const filterAgentId = positionalArgs[1] || undefined;
+        const proposals = listSopUpgradeProposals(orchestrator, filterAgentId);
+        console.log(`=== CorpOS Training Academy Proposals (${proposals.length}) ===`);
+        if (proposals.length === 0) {
+          console.log('No SOP upgrade proposals yet. Run: node cli.mjs academy train <agent_id> "<topic>"');
+          return;
+        }
+        for (const p of proposals) {
+          console.log(
+            `- ${p.id} | ${p.targetAgentId} | ${p.fromVersion} -> ${p.toVersion} | ${p.status} | score=${p.evalScore}/100 | rules=${p.addedRules.length} | "${p.topic}"`,
+          );
+        }
+        return;
+      }
+
+      if (sub === 'approve') {
+        const proposalId = positionalArgs[1];
+        if (!proposalId) {
+          throw new Error('Usage: node cli.mjs academy approve <proposal_id>');
+        }
+        const res = await approveSopUpgrade(orchestrator, proposalId, {
+          env,
+          fetchImpl,
+        });
+        console.log(res.message);
+        if (!res.ok) process.exitCode = 1;
+        return;
+      }
+
+      if (sub === 'reject') {
+        const proposalId = positionalArgs[1];
+        if (!proposalId) {
+          throw new Error('Usage: node cli.mjs academy reject <proposal_id>');
+        }
+        const res = await rejectSopUpgrade(orchestrator, proposalId);
+        console.log(res.message);
+        if (!res.ok) process.exitCode = 1;
+        return;
+      }
+
+      if (sub === 'rollback') {
+        const proposalId = positionalArgs[1];
+        if (!proposalId) {
+          throw new Error('Usage: node cli.mjs academy rollback <proposal_id>');
+        }
+        const res = await rollbackSopUpgrade(orchestrator, proposalId);
+        console.log(res.message);
+        if (!res.ok) process.exitCode = 1;
+        return;
+      }
+
+      throw new Error(
+        'Usage: node cli.mjs academy [train <agent_id> "<topic>" | list | approve <proposal_id> | reject <proposal_id> | rollback <proposal_id>]',
+      );
+    }
+
     if (cmd === 'run-agency') {
       const once = positionalArgs.includes('--once');
       const controller = new AbortController();
@@ -1693,7 +1789,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         process.once('SIGINT', onSignal);
         process.once('SIGTERM', onSignal);
         console.log(
-          '=== CorpOS v4.6.0 Unified Zero-Bash Agency Runner (38 Specialists) ===',
+          '=== CorpOS v4.6.0 Unified Zero-Bash Agency Runner (41 Specialists) ===',
         );
         console.log(
           'Running Edge D1 Drain + Vikrant Telegram Long-Poll + 5-min Gmail/Follow-Up/Self-Heal Maintenance. Press Ctrl+C to stop.',

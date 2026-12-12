@@ -35,6 +35,12 @@ import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import { runAutonomousTick } from '../core/scheduler.ts';
 import { verifyAuditChain } from '../core/security.ts';
 import {
+  approveSopUpgrade,
+  rejectSopUpgrade,
+  rollbackSopUpgrade,
+  runAcademyTrainingCycle,
+} from '../agency/trainingAcademy.ts';
+import {
   collectAuthSystemHealth,
   formatAuthHealthReport,
   formatSelfHealingSummary,
@@ -526,6 +532,170 @@ export async function handleTelegramUpdate(
       };
     }
 
+    // Handle CorpOS Training Academy 1-Click Callbacks (academy_approve:<id>, academy_reject:<id>, academy_rollback:<id>)
+    const academyMatch = callbackData.match(
+      /^(academy_approve|academy_reject|academy_rollback):([a-zA-Z0-9_-]+)$/,
+    );
+    if (academyMatch) {
+      const academyAction = academyMatch[1] as
+        | 'academy_approve'
+        | 'academy_reject'
+        | 'academy_rollback';
+      const proposalId = academyMatch[2];
+      const academyLabel =
+        academyAction === 'academy_approve'
+          ? 'Approve SOP Upgrade'
+          : academyAction === 'academy_reject'
+            ? 'Reject SOP Upgrade'
+            : 'Rollback SOP';
+      const hasMessageId = cb.message?.message_id !== undefined;
+
+      if (typeof orchestrator.storage.recordTelegramCallback === 'function') {
+        await orchestrator.storage.recordTelegramCallback({
+          callbackQueryId: cb.id,
+          dealId: proposalId,
+          action: academyAction,
+          status: 'IN_PROGRESS',
+          processedAt: nowIso(),
+        });
+      }
+
+      if (botToken) {
+        try {
+          await telegramApiCall(
+            botToken,
+            'answerCallbackQuery',
+            {
+              callback_query_id: cb.id,
+              text: `Processing ${academyLabel}...`,
+            },
+            fetchImpl,
+          );
+        } catch {
+          // Continue executing Academy action even if immediate ack fails
+        }
+        if (hasMessageId) {
+          try {
+            await telegramApiCall(
+              botToken,
+              'editMessageReplyMarkup',
+              {
+                chat_id: ownerChatId,
+                message_id: cb.message!.message_id,
+                reply_markup: {
+                  inline_keyboard: [
+                    [{ text: `⏳ ${academyLabel} (In Progress)`, callback_data: 'noop' }],
+                  ],
+                },
+              },
+              fetchImpl,
+            );
+          } catch {
+            // Ignore edit errors
+          }
+        }
+      }
+
+      if (typeof orchestrator.reloadFromStorage === 'function') {
+        orchestrator.reloadFromStorage();
+      }
+
+      const academyRes =
+        academyAction === 'academy_approve'
+          ? await approveSopUpgrade(orchestrator, proposalId, {
+              env: options.env,
+              fetchImpl,
+              skipAutoTelegramNotify: true,
+            })
+          : academyAction === 'academy_reject'
+            ? await rejectSopUpgrade(orchestrator, proposalId)
+            : await rollbackSopUpgrade(orchestrator, proposalId);
+
+      if (typeof orchestrator.storage.recordTelegramCallback === 'function') {
+        await orchestrator.storage.recordTelegramCallback({
+          callbackQueryId: cb.id,
+          dealId: proposalId,
+          action: academyAction,
+          status: academyRes.ok ? 'COMPLETED' : 'FAILED',
+          processedAt: nowIso(),
+        });
+      }
+
+      await orchestrator.appendAudit({
+        actorId: `owner:telegram:${ownerChatId}`,
+        eventType: 'TELEGRAM_CALLBACK',
+        targetId: proposalId,
+        outcome: academyRes.ok ? 'ALLOW' : 'DENY',
+        details: `Vikrant processed Training Academy callback ${callbackData} -> ok=${academyRes.ok} (${academyRes.proposal?.status ?? 'UNKNOWN'}).`,
+      });
+
+      let sentToTelegram = false;
+      if (botToken) {
+        if (hasMessageId) {
+          try {
+            const finalBtn = academyRes.ok
+              ? academyAction === 'academy_approve'
+                ? '✅ SOP Upgraded'
+                : academyAction === 'academy_reject'
+                  ? '❌ SOP Rejected'
+                  : '↩️ SOP Rolled Back'
+              : `❌ Failed — ${academyLabel}`;
+            await telegramApiCall(
+              botToken,
+              'editMessageReplyMarkup',
+              {
+                chat_id: ownerChatId,
+                message_id: cb.message!.message_id,
+                reply_markup: {
+                  inline_keyboard: [
+                    [
+                      {
+                        text: finalBtn,
+                        callback_data: academyRes.ok ? 'noop' : callbackData,
+                      },
+                    ],
+                  ],
+                },
+              },
+              fetchImpl,
+            );
+          } catch {
+            // Ignore markup edit failures
+          }
+        }
+        try {
+          const msgPayload: Record<string, unknown> = {
+            chat_id: ownerChatId,
+            text: academyRes.message,
+            disable_web_page_preview: true,
+          };
+          if (academyRes.replyMarkup) {
+            msgPayload.reply_markup = academyRes.replyMarkup;
+          }
+          const sent = await telegramApiCall(
+            botToken,
+            'sendMessage',
+            msgPayload,
+            fetchImpl,
+          );
+          sentToTelegram = sent.ok;
+        } catch {
+          sentToTelegram = false;
+        }
+      }
+
+      return {
+        accepted: academyRes.ok,
+        command: callbackData,
+        callbackData,
+        replyText: academyRes.message,
+        replyMarkup: academyRes.replyMarkup,
+        sentToTelegram,
+        securityDenied: false,
+        updateId: update.update_id,
+      };
+    }
+
     const match = callbackData.match(
       /^cb:(lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|revision_feedback_send|revision_approve|followup_approve|objection_send):([a-zA-Z0-9_-]+)$/,
     );
@@ -961,6 +1131,25 @@ export async function handleTelegramUpdate(
       env: options.env,
     });
     replyText = formatSelfHealingSummary(report);
+  } else if (cmd === '/train') {
+    const targetAgentId = parts[1] ?? '';
+    const topic = parts.slice(2).join(' ').trim();
+    if (!targetAgentId || !topic) {
+      replyText =
+        'Usage: /train <agent_id> <topic> (e.g. /train sales-copywriter 2026 conversion copywriting)';
+    } else {
+      const trainRes = await runAcademyTrainingCycle(orchestrator, {
+        targetAgentId,
+        topic,
+        env: options.env,
+        fetchImpl,
+        skipAutoTelegramNotify: true,
+      });
+      replyText = trainRes.summaryText;
+      if (trainRes.ok && trainRes.replyMarkup) {
+        commandReplyMarkup = trainRes.replyMarkup;
+      }
+    }
   } else if (cmd === '/resume') {
     await orchestrator.resumeFromKillSwitch(
       'Owner resumed operations via Telegram /resume',
@@ -968,7 +1157,7 @@ export async function handleTelegramUpdate(
     replyText = 'Emergency Kill Switch disengaged. Autonomous operations resumed.';
   } else {
     replyText =
-      'Supported commands: /status, /health, /heal, /stats, /deals, /sync, /brief <deal_id>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
+      'Supported commands: /status, /health, /heal, /stats, /deals, /sync, /brief <deal_id>, /train <agent_id> <topic>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
   }
 
   await orchestrator.appendAudit({

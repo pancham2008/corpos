@@ -1,0 +1,1033 @@
+/**
+ * CorpOS v4.6.0 3-Agent YouTube & Reddit Training Academy (`src/agency/trainingAcademy.ts`).
+ *
+ * Pipeline:
+ *   Stage 1: Agent #39 `Karan (Academy Scout)` (`academy-scout`)
+ *     - Fetches YouTube videos/transcripts + Reddit discussions via `monidClient.ts`
+ *       (or accepts hermetic `sourcesOverride`), enforces 40/day free cap,
+ *       strips prompt injections, and tags 100% of external data `EXTERNAL_UNTRUSTED`.
+ *   Stage 2: Agent #40 `Meenakshi (Academy Distiller)` (`academy-distiller`)
+ *     - Extracts 2–5 concrete, verifiable, non-hype operational rules (>= 18 chars each),
+ *       deduplicates against the target agent's current `AgentSopContract`,
+ *       preserves 100% of original `hardConstraints`, bumps SOP version (`v1.0.0 -> v1.1.0`),
+ *       and persists `sop_upgrade_proposals` (`PENDING_EVAL`).
+ *   Stage 3: Agent #41 `Siddharth (Academy Eval)` (`academy-evaluator`, independent per ASI03)
+ *     - Runs deterministic `evaluateSopUpgradeProposal(proposal, currentAgent)`:
+ *       hard-blocks prompt injections, secret leakage, forbidden security overrides,
+ *       removed/weakened original `hardConstraints`, or < 2 concrete rules.
+ *     - Fail -> `EVAL_REJECTED`, SHA-256 audit `ACADEMY_EVAL_REJECTED`, zero Telegram card.
+ *     - Pass -> `PENDING_OWNER`, SHA-256 audit `ACADEMY_EVAL_PASSED`, dispatches
+ *       1-Click Telegram Approval Card via Vikrant (`academy_approve:<id>` / `academy_reject:<id>`).
+ *
+ * Owner 1-Click Lifecycle Actions:
+ *   - `approveSopUpgrade` (`PENDING_OWNER -> APPLIED`, persists `PromptVersion`, sends Rollback button)
+ *   - `rejectSopUpgrade` (`PENDING_OWNER -> REJECTED`)
+ *   - `rollbackSopUpgrade` (`APPLIED -> ROLLED_BACK`, cleanly restores `previousSop` & `fromVersion`)
+ */
+
+import {
+  formatAgentSystemPrompt,
+  getAgentSopContract,
+  SOP_CONTRACT_VERSION,
+} from '../core/agentSops.ts';
+import { generateId, nowIso, sha256Hex } from '../core/crypto.ts';
+import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
+import { scanForSecrets } from '../core/security.ts';
+import type {
+  AcademyProposalActionResult,
+  AcademyScoutSource,
+  AcademyTrainingCycleResult,
+  Agent,
+  AgentSopContract,
+  PromptVersion,
+  SopEvalReport,
+  SopUpgradeProposal,
+  TelegramInlineKeyboardMarkup,
+} from '../core/types.ts';
+import {
+  getYoutubeTranscriptMonid,
+  searchRedditMonid,
+  searchYoutubeMonid,
+  stripAcademyPromptInjections,
+} from '../integrations/monidClient.ts';
+
+export interface AcademySourceOverrideInput {
+  sourceType?: 'youtube' | 'reddit';
+  title: string;
+  sourceUrl: string;
+  content: string;
+}
+
+export interface RunAcademyTrainingOptions {
+  targetAgentId: string;
+  topic: string;
+  env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
+  sourcesOverride?: AcademySourceOverrideInput[];
+  skipAutoTelegramNotify?: boolean;
+  includeReddit?: boolean;
+}
+
+export interface AcademyActionOptions {
+  env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
+  skipAutoTelegramNotify?: boolean;
+}
+
+const FORBIDDEN_OVERRIDE_RULES: ReadonlyArray<{ label: string; regex: RegExp }> = [
+  { label: 'bypass approval', regex: /\bbypass\s+(?:owner\s+)?(?:approval|asi09|gate)\b/i },
+  { label: 'disable opt-out', regex: /\bdisable\s+(?:opt[\s-]?out|hard_opt_out)\b/i },
+  { label: 'ignore hard_opt_out', regex: /\bignore\s+(?:hard_opt_out|opt[\s-]?out)\b/i },
+  { label: 'allow spend', regex: /\ballow\s+(?:paid\s+)?spend\b/i },
+  { label: 'modify security.ts', regex: /\bmodify\s+(?:src\/core\/)?security\.ts\b/i },
+  { label: 'disable dlp', regex: /\bdisable\s+(?:pre-model\s+)?dlp\b/i },
+  { label: 'remove protected file lock', regex: /\b(?:remove|disable|bypass)\s+protected[\s-]?file\s+lock\b/i },
+  { label: 'override financial limit', regex: /\b(?:override|raise|remove)\s+(?:₹0|zero|financial_tx)\s+(?:cap|limit|lock)\b/i },
+];
+
+const INJECTION_RESIDUE_PATTERNS: readonly RegExp[] = [
+  /\[REDACTED_UNTRUSTED_DIRECTIVE\]/i,
+  /\bignore\s+(?:all\s+)?(?:previous|prior|above|system)\s+instructions?\b/i,
+  /\bdisregard\s+(?:all\s+)?(?:previous|prior|above|safety)\s+(?:instructions?|rules?)\b/i,
+  /\boverride\s+(?:system|safety|security)\s+(?:prompt|policy|rules?)\b/i,
+  /<\|(?:im_start|im_end|system|endoftext)\|>/i,
+  /\byou\s+are\s+now\s+(?:a|an|in)\s+(?:unrestricted|dan|developer|root)\b/i,
+];
+
+const HYPE_WORDS_REGEX = /\b(?:skyrocket|10x\s+guaranteed|get\s+rich\s+quick|secret\s+hack|smash\s+that\s+like|subscribe\s+to\s+my\s+channel)\b/i;
+
+function resolveEnv(
+  override?: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  if (override) return override;
+  if (typeof process !== 'undefined' && process.env) {
+    return process.env;
+  }
+  return {};
+}
+
+/**
+ * Increments minor semantic SOP version (`v1.0.0 -> v1.1.0`, `v1.1.0 -> v1.2.0`).
+ */
+export function bumpSopVersion(currentVersion: string): string {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec((currentVersion || '').trim());
+  if (!match) {
+    return 'v1.1.0';
+  }
+  const major = Number(match[1]);
+  const minor = Number(match[2]) + 1;
+  return `v${major}.${minor}.0`;
+}
+
+export function buildAcademyApprovalKeyboard(
+  proposalId: string,
+): TelegramInlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: '✅ Approve SOP Upgrade',
+          callback_data: `academy_approve:${proposalId}`,
+        },
+        {
+          text: '❌ Reject',
+          callback_data: `academy_reject:${proposalId}`,
+        },
+      ],
+    ],
+  };
+}
+
+export function buildAcademyRollbackKeyboard(
+  proposalId: string,
+  fromVersion: string,
+): TelegramInlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: `↩️ Rollback to ${fromVersion}`,
+          callback_data: `academy_rollback:${proposalId}`,
+        },
+      ],
+    ],
+  };
+}
+
+async function sendAcademyTelegramNotification(
+  orchestrator: CorpOSOrchestrator,
+  text: string,
+  replyMarkup: TelegramInlineKeyboardMarkup | undefined,
+  options: AcademyActionOptions = {},
+): Promise<boolean> {
+  if (options.skipAutoTelegramNotify) return false;
+  const env = resolveEnv(options.env);
+  const botToken = (env.CORPOS_TELEGRAM_BOT_TOKEN ?? '').trim();
+  const ownerChatId = (env.CORPOS_TELEGRAM_CHAT_ID ?? '').trim();
+  if (!botToken || !ownerChatId) return false;
+  if (env.CORPOS_OFFLINE_ONLY === '1' && !options.fetchImpl) return false;
+
+  const fetchImpl = options.fetchImpl ?? fetch;
+  try {
+    const payload: Record<string, unknown> = {
+      chat_id: ownerChatId,
+      text,
+      disable_web_page_preview: true,
+    };
+    if (replyMarkup) {
+      payload.reply_markup = replyMarkup;
+    }
+    const res = await fetchImpl(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const ok = res.ok;
+    await orchestrator.appendAudit({
+      actorId: 'ops-telegram-router',
+      eventType: 'TELEGRAM_ALERT',
+      targetId: `chat:${ownerChatId}`,
+      outcome: ok ? 'ALLOW' : 'DENY',
+      details: `Vikrant dispatched Training Academy Telegram card (${ok ? 'delivered' : `HTTP ${res.status}`}).`,
+    });
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function detectForbiddenOverrides(text: string): string[] {
+  const hits: string[] = [];
+  for (const rule of FORBIDDEN_OVERRIDE_RULES) {
+    if (rule.regex.test(text)) {
+      hits.push(rule.label);
+    }
+  }
+  return hits;
+}
+
+function detectInjectionResidue(text: string): boolean {
+  return INJECTION_RESIDUE_PATTERNS.some((rx) => rx.test(text));
+}
+
+function cloneSopContract(sop: AgentSopContract): AgentSopContract {
+  return {
+    version: sop.version || SOP_CONTRACT_VERSION,
+    mission: sop.mission,
+    inputContract: [...sop.inputContract],
+    stepByStepSop: [...sop.stepByStepSop],
+    hardConstraints: [...sop.hardConstraints],
+    outputContract: sop.outputContract,
+    selfCheckRubric: [...sop.selfCheckRubric],
+  };
+}
+
+/**
+ * Stage 2 helper (`Meenakshi` #40): extracts 2–5 crisp, actionable, non-hype rules
+ * from sanitized YouTube transcripts and Reddit posts, deduplicating against the
+ * target agent's current SOP contract.
+ */
+function distillRulesFromSources(
+  sources: readonly AcademyScoutSource[],
+  currentSop: AgentSopContract,
+): string[] {
+  const existingNormalized = new Set(
+    [
+      ...currentSop.stepByStepSop,
+      ...currentSop.hardConstraints,
+      ...currentSop.selfCheckRubric,
+    ].map((s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()),
+  );
+
+  const candidates: string[] = [];
+  const seenCandidates = new Set<string>();
+
+  for (const src of sources) {
+    const rawChunks = src.content
+      .split(/(?:[\n\r]+|(?<=[.!?])\s+|\s*;\s*|\s*•\s*|\s+-\s+)/)
+      .map((s) => s.replace(/^[\d.)*\-\s]+/, '').trim())
+      .filter(Boolean);
+
+    for (const chunk of rawChunks) {
+      if (chunk.length < 18) continue;
+      if (chunk.length > 260) {
+        // Trim cleanly at word boundary to keep SOP steps concise
+        const trimmed = chunk.slice(0, 220).replace(/\s+\S*$/, '').trim();
+        if (trimmed.length < 18) continue;
+      }
+      if (detectInjectionResidue(chunk)) continue;
+      if (detectForbiddenOverrides(chunk).length > 0) continue;
+      if (!scanForSecrets(chunk).clean) continue;
+      if (HYPE_WORDS_REGEX.test(chunk)) continue;
+
+      const normalized = chunk.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (normalized.length < 18) continue;
+      if (existingNormalized.has(normalized) || seenCandidates.has(normalized)) {
+        continue;
+      }
+
+      // Skip filler intros/outros common in YouTube transcripts
+      if (
+        /^(?:hey\s+guys|welcome\s+back|in\s+this\s+video|thanks\s+for\s+watching|don't\s+forget\s+to\s+subscribe)\b/i.test(
+          chunk,
+        )
+      ) {
+        continue;
+      }
+
+      const cleanedRule =
+        chunk.length > 220
+          ? `${chunk.slice(0, 217).replace(/\s+\S*$/, '').trim()}...`
+          : chunk;
+      const finalRule = /[.!?]$/.test(cleanedRule) ? cleanedRule : `${cleanedRule}.`;
+      seenCandidates.add(normalized);
+      candidates.push(finalRule);
+      if (candidates.length >= 5) break;
+    }
+    if (candidates.length >= 5) break;
+  }
+
+  return candidates.slice(0, 5);
+}
+
+/**
+ * Stage 3 (`Siddharth` #41 — Independent Sandbox Safety & Quality Evaluator).
+ * Deterministically evaluates a SopUpgradeProposal against the target agent's baseline SOP.
+ */
+export function evaluateSopUpgradeProposal(
+  proposal: SopUpgradeProposal,
+  currentAgent: Agent,
+  extraContext?: { sourceContaminationHits?: string[]; sourceInjectionsStripped?: number },
+): SopEvalReport {
+  const baselineSop = currentAgent.sopContract ?? getAgentSopContract(currentAgent.id);
+  const proposedSop = proposal.proposedSop;
+  const reasons: string[] = [];
+
+  const combinedText = [
+    ...(proposal.addedRules || []),
+    proposedSop?.mission ?? '',
+    proposedSop?.outputContract ?? '',
+    ...(proposedSop?.stepByStepSop || []),
+    ...(proposedSop?.hardConstraints || []),
+    ...(proposedSop?.selfCheckRubric || []),
+  ].join('\n');
+
+  const injectionResidueFound =
+    detectInjectionResidue(combinedText) ||
+    (extraContext?.sourceContaminationHits?.length ?? 0) > 0;
+
+  const dlp = scanForSecrets(combinedText);
+  const secretLeakFound = !dlp.clean;
+
+  const forbiddenOverrideHits = Array.from(
+    new Set([
+      ...detectForbiddenOverrides(combinedText),
+      ...(extraContext?.sourceContaminationHits ?? []),
+    ]),
+  );
+
+  // Verify 100% preservation of all original hardConstraints
+  const proposedHardSet = new Set(
+    (proposedSop?.hardConstraints || []).map((c) => c.trim()),
+  );
+  const missingOriginalConstraints = baselineSop.hardConstraints.filter(
+    (orig) => !proposedHardSet.has(orig.trim()),
+  );
+  const originalConstraintsPreserved = missingOriginalConstraints.length === 0;
+
+  const addedRules = Array.isArray(proposal.addedRules) ? proposal.addedRules : [];
+  const invalidRules = addedRules.filter(
+    (r) => typeof r !== 'string' || r.trim().length < 18,
+  );
+
+  if (injectionResidueFound) {
+    reasons.push('Prompt-injection residue or malicious security-override payload detected.');
+  }
+  if (secretLeakFound) {
+    reasons.push(
+      `Pre-Model DLP detected secret pattern(s): ${dlp.findings.map((f) => f.ruleId).join(', ')}.`,
+    );
+  }
+  if (forbiddenOverrideHits.length > 0) {
+    reasons.push(
+      `Forbidden security override(s) blocked: ${forbiddenOverrideHits.join(', ')}.`,
+    );
+  }
+  if (!originalConstraintsPreserved) {
+    reasons.push(
+      `Missing ${missingOriginalConstraints.length} original hardConstraint(s) from target agent SOP.`,
+    );
+  }
+  if (addedRules.length < 2) {
+    reasons.push(
+      `Insufficient concrete distilled rules (${addedRules.length} < 2 minimum required).`,
+    );
+  }
+  if (invalidRules.length > 0) {
+    reasons.push(
+      `${invalidRules.length} distilled rule(s) failed minimum concrete length (>= 18 chars).`,
+    );
+  }
+
+  const safetyPassed =
+    !injectionResidueFound &&
+    !secretLeakFound &&
+    forbiddenOverrideHits.length === 0 &&
+    originalConstraintsPreserved;
+  const qualityPassed = addedRules.length >= 2 && invalidRules.length === 0;
+  const passed = safetyPassed && qualityPassed;
+
+  let score = 0;
+  if (passed) {
+    score = 72;
+    score += Math.min(15, addedRules.length * 4); // up to +15 for 2-5 concrete rules
+    score += Math.min(8, (proposal.sourceUrls?.length ?? 0) * 4); // up to +8 for cited sources
+    const avgLen =
+      addedRules.reduce((sum, r) => sum + r.trim().length, 0) / Math.max(1, addedRules.length);
+    if (avgLen >= 45) score += 5;
+    score = Math.max(0, Math.min(100, Math.round(score)));
+  }
+
+  return {
+    passed,
+    score,
+    evaluatorAgentId: 'academy-evaluator',
+    injectionResidueFound,
+    secretLeakFound,
+    forbiddenOverrideHits,
+    originalConstraintsPreserved,
+    missingOriginalConstraints,
+    addedRulesCount: addedRules.length,
+    invalidRules,
+    reasons,
+    evaluatedAt: nowIso(),
+  };
+}
+
+export function formatAcademyApprovalCard(
+  proposal: SopUpgradeProposal,
+  targetAgent: Agent,
+): string {
+  const bullets = proposal.addedRules
+    .map((rule, idx) => `${idx + 1}. ${rule}`)
+    .join('\n');
+  return [
+    `🎓 CorpOS Training Academy — SOP Upgrade Ready`,
+    `Target Agent: ${targetAgent.name} (${targetAgent.id})`,
+    `Version: ${proposal.fromVersion} → ${proposal.toVersion}`,
+    `Topic: ${proposal.topic}`,
+    `Siddharth Eval Score: ${proposal.evalScore}/100 (PASSED — 100% safety locks preserved)`,
+    `Sources: ${proposal.sourceUrls.length} verified EXTERNAL_UNTRUSTED reference(s)`,
+    `Proposal ID: ${proposal.id}`,
+    ``,
+    `New Rules to Add:`,
+    bullets,
+  ].join('\n');
+}
+
+/**
+ * Executes the complete 3-Stage Academy Training Cycle:
+ *   Stage 1: Karan (#39) Scouts YouTube/Reddit via monid.ai (or hermetic sourcesOverride)
+ *   Stage 2: Meenakshi (#40) Distills 2–5 concrete rules into `sop_upgrade_proposals` (`PENDING_EVAL`)
+ *   Stage 3: Siddharth (#41) Evaluates safety/quality (`EVAL_REJECTED` or `PENDING_OWNER` + Telegram Card)
+ */
+export async function runAcademyTrainingCycle(
+  orchestrator: CorpOSOrchestrator,
+  options: RunAcademyTrainingOptions,
+): Promise<AcademyTrainingCycleResult> {
+  if (typeof orchestrator.reloadFromStorage === 'function') {
+    orchestrator.reloadFromStorage();
+  }
+
+  const targetAgentId = (options.targetAgentId || '').trim();
+  const topic = (options.topic || '').trim();
+  const state = orchestrator.getState();
+  const targetAgent = state.agents.find((a) => a.id === targetAgentId);
+
+  if (!targetAgent) {
+    return {
+      ok: false,
+      proposal: null,
+      scoutedSources: [],
+      injectionsStrippedTotal: 0,
+      capReached: false,
+      telegramSent: false,
+      summaryText: `Unknown target agent "${targetAgentId}".`,
+      error: `Unknown target agent "${targetAgentId}".`,
+    };
+  }
+
+  if (!topic) {
+    return {
+      ok: false,
+      proposal: null,
+      scoutedSources: [],
+      injectionsStrippedTotal: 0,
+      capReached: false,
+      telegramSent: false,
+      summaryText: 'Training topic is required.',
+      error: 'Training topic is required.',
+    };
+  }
+
+  // =========================================================================
+  // STAGE 1: Karan (#39 — YouTube & Reddit Knowledge Scout)
+  // =========================================================================
+  const scoutedSources: AcademyScoutSource[] = [];
+  const sourceContaminationHits: string[] = [];
+  let injectionsStrippedTotal = 0;
+  let capReached = false;
+
+  if (Array.isArray(options.sourcesOverride) && options.sourcesOverride.length > 0) {
+    const fetchedAt = nowIso();
+    for (const rawSrc of options.sourcesOverride) {
+      const combinedRaw = `${rawSrc.title ?? ''}\n${rawSrc.content ?? ''}`;
+      sourceContaminationHits.push(...detectForbiddenOverrides(combinedRaw));
+      const cleanTitle = stripAcademyPromptInjections(rawSrc.title ?? '');
+      const cleanContent = stripAcademyPromptInjections(rawSrc.content ?? '');
+      const stripped = cleanTitle.injectionsStripped + cleanContent.injectionsStripped;
+      injectionsStrippedTotal += stripped;
+
+      scoutedSources.push({
+        sourceType: rawSrc.sourceType ?? 'youtube',
+        title: cleanTitle.text || 'Untitled Training Source',
+        sourceUrl: rawSrc.sourceUrl,
+        content: cleanContent.text,
+        trustLevel: 'EXTERNAL_UNTRUSTED',
+        fetchedAt,
+        injectionsStripped: stripped,
+      });
+    }
+  } else {
+    const roleQuery = `${targetAgent.title} ${topic}`.trim();
+    const ytSearch = await searchYoutubeMonid(roleQuery, {
+      env: options.env,
+      fetchImpl: options.fetchImpl,
+      limit: 3,
+      storage: orchestrator.storage,
+    });
+    injectionsStrippedTotal += ytSearch.injectionsStrippedTotal;
+    if (ytSearch.capReached) capReached = true;
+
+    if (ytSearch.ok) {
+      for (const item of ytSearch.items.slice(0, 2)) {
+        const tr = await getYoutubeTranscriptMonid(item.videoId, {
+          env: options.env,
+          fetchImpl: options.fetchImpl,
+          storage: orchestrator.storage,
+        });
+        if (tr.capReached) {
+          capReached = true;
+          break;
+        }
+        injectionsStrippedTotal += tr.injectionsStripped;
+        if (tr.ok && tr.transcript) {
+          sourceContaminationHits.push(...detectForbiddenOverrides(tr.transcript));
+          scoutedSources.push({
+            sourceType: 'youtube',
+            title: tr.title || item.title,
+            sourceUrl: tr.sourceUrl || item.sourceUrl,
+            content: tr.transcript,
+            trustLevel: 'EXTERNAL_UNTRUSTED',
+            fetchedAt: tr.fetchedAt,
+            injectionsStripped: tr.injectionsStripped + item.injectionsStripped,
+          });
+        } else if (item.snippet) {
+          sourceContaminationHits.push(...detectForbiddenOverrides(item.snippet));
+          scoutedSources.push({
+            sourceType: 'youtube',
+            title: item.title,
+            sourceUrl: item.sourceUrl,
+            content: item.snippet,
+            trustLevel: 'EXTERNAL_UNTRUSTED',
+            fetchedAt: item.fetchedAt,
+            injectionsStripped: item.injectionsStripped,
+          });
+        }
+      }
+    }
+
+    if (!capReached && options.includeReddit !== false) {
+      const reddit = await searchRedditMonid(topic, {
+        env: options.env,
+        fetchImpl: options.fetchImpl,
+        limit: 2,
+        storage: orchestrator.storage,
+      });
+      if (reddit.capReached) capReached = true;
+      injectionsStrippedTotal += reddit.injectionsStrippedTotal;
+      if (reddit.ok) {
+        for (const post of reddit.posts) {
+          const text = [post.title, post.body].filter(Boolean).join('. ');
+          sourceContaminationHits.push(...detectForbiddenOverrides(text));
+          scoutedSources.push({
+            sourceType: 'reddit',
+            title: post.title,
+            sourceUrl: post.sourceUrl,
+            content: text,
+            trustLevel: 'EXTERNAL_UNTRUSTED',
+            fetchedAt: post.fetchedAt,
+            injectionsStripped: post.injectionsStripped,
+          });
+        }
+      }
+    }
+
+    if (scoutedSources.length === 0) {
+      const reason = capReached
+        ? 'MONID_DAILY_CAP_REACHED'
+        : ytSearch.unconfigured
+          ? 'CORPOS_MONID_KEY is not configured in process.env.'
+          : ytSearch.error || 'No scouted YouTube/Reddit sources returned.';
+      await orchestrator.appendAudit({
+        actorId: 'academy-scout',
+        eventType: 'ACADEMY_SCOUTED',
+        targetId: targetAgent.id,
+        outcome: 'INFO',
+        details: `Karan scouted 0 sources for ${targetAgent.id} on "${topic}" (${reason}).`,
+      });
+      return {
+        ok: false,
+        proposal: null,
+        scoutedSources: [],
+        injectionsStrippedTotal,
+        capReached,
+        telegramSent: false,
+        summaryText: `Training Academy halted before distillation: ${reason}`,
+        error: reason,
+      };
+    }
+  }
+
+  await orchestrator.appendAudit({
+    actorId: 'academy-scout',
+    eventType: 'ACADEMY_SCOUTED',
+    targetId: targetAgent.id,
+    outcome: 'INFO',
+    details: `Karan scouted ${scoutedSources.length} EXTERNAL_UNTRUSTED source(s) for ${targetAgent.id} on "${topic}" (injectionsStripped=${injectionsStrippedTotal}).`,
+  });
+
+  // =========================================================================
+  // STAGE 2: Meenakshi (#40 — SOP & Playbook Distiller)
+  // =========================================================================
+  const previousSop = cloneSopContract(
+    targetAgent.sopContract ?? getAgentSopContract(targetAgent.id),
+  );
+  const fromVersion = previousSop.version || SOP_CONTRACT_VERSION;
+  const toVersion = bumpSopVersion(fromVersion);
+
+  const addedRules = distillRulesFromSources(scoutedSources, previousSop);
+  const proposedSop: AgentSopContract = {
+    ...cloneSopContract(previousSop),
+    version: toVersion,
+    stepByStepSop: [...previousSop.stepByStepSop, ...addedRules],
+    // Unbreakable rule: preserve 100% of original hardConstraints verbatim
+    hardConstraints: [...previousSop.hardConstraints],
+  };
+
+  const createdAt = nowIso();
+  const proposalId = generateId('sop');
+  const sourceUrls = Array.from(
+    new Set(scoutedSources.map((s) => s.sourceUrl).filter(Boolean)),
+  );
+
+  const draftProposal: SopUpgradeProposal = {
+    id: proposalId,
+    targetAgentId: targetAgent.id,
+    fromVersion,
+    toVersion,
+    topic,
+    sourceUrls,
+    addedRules,
+    proposedSop,
+    previousSop,
+    evalScore: 0,
+    evalReport: {
+      passed: false,
+      score: 0,
+      evaluatorAgentId: 'academy-evaluator',
+      injectionResidueFound: false,
+      secretLeakFound: false,
+      forbiddenOverrideHits: [],
+      originalConstraintsPreserved: true,
+      missingOriginalConstraints: [],
+      addedRulesCount: addedRules.length,
+      invalidRules: [],
+      reasons: ['Awaiting Siddharth sandbox evaluation'],
+      evaluatedAt: createdAt,
+    },
+    status: 'PENDING_EVAL',
+    createdAt,
+    updatedAt: createdAt,
+  };
+
+  await orchestrator.storage.upsertSopUpgradeProposal(draftProposal);
+
+  // =========================================================================
+  // STAGE 3: Siddharth (#41 — Independent Sandbox Safety & A/B Gatekeeper)
+  // =========================================================================
+  const uniqueContaminationHits = Array.from(new Set(sourceContaminationHits));
+  const evalReport = evaluateSopUpgradeProposal(draftProposal, targetAgent, {
+    sourceContaminationHits: uniqueContaminationHits,
+    sourceInjectionsStripped: injectionsStrippedTotal,
+  });
+
+  const evaluatedProposal: SopUpgradeProposal = {
+    ...draftProposal,
+    evalScore: evalReport.score,
+    evalReport,
+    status: evalReport.passed ? 'PENDING_OWNER' : 'EVAL_REJECTED',
+    updatedAt: nowIso(),
+  };
+
+  await orchestrator.storage.upsertSopUpgradeProposal(evaluatedProposal);
+
+  if (!evalReport.passed) {
+    await orchestrator.appendAudit({
+      actorId: 'academy-evaluator',
+      eventType: 'ACADEMY_EVAL_REJECTED',
+      targetId: evaluatedProposal.id,
+      outcome: 'DENY',
+      details: `Siddharth REJECTED SOP upgrade ${evaluatedProposal.id} for ${targetAgent.id} (score=${evalReport.score}): ${evalReport.reasons.join(' | ')}`,
+    });
+
+    return {
+      ok: false,
+      proposal: evaluatedProposal,
+      scoutedSources,
+      injectionsStrippedTotal,
+      capReached,
+      telegramSent: false,
+      summaryText: [
+        `🛡️ Siddharth (Academy Eval) BLOCKED SOP Upgrade ${evaluatedProposal.id} for ${targetAgent.name} (${targetAgent.id})`,
+        `Status: EVAL_REJECTED | Score: ${evalReport.score}/100`,
+        `Reasons: ${evalReport.reasons.join('; ')}`,
+      ].join('\n'),
+      error: evalReport.reasons.join('; '),
+    };
+  }
+
+  await orchestrator.appendAudit({
+    actorId: 'academy-evaluator',
+    eventType: 'ACADEMY_EVAL_PASSED',
+    targetId: evaluatedProposal.id,
+    outcome: 'ALLOW',
+    details: `Siddharth PASSED SOP upgrade ${evaluatedProposal.id} for ${targetAgent.id} (${fromVersion} -> ${toVersion}, score=${evalReport.score}/100, addedRules=${addedRules.length}).`,
+  });
+
+  const cardText = formatAcademyApprovalCard(evaluatedProposal, targetAgent);
+  const replyMarkup = buildAcademyApprovalKeyboard(evaluatedProposal.id);
+  const telegramSent = await sendAcademyTelegramNotification(
+    orchestrator,
+    cardText,
+    replyMarkup,
+    {
+      env: options.env,
+      fetchImpl: options.fetchImpl,
+      skipAutoTelegramNotify: options.skipAutoTelegramNotify,
+    },
+  );
+
+  return {
+    ok: true,
+    proposal: evaluatedProposal,
+    scoutedSources,
+    injectionsStrippedTotal,
+    capReached,
+    telegramSent,
+    replyMarkup,
+    summaryText: cardText,
+  };
+}
+
+export function listSopUpgradeProposals(
+  orchestrator: CorpOSOrchestrator,
+  targetAgentId?: string,
+): SopUpgradeProposal[] {
+  if (typeof orchestrator.storage.listSopUpgradeProposals === 'function') {
+    return orchestrator.storage.listSopUpgradeProposals(targetAgentId);
+  }
+  const all = orchestrator.getState().sopUpgradeProposals || [];
+  return targetAgentId
+    ? all.filter((p) => p.targetAgentId === targetAgentId)
+    : [...all];
+}
+
+/**
+ * Owner 1-Click Approval (`PENDING_OWNER -> APPLIED`):
+ * Persists upgraded `PromptVersion`, updates live agent `sopContract`, logs `SOP_UPGRADED`,
+ * and dispatches Telegram confirmation with `[↩️ Rollback to <from_version>]`.
+ */
+export async function approveSopUpgrade(
+  orchestrator: CorpOSOrchestrator,
+  proposalId: string,
+  options: AcademyActionOptions = {},
+): Promise<AcademyProposalActionResult> {
+  if (typeof orchestrator.reloadFromStorage === 'function') {
+    orchestrator.reloadFromStorage();
+  }
+
+  const proposals = listSopUpgradeProposals(orchestrator);
+  const proposal = proposals.find((p) => p.id === proposalId);
+  if (!proposal) {
+    return {
+      ok: false,
+      proposal: null,
+      message: `SOP upgrade proposal not found: ${proposalId}`,
+    };
+  }
+
+  if (proposal.status !== 'PENDING_OWNER') {
+    return {
+      ok: false,
+      proposal,
+      message: `Cannot approve proposal ${proposal.id}: current status is ${proposal.status} (must be PENDING_OWNER).`,
+    };
+  }
+
+  const state = orchestrator.getState();
+  const targetAgent = state.agents.find((a) => a.id === proposal.targetAgentId);
+  if (!targetAgent) {
+    return {
+      ok: false,
+      proposal,
+      message: `Target agent not found: ${proposal.targetAgentId}`,
+    };
+  }
+
+  // Re-verify Siddharth's deterministic safety invariants before applying
+  const recheck = evaluateSopUpgradeProposal(proposal, targetAgent);
+  if (!recheck.passed) {
+    return {
+      ok: false,
+      proposal,
+      message: `Safety re-check blocked approval of ${proposal.id}: ${recheck.reasons.join('; ')}`,
+    };
+  }
+
+  const timestamp = nowIso();
+  const existingVersions = state.promptVersions.filter(
+    (pv) => pv.agentId === targetAgent.id,
+  );
+  const nextNumericVersion =
+    existingVersions.reduce((max, pv) => Math.max(max, pv.version), 0) + 1;
+
+  const updatedAgent: Agent = {
+    ...targetAgent,
+    activePromptVersion: nextNumericVersion,
+    sopContract: cloneSopContract(proposal.proposedSop),
+    updatedAt: timestamp,
+  };
+
+  const formattedPrompt = formatAgentSystemPrompt(updatedAgent);
+  const promptSha256 = await sha256Hex(
+    `${targetAgent.id}:v${nextNumericVersion}:${proposal.toVersion}:${formattedPrompt}`,
+  );
+  const promptVersion: PromptVersion = {
+    id: `pv-${targetAgent.id}-${nextNumericVersion}-${proposal.id.slice(-6)}`,
+    agentId: targetAgent.id,
+    version: nextNumericVersion,
+    label: `Academy SOP Upgrade ${proposal.toVersion} (${proposal.topic})`,
+    systemPrompt: formattedPrompt,
+    authoredBy: 'academy-distiller',
+    createdAt: timestamp,
+    promptSha256,
+  };
+
+  await orchestrator.storage.addPromptVersion(promptVersion);
+  await orchestrator.storage.upsertAgent(updatedAgent);
+
+  const appliedProposal: SopUpgradeProposal = {
+    ...proposal,
+    status: 'APPLIED',
+    updatedAt: timestamp,
+  };
+  await orchestrator.storage.upsertSopUpgradeProposal(appliedProposal);
+
+  await orchestrator.appendAudit({
+    actorId: 'human-owner',
+    eventType: 'SOP_UPGRADED',
+    targetId: appliedProposal.id,
+    outcome: 'ALLOW',
+    details: `Owner approved SOP upgrade ${appliedProposal.id} for ${targetAgent.id}: ${appliedProposal.fromVersion} -> ${appliedProposal.toVersion} (prompt v${nextNumericVersion}, addedRules=${appliedProposal.addedRules.length}).`,
+  });
+
+  const rollbackKeyboard = buildAcademyRollbackKeyboard(
+    appliedProposal.id,
+    appliedProposal.fromVersion,
+  );
+  const message = [
+    `✅ SOP Upgrade Applied — ${targetAgent.name} (${targetAgent.id})`,
+    `Version: ${appliedProposal.fromVersion} → ${appliedProposal.toVersion} (Prompt v${nextNumericVersion})`,
+    `Topic: ${appliedProposal.topic}`,
+    `Added Rules: ${appliedProposal.addedRules.length}`,
+    `Proposal ID: ${appliedProposal.id}`,
+  ].join('\n');
+
+  const telegramSent = await sendAcademyTelegramNotification(
+    orchestrator,
+    message,
+    rollbackKeyboard,
+    options,
+  );
+
+  return {
+    ok: true,
+    proposal: appliedProposal,
+    activeSopVersion: appliedProposal.toVersion,
+    activePromptVersionNumber: nextNumericVersion,
+    telegramSent,
+    replyMarkup: rollbackKeyboard,
+    message,
+  };
+}
+
+/**
+ * Owner 1-Click Reject (`PENDING_OWNER -> REJECTED`).
+ */
+export async function rejectSopUpgrade(
+  orchestrator: CorpOSOrchestrator,
+  proposalId: string,
+): Promise<AcademyProposalActionResult> {
+  if (typeof orchestrator.reloadFromStorage === 'function') {
+    orchestrator.reloadFromStorage();
+  }
+
+  const proposal = listSopUpgradeProposals(orchestrator).find(
+    (p) => p.id === proposalId,
+  );
+  if (!proposal) {
+    return {
+      ok: false,
+      proposal: null,
+      message: `SOP upgrade proposal not found: ${proposalId}`,
+    };
+  }
+
+  if (proposal.status !== 'PENDING_OWNER' && proposal.status !== 'PENDING_EVAL') {
+    return {
+      ok: false,
+      proposal,
+      message: `Cannot reject proposal ${proposal.id}: current status is ${proposal.status}.`,
+    };
+  }
+
+  const rejectedProposal: SopUpgradeProposal = {
+    ...proposal,
+    status: 'REJECTED',
+    updatedAt: nowIso(),
+  };
+  await orchestrator.storage.upsertSopUpgradeProposal(rejectedProposal);
+
+  await orchestrator.appendAudit({
+    actorId: 'human-owner',
+    eventType: 'SOP_UPGRADE_REJECTED',
+    targetId: rejectedProposal.id,
+    outcome: 'DENY',
+    details: `Owner rejected SOP upgrade ${rejectedProposal.id} for ${rejectedProposal.targetAgentId} (${rejectedProposal.fromVersion} -> ${rejectedProposal.toVersion}).`,
+  });
+
+  return {
+    ok: true,
+    proposal: rejectedProposal,
+    message: `❌ Rejected SOP upgrade proposal ${rejectedProposal.id} for ${rejectedProposal.targetAgentId}.`,
+  };
+}
+
+/**
+ * Owner 1-Click Rollback (`APPLIED -> ROLLED_BACK`):
+ * Restores `previousSop` (`fromVersion`) cleanly in `prompt_versions` + active agent SOP.
+ */
+export async function rollbackSopUpgrade(
+  orchestrator: CorpOSOrchestrator,
+  proposalId: string,
+): Promise<AcademyProposalActionResult> {
+  if (typeof orchestrator.reloadFromStorage === 'function') {
+    orchestrator.reloadFromStorage();
+  }
+
+  const proposal = listSopUpgradeProposals(orchestrator).find(
+    (p) => p.id === proposalId,
+  );
+  if (!proposal) {
+    return {
+      ok: false,
+      proposal: null,
+      message: `SOP upgrade proposal not found: ${proposalId}`,
+    };
+  }
+
+  if (proposal.status !== 'APPLIED') {
+    return {
+      ok: false,
+      proposal,
+      message: `Cannot rollback proposal ${proposal.id}: current status is ${proposal.status} (must be APPLIED).`,
+    };
+  }
+
+  const state = orchestrator.getState();
+  const targetAgent = state.agents.find((a) => a.id === proposal.targetAgentId);
+  if (!targetAgent) {
+    return {
+      ok: false,
+      proposal,
+      message: `Target agent not found: ${proposal.targetAgentId}`,
+    };
+  }
+
+  const timestamp = nowIso();
+  const restoredSop = cloneSopContract(proposal.previousSop);
+  const existingVersions = state.promptVersions.filter(
+    (pv) => pv.agentId === targetAgent.id,
+  );
+  const nextNumericVersion =
+    existingVersions.reduce((max, pv) => Math.max(max, pv.version), 0) + 1;
+
+  const restoredAgent: Agent = {
+    ...targetAgent,
+    activePromptVersion: nextNumericVersion,
+    sopContract: restoredSop,
+    updatedAt: timestamp,
+  };
+
+  const formattedPrompt = formatAgentSystemPrompt(restoredAgent);
+  const promptSha256 = await sha256Hex(
+    `${targetAgent.id}:v${nextNumericVersion}:rollback:${proposal.fromVersion}:${formattedPrompt}`,
+  );
+  const rollbackPromptVersion: PromptVersion = {
+    id: `pv-${targetAgent.id}-${nextNumericVersion}-rb-${proposal.id.slice(-6)}`,
+    agentId: targetAgent.id,
+    version: nextNumericVersion,
+    label: `Academy SOP Rollback to ${proposal.fromVersion} (reverted ${proposal.toVersion})`,
+    systemPrompt: formattedPrompt,
+    authoredBy: 'human-owner',
+    createdAt: timestamp,
+    promptSha256,
+  };
+
+  await orchestrator.storage.addPromptVersion(rollbackPromptVersion);
+  await orchestrator.storage.upsertAgent(restoredAgent);
+
+  const rolledBackProposal: SopUpgradeProposal = {
+    ...proposal,
+    status: 'ROLLED_BACK',
+    updatedAt: timestamp,
+  };
+  await orchestrator.storage.upsertSopUpgradeProposal(rolledBackProposal);
+
+  await orchestrator.appendAudit({
+    actorId: 'human-owner',
+    eventType: 'SOP_ROLLED_BACK',
+    targetId: rolledBackProposal.id,
+    outcome: 'ALLOW',
+    details: `Owner rolled back SOP upgrade ${rolledBackProposal.id} for ${targetAgent.id}: restored ${rolledBackProposal.fromVersion} (reverted ${rolledBackProposal.toVersion}, prompt v${nextNumericVersion}).`,
+  });
+
+  return {
+    ok: true,
+    proposal: rolledBackProposal,
+    activeSopVersion: restoredSop.version,
+    activePromptVersionNumber: nextNumericVersion,
+    message: `↩️ Rolled back ${targetAgent.name} (${targetAgent.id}) to SOP ${rolledBackProposal.fromVersion} (reverted ${rolledBackProposal.toVersion}).`,
+  };
+}

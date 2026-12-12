@@ -131,7 +131,7 @@ export const OFFICE_ZONES_3D: readonly Zone3DFloorRect[] = [
 
 const ZONE_GRID_COLS: Record<OfficeZoneId, number> = {
   executive: 2,
-  cybersecurity: 2,
+  cybersecurity: 3,
   engineering: 3,
   sales_growth: 5,
   rnd_data: 4,
@@ -139,7 +139,7 @@ const ZONE_GRID_COLS: Record<OfficeZoneId, number> = {
 };
 
 /**
- * Computes deterministic non-overlapping 3D desk poses for all 38 agents.
+ * Computes deterministic non-overlapping 3D desk poses for all 41 agents.
  */
 export function buildDesk3DLayout(): Record<string, Desk3DPose> {
   const layout: Record<string, Desk3DPose> = {};

@@ -34,6 +34,7 @@ import type {
   QuotaRecord,
   SampleProject,
   ScheduledJob,
+  SopUpgradeProposal,
   SystemHeartbeat,
   Task,
   TelegramCallbackRecord,
@@ -760,6 +761,7 @@ export async function createBootstrapState(
     agencyDeals: [],
     dealEvents: [],
     companyBrain,
+    sopUpgradeProposals: [],
     auditLog: [initAudit],
   };
 }
@@ -837,6 +839,10 @@ export interface StorageAdapter {
   getTelegramState(key: string): string | null;
   setTelegramState(key: string, value: string): Promise<void>;
   upsertCompanyBrainEntry(entry: CompanyBrainEntry): Promise<void>;
+  upsertSopUpgradeProposal(proposal: SopUpgradeProposal): Promise<void>;
+  listSopUpgradeProposals(targetAgentId?: string): SopUpgradeProposal[];
+  getAcademyQuotaUsage(dateKey: string): number;
+  incrementAcademyQuotaUsage(dateKey: string, amount?: number): Promise<number>;
   appendAudit(entry: AuditEntry): Promise<void>;
   reset(): Promise<PersistedCorpState>;
 }
@@ -845,6 +851,7 @@ export class InMemoryStorageAdapter implements StorageAdapter {
   private state: PersistedCorpState | null = null;
   private telegramCallbacks = new Map<string, TelegramCallbackRecord>();
   private telegramState = new Map<string, string>();
+  private academyQuota = new Map<string, number>();
 
   async init(): Promise<PersistedCorpState> {
     if (!this.state) {
@@ -1051,6 +1058,31 @@ export class InMemoryStorageAdapter implements StorageAdapter {
     else s.companyBrain.unshift(entry);
   }
 
+  async upsertSopUpgradeProposal(proposal: SopUpgradeProposal): Promise<void> {
+    const s = this.getState();
+    if (!Array.isArray(s.sopUpgradeProposals)) s.sopUpgradeProposals = [];
+    const idx = s.sopUpgradeProposals.findIndex((p) => p.id === proposal.id);
+    if (idx >= 0) s.sopUpgradeProposals[idx] = proposal;
+    else s.sopUpgradeProposals.unshift(proposal);
+  }
+
+  listSopUpgradeProposals(targetAgentId?: string): SopUpgradeProposal[] {
+    const all = this.getState().sopUpgradeProposals || [];
+    return targetAgentId
+      ? all.filter((p) => p.targetAgentId === targetAgentId)
+      : [...all];
+  }
+
+  getAcademyQuotaUsage(dateKey: string): number {
+    return this.academyQuota.get(dateKey) ?? 0;
+  }
+
+  async incrementAcademyQuotaUsage(dateKey: string, amount = 1): Promise<number> {
+    const next = (this.academyQuota.get(dateKey) ?? 0) + Math.max(0, Math.floor(amount));
+    this.academyQuota.set(dateKey, next);
+    return next;
+  }
+
   async appendAudit(entry: AuditEntry): Promise<void> {
     this.getState().auditLog.push(entry);
   }
@@ -1058,6 +1090,7 @@ export class InMemoryStorageAdapter implements StorageAdapter {
   async reset(): Promise<PersistedCorpState> {
     this.telegramCallbacks.clear();
     this.telegramState.clear();
+    this.academyQuota.clear();
     this.state = await createBootstrapState();
     return this.getState();
   }

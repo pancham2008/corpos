@@ -486,7 +486,13 @@ export type AuditEventType =
   | 'DEAL_SNOOZED'
   | 'GMAIL_TOKEN_REFRESHED'
   | 'SELF_HEAL_CYCLE'
-  | 'EDGE_DRAINED';
+  | 'EDGE_DRAINED'
+  | 'ACADEMY_SCOUTED'
+  | 'ACADEMY_EVAL_PASSED'
+  | 'ACADEMY_EVAL_REJECTED'
+  | 'SOP_UPGRADED'
+  | 'SOP_UPGRADE_REJECTED'
+  | 'SOP_ROLLED_BACK';
 
 export interface AuditEntry {
   seq: number;
@@ -776,6 +782,7 @@ export interface PersistedCorpState {
   agencyDeals: AgencyDeal[];
   dealEvents?: DealEvent[];
   companyBrain: CompanyBrainEntry[];
+  sopUpgradeProposals?: SopUpgradeProposal[];
   auditLog: AuditEntry[];
 }
 
@@ -1510,6 +1517,124 @@ export interface MondayDigestReport {
   summaryText: string;
   telegramSent: boolean;
 }
+
+// ============================================================================
+// v4.6.0 Part 4: 3-Agent YouTube & Reddit Training Academy + monid.ai Adapter
+// ============================================================================
+
+export type SopUpgradeProposalStatus =
+  | 'PENDING_EVAL'
+  | 'EVAL_REJECTED'
+  | 'PENDING_OWNER'
+  | 'APPLIED'
+  | 'REJECTED'
+  | 'ROLLED_BACK';
+
+export interface SopEvalReport {
+  passed: boolean;
+  score: number;
+  evaluatorAgentId: 'academy-evaluator';
+  injectionResidueFound: boolean;
+  secretLeakFound: boolean;
+  forbiddenOverrideHits: string[];
+  originalConstraintsPreserved: boolean;
+  missingOriginalConstraints: string[];
+  addedRulesCount: number;
+  invalidRules: string[];
+  reasons: string[];
+  evaluatedAt: string;
+}
+
+export interface SopUpgradeProposal {
+  id: string;
+  targetAgentId: string;
+  fromVersion: string;
+  toVersion: string;
+  topic: string;
+  sourceUrls: string[];
+  addedRules: string[];
+  proposedSop: AgentSopContract;
+  previousSop: AgentSopContract;
+  evalScore: number;
+  evalReport: SopEvalReport;
+  status: SopUpgradeProposalStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MonidConfig {
+  configured: boolean;
+  dailyCap: number;
+}
+
+export interface MonidSearchItem {
+  videoId: string;
+  title: string;
+  channel: string;
+  snippet: string;
+  sourceUrl: string;
+  trustLevel: 'EXTERNAL_UNTRUSTED';
+  fetchedAt: string;
+  injectionsStripped: number;
+}
+
+export interface MonidTranscriptResult {
+  ok: boolean;
+  videoId: string;
+  title: string;
+  transcript: string;
+  sourceUrl: string;
+  trustLevel: 'EXTERNAL_UNTRUSTED';
+  fetchedAt: string;
+  injectionsStripped: number;
+  capReached?: boolean;
+  unconfigured?: boolean;
+  error?: string;
+}
+
+export interface MonidRedditPost {
+  postId: string;
+  subreddit: string;
+  title: string;
+  body: string;
+  sourceUrl: string;
+  trustLevel: 'EXTERNAL_UNTRUSTED';
+  fetchedAt: string;
+  injectionsStripped: number;
+}
+
+export interface AcademyScoutSource {
+  sourceType: 'youtube' | 'reddit';
+  title: string;
+  sourceUrl: string;
+  content: string;
+  trustLevel: 'EXTERNAL_UNTRUSTED';
+  fetchedAt: string;
+  injectionsStripped: number;
+}
+
+export interface AcademyTrainingCycleResult {
+  ok: boolean;
+  proposal: SopUpgradeProposal | null;
+  scoutedSources: AcademyScoutSource[];
+  injectionsStrippedTotal: number;
+  capReached: boolean;
+  telegramSent: boolean;
+  replyMarkup?: TelegramInlineKeyboardMarkup;
+  summaryText: string;
+  error?: string;
+}
+
+export interface AcademyProposalActionResult {
+  ok: boolean;
+  proposal: SopUpgradeProposal | null;
+  activeSopVersion?: string;
+  activePromptVersionNumber?: number;
+  telegramSent?: boolean;
+  replyMarkup?: TelegramInlineKeyboardMarkup;
+  message: string;
+}
+
 
 
 

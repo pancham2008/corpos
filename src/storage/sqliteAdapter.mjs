@@ -447,6 +447,29 @@ CREATE INDEX IF NOT EXISTS idx_audit_event_actor ON audit_log(event_type, actor_
 CREATE INDEX IF NOT EXISTS idx_crm_stage ON crm_leads(stage, updated_at);
 CREATE INDEX IF NOT EXISTS idx_content_status ON content_calendar(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_enabled ON scheduled_jobs(enabled, job_type);
+CREATE TABLE IF NOT EXISTS sop_upgrade_proposals (
+  id TEXT PRIMARY KEY,
+  target_agent_id TEXT NOT NULL,
+  from_version TEXT NOT NULL,
+  to_version TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  source_urls_json TEXT NOT NULL DEFAULT '[]',
+  added_rules_json TEXT NOT NULL DEFAULT '[]',
+  proposed_sop_json TEXT NOT NULL DEFAULT '{}',
+  previous_sop_json TEXT NOT NULL DEFAULT '{}',
+  eval_score INTEGER NOT NULL DEFAULT 0,
+  eval_report_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL CHECK (status IN ('PENDING_EVAL', 'EVAL_REJECTED', 'PENDING_OWNER', 'APPLIED', 'REJECTED', 'ROLLED_BACK')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS academy_quota (
+  date_key TEXT PRIMARY KEY,
+  calls_used INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+) STRICT;
+
 CREATE INDEX IF NOT EXISTS idx_policy_category ON policy_rules(action_category);
 CREATE INDEX IF NOT EXISTS idx_integrations_status ON integrations(status, category);
 CREATE INDEX IF NOT EXISTS idx_dlq_status ON dead_letter_queue(status, created_at);
@@ -459,6 +482,7 @@ CREATE INDEX IF NOT EXISTS idx_agency_deals_followup ON agency_deals(opted_out, 
 CREATE INDEX IF NOT EXISTS idx_deal_events_deal ON deal_events(deal_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_telegram_callbacks_deal ON telegram_callbacks(deal_id, processed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_company_brain_cat ON company_brain(category, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sop_proposals_agent_status ON sop_upgrade_proposals(target_agent_id, status, updated_at DESC);
 `;
 
 export class SqliteStorageAdapter {
@@ -870,6 +894,20 @@ export class SqliteStorageAdapter {
       updatedAt: c.updated_at,
     };
 
+    const sopUpgradeProposals = this._readSopUpgradeProposalsFromDb();
+    const latestAppliedSopByAgent = new Map();
+    for (const p of sopUpgradeProposals) {
+      if (
+        p.status === 'APPLIED' &&
+        !latestAppliedSopByAgent.has(p.targetAgentId) &&
+        p.proposedSop &&
+        typeof p.proposedSop === 'object' &&
+        typeof p.proposedSop.mission === 'string'
+      ) {
+        latestAppliedSopByAgent.set(p.targetAgentId, p.proposedSop);
+      }
+    }
+
     const agents = this.db
       .prepare('SELECT * FROM agents ORDER BY tier ASC, id ASC')
       .all()
@@ -885,7 +923,7 @@ export class SqliteStorageAdapter {
         activePromptVersion: r.active_prompt_version,
         manifest: JSON.parse(r.manifest_json),
         agentCard: JSON.parse(r.agent_card_json),
-        sopContract: findAgentSopContract(r.id),
+        sopContract: latestAppliedSopByAgent.get(r.id) ?? findAgentSopContract(r.id),
         createdAt: r.created_at,
         updatedAt: r.updated_at,
       }));
@@ -1349,6 +1387,7 @@ export class SqliteStorageAdapter {
       agencyDeals,
       dealEvents,
       companyBrain,
+      sopUpgradeProposals,
       auditLog,
     };
   }
@@ -1399,6 +1438,9 @@ export class SqliteStorageAdapter {
     for (const deal of next.agencyDeals || []) await this.upsertAgencyDeal(deal);
     for (const ev of next.dealEvents || []) await this.appendDealEvent(ev);
     for (const brain of next.companyBrain || []) await this.upsertCompanyBrainEntry(brain);
+    for (const proposal of next.sopUpgradeProposals || []) {
+      await this.upsertSopUpgradeProposal(proposal);
+    }
     for (const aud of next.auditLog) await this.appendAudit(aud);
     this._cache = this._loadAllFromDb();
   }
@@ -2401,6 +2443,117 @@ export class SqliteStorageAdapter {
     }
   }
 
+  _readSopUpgradeProposalsFromDb(targetAgentId) {
+    const rows = targetAgentId
+      ? this.db
+          .prepare(
+            'SELECT * FROM sop_upgrade_proposals WHERE target_agent_id = ? ORDER BY updated_at DESC, created_at DESC',
+          )
+          .all(targetAgentId)
+      : this.db
+          .prepare('SELECT * FROM sop_upgrade_proposals ORDER BY updated_at DESC, created_at DESC')
+          .all();
+    return rows.map((r) => {
+      const parseJson = (raw, fallback) => {
+        try {
+          return JSON.parse(raw);
+        } catch {
+          return fallback;
+        }
+      };
+      return {
+        id: r.id,
+        targetAgentId: r.target_agent_id,
+        fromVersion: r.from_version,
+        toVersion: r.to_version,
+        topic: r.topic,
+        sourceUrls: parseJson(r.source_urls_json || '[]', []),
+        addedRules: parseJson(r.added_rules_json || '[]', []),
+        proposedSop: parseJson(r.proposed_sop_json || '{}', {}),
+        previousSop: parseJson(r.previous_sop_json || '{}', {}),
+        evalScore: Number(r.eval_score ?? 0),
+        evalReport: parseJson(r.eval_report_json || '{}', {}),
+        status: r.status,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      };
+    });
+  }
+
+  async upsertSopUpgradeProposal(proposal) {
+    this.db
+      .prepare(
+        `INSERT INTO sop_upgrade_proposals (
+          id, target_agent_id, from_version, to_version, topic,
+          source_urls_json, added_rules_json, proposed_sop_json, previous_sop_json,
+          eval_score, eval_report_json, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          target_agent_id = excluded.target_agent_id,
+          from_version = excluded.from_version,
+          to_version = excluded.to_version,
+          topic = excluded.topic,
+          source_urls_json = excluded.source_urls_json,
+          added_rules_json = excluded.added_rules_json,
+          proposed_sop_json = excluded.proposed_sop_json,
+          previous_sop_json = excluded.previous_sop_json,
+          eval_score = excluded.eval_score,
+          eval_report_json = excluded.eval_report_json,
+          status = excluded.status,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        proposal.id,
+        proposal.targetAgentId,
+        proposal.fromVersion,
+        proposal.toVersion,
+        proposal.topic,
+        JSON.stringify(proposal.sourceUrls ?? []),
+        JSON.stringify(proposal.addedRules ?? []),
+        JSON.stringify(proposal.proposedSop ?? {}),
+        JSON.stringify(proposal.previousSop ?? {}),
+        Math.max(0, Math.min(100, Math.round(Number(proposal.evalScore ?? 0)))),
+        JSON.stringify(proposal.evalReport ?? {}),
+        proposal.status,
+        proposal.createdAt,
+        proposal.updatedAt,
+      );
+    if (this._cache) {
+      if (!Array.isArray(this._cache.sopUpgradeProposals)) {
+        this._cache.sopUpgradeProposals = [];
+      }
+      const idx = this._cache.sopUpgradeProposals.findIndex((p) => p.id === proposal.id);
+      if (idx >= 0) this._cache.sopUpgradeProposals[idx] = proposal;
+      else this._cache.sopUpgradeProposals.unshift(proposal);
+    }
+  }
+
+  listSopUpgradeProposals(targetAgentId) {
+    return this._readSopUpgradeProposalsFromDb(targetAgentId);
+  }
+
+  getAcademyQuotaUsage(dateKey) {
+    const r = this.db
+      .prepare('SELECT calls_used FROM academy_quota WHERE date_key = ?')
+      .get(dateKey);
+    return r ? Number(r.calls_used ?? 0) : 0;
+  }
+
+  async incrementAcademyQuotaUsage(dateKey, amount = 1) {
+    const delta = Math.max(0, Math.floor(Number(amount ?? 1)));
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO academy_quota (date_key, calls_used, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(date_key) DO UPDATE SET
+          calls_used = academy_quota.calls_used + excluded.calls_used,
+          updated_at = excluded.updated_at`,
+      )
+      .run(dateKey, delta, now);
+    return this.getAcademyQuotaUsage(dateKey);
+  }
+
   /**
    * Reloads fresh audit_log rows directly from SQLite (used for tamper verification).
    */
@@ -2493,6 +2646,8 @@ export class SqliteStorageAdapter {
       DELETE FROM telegram_state;
       DELETE FROM sample_projects;
       DELETE FROM company_brain;
+      DELETE FROM sop_upgrade_proposals;
+      DELETE FROM academy_quota;
       DELETE FROM audit_log;
       DELETE FROM agent_prompt_versions;
       DELETE FROM agents;

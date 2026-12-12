@@ -37,6 +37,7 @@ import type {
   QuotaRecord,
   SampleProject,
   ScheduledJob,
+  SopUpgradeProposal,
   SystemHeartbeat,
   Task,
   TelegramCallbackRecord,
@@ -157,6 +158,7 @@ export class BrowserStorageAdapter implements StorageAdapter {
   private state: PersistedCorpState | null = null;
   private telegramCallbacks = new Map<string, TelegramCallbackRecord>();
   private telegramState = new Map<string, string>();
+  private academyQuota = new Map<string, number>();
 
   private persistSyncMirror(next: PersistedCorpState): void {
     if (typeof localStorage === 'undefined') return;
@@ -273,6 +275,9 @@ export class BrowserStorageAdapter implements StorageAdapter {
           ? candidate.dealEvents
           : [],
         companyBrain,
+        sopUpgradeProposals: Array.isArray(candidate.sopUpgradeProposals)
+          ? candidate.sopUpgradeProposals
+          : [],
       };
     };
 
@@ -532,6 +537,32 @@ export class BrowserStorageAdapter implements StorageAdapter {
     await this.persist();
   }
 
+  async upsertSopUpgradeProposal(proposal: SopUpgradeProposal): Promise<void> {
+    const s = this.getState();
+    if (!Array.isArray(s.sopUpgradeProposals)) s.sopUpgradeProposals = [];
+    const idx = s.sopUpgradeProposals.findIndex((p) => p.id === proposal.id);
+    if (idx >= 0) s.sopUpgradeProposals[idx] = proposal;
+    else s.sopUpgradeProposals.unshift(proposal);
+    await this.persist();
+  }
+
+  listSopUpgradeProposals(targetAgentId?: string): SopUpgradeProposal[] {
+    const all = this.getState().sopUpgradeProposals || [];
+    return targetAgentId
+      ? all.filter((p) => p.targetAgentId === targetAgentId)
+      : [...all];
+  }
+
+  getAcademyQuotaUsage(dateKey: string): number {
+    return this.academyQuota.get(dateKey) ?? 0;
+  }
+
+  async incrementAcademyQuotaUsage(dateKey: string, amount = 1): Promise<number> {
+    const next = (this.academyQuota.get(dateKey) ?? 0) + Math.max(0, Math.floor(amount));
+    this.academyQuota.set(dateKey, next);
+    return next;
+  }
+
   async appendAudit(entry: AuditEntry): Promise<void> {
     this.getState().auditLog.push(entry);
     await this.persist();
@@ -540,6 +571,7 @@ export class BrowserStorageAdapter implements StorageAdapter {
   async reset(): Promise<PersistedCorpState> {
     this.telegramCallbacks.clear();
     this.telegramState.clear();
+    this.academyQuota.clear();
     this.state = await createBootstrapState();
     await this.persist();
     return this.state;
