@@ -16,6 +16,7 @@ import type { ClientBrief } from '../core/types.ts';
 import {
   AGENCY_POSITIONING_TAGLINE,
   FREE_HOSTING_DOMAIN_NOTE,
+  PUBLIC_AGENCY_SHOWCASE_URL,
   calculateDeliveryPricing,
   evaluateNegotiationOffer,
   formatInr,
@@ -1084,6 +1085,7 @@ export function buildOnboardingQuestionnaireEmail(input: {
     ...questions,
     '',
     `Even a quick 2-minute reply with whichever details you have handy is completely fine—we will handle the layout and copy for you.`,
+    `Explore all 13 services & transparent rates anytime: ${PUBLIC_AGENCY_SHOWCASE_URL}`,
     `(${AGENCY_POSITIONING_TAGLINE} — ${FREE_HOSTING_DOMAIN_NOTE}.)`,
     '',
     `Warm regards,`,
@@ -1135,6 +1137,7 @@ export function buildOnboardingQuestionnaireEmail(input: {
         </ol>
       </div>
       <p style="margin:0 0 12px 0;">Even a short reply with whichever details you have handy is plenty—we will take care of the rest and send your live preview shortly.</p>
+      <p style="margin:0 0 12px 0;font-size:13.5px;color:#0f766e;">Browse all 13 services &amp; transparent rates: <a href="${escapeHtml(PUBLIC_AGENCY_SHOWCASE_URL)}" style="color:#0f766e;font-weight:600;">${escapeHtml(PUBLIC_AGENCY_SHOWCASE_URL)}</a></p>
       <p style="margin:0 0 18px 0;font-size:13px;color:#475569;">${escapeHtml(AGENCY_POSITIONING_TAGLINE)} &mdash; ${escapeHtml(FREE_HOSTING_DOMAIN_NOTE)}.</p>
       <p style="margin:0;">Warm regards,<br /><strong>${safeSignOff}</strong></p>
     </div>
@@ -1146,6 +1149,39 @@ export function buildOnboardingQuestionnaireEmail(input: {
 }
 
 export const buildPriyaOnboardingEmail = buildOnboardingQuestionnaireEmail;
+
+/**
+ * Priya's concise reply when a client asks "What other services do you offer?"
+ * Shares our clean 1-link public Agency Showcase & Local Impulse-Buy Rate Card.
+ */
+export function buildPriyaServicesCatalogReply(input: {
+  firstName?: string | null;
+  clientName?: string | null;
+  payeeName?: string;
+}): {
+  subject: string;
+  body: string;
+  showcaseUrl: string;
+} {
+  const first = input.firstName || 'there';
+  const client = input.clientName || 'your business';
+  const signOff = input.payeeName ? `Priya (on behalf of ${input.payeeName})` : 'Priya';
+  return {
+    showcaseUrl: PUBLIC_AGENCY_SHOWCASE_URL,
+    subject: `All 13 Digital Services & Rate Card for ${client}`,
+    body: [
+      `Hi ${first},`,
+      '',
+      `Great question! You can browse all 13 of our Local Impulse-Buy services — including Boutique & Multi-Page Websites, Google Maps SEO + Printable Review QR, WhatsApp Auto Follow-up, and our 6 Tamper-Proof QR Micro-Apps (Hotel Menu, Clinic Pass, Salon/Turf Booking, Coaching Demo Pass, MIDC Bulk Catalog, Real Estate EMI Showcase) — right here:`,
+      PUBLIC_AGENCY_SHOWCASE_URL,
+      '',
+      `Every service starts with a risk-free live preview first. Just reply with whichever one you'd like to explore for ${client}!`,
+      '',
+      `Warm regards,`,
+      signOff,
+    ].join('\n'),
+  };
+}
 
 /**
  * Priya's official 90%-off Rate Card quote & negotiation reply builder (`sales-support`).

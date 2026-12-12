@@ -18,10 +18,13 @@
 import {
   AGENCY_POSITIONING_TAGLINE,
   FREE_HOSTING_DOMAIN_NOTE,
+  PUBLIC_AGENCY_SHOWCASE_URL,
   formatInr,
   getPricingService,
   type AgencyServiceId,
 } from '../core/pricingCatalog.ts';
+
+export { PUBLIC_AGENCY_SHOWCASE_URL };
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import type {
   AgencyDeal,
@@ -82,6 +85,7 @@ export interface OmnichannelOutreachPlan {
   dm_text: string | null;
   email_subject: string | null;
   email_body: string | null;
+  public_showcase_url: string;
   upgradedFromSocialBio: boolean;
   telegramCardText: string;
   replyMarkup: TelegramInlineKeyboardMarkup | null;
@@ -372,6 +376,71 @@ function buildSocialDmText(input: {
 }
 
 /**
+ * Clean 1-link services showcase reply for Kabir (`sales-director`) & Priya (`sales-support`)
+ * whenever a prospect asks "What other services do you offer?" or requests the full rate card.
+ */
+export function buildOtherServicesCatalogReply(input: {
+  contactName?: string | null;
+  clientName?: string | null;
+  language?: OmnichannelLanguage;
+  senderName?: string;
+}): {
+  showcaseUrl: string;
+  subject: string;
+  message: string;
+} {
+  const name = String(input.contactName || 'there').trim();
+  const biz = String(input.clientName || 'your business').trim();
+  const sender = String(input.senderName || 'Priya').trim();
+  const lang = input.language ?? 'english';
+  const subject = `All 13 Local Impulse-Buy Services & Rate Card — ${biz}`;
+
+  if (lang === 'marathi') {
+    return {
+      showcaseUrl: PUBLIC_AGENCY_SHOWCASE_URL,
+      subject,
+      message: [
+        `Namaskar ${name}!`,
+        `Amchya 13 services (Boutique Websites ₹499 pasun, Multi-Page Websites, Google Maps SEO + Review QR, aani 6 Tamper-Proof QR Micro-Apps — Hotel Table Menu, Clinic Token Pass, Salon/Turf Booking, Coaching Demo Pass, MIDC Bulk Catalog, Real Estate EMI Showcase) yancha purna Rate Card ithe baghu shakta:`,
+        PUBLIC_AGENCY_SHOWCASE_URL,
+        `Kuthlihi service aavadli tar reply kara — aadhi free live preview pathavto!`,
+        `— ${sender}`,
+      ].join('\n'),
+    };
+  }
+
+  if (lang === 'hinglish') {
+    return {
+      showcaseUrl: PUBLIC_AGENCY_SHOWCASE_URL,
+      subject,
+      message: [
+        `Namaskar ${name}!`,
+        `${biz} ke liye humari saari 13 Local Impulse-Buy services (Websites ₹499 setup + ₹299/mo Care se lekar Hotel QR Table Menu, Clinic Reception Pass, Salon/Gym Booking, Coaching Demo Pass, MIDC Bulk Catalog aur Real Estate EMI Showcase) ka live Rate Card yahan dekh sakte hain:`,
+        PUBLIC_AGENCY_SHOWCASE_URL,
+        `Jo bhi pasand aaye bas reply kar dijiye — pehle free live preview bhejenge!`,
+        `— ${sender}`,
+      ].join('\n'),
+    };
+  }
+
+  return {
+    showcaseUrl: PUBLIC_AGENCY_SHOWCASE_URL,
+    subject,
+    message: [
+      `Hi ${name},`,
+      '',
+      `Here is our full 1-link catalog & Local Impulse-Buy Rate Card covering all 13 services for ${biz} (Boutique & Multi-Page Websites from ₹499 setup + ₹299/mo Care, Google Maps SEO + Review QR, WhatsApp Auto Follow-up, plus all 6 Tamper-Proof QR Micro-Apps):`,
+      PUBLIC_AGENCY_SHOWCASE_URL,
+      '',
+      `Every service comes with a live preview first — just reply with whichever service fits best and we will prepare a preview for ${biz}.`,
+      '',
+      `Warm regards,`,
+      sender,
+    ].join('\n'),
+  };
+}
+
+/**
  * Safe, zero-ban-risk omnichannel router:
  *   1. `EMAIL` -> Gmail draft/send after Owner 1-Click Approval
  *   2. `PHONE_WHATSAPP_DUAL` -> ALWAYS returns BOTH `[💬 Send on WhatsApp]` (`wa.me/91...`)
@@ -427,6 +496,7 @@ export function prepareOmnichannelOutreach(
         : `We create your live preview first — you only pay if you love it.`,
       '',
       `Would you like me to share a quick preview for ${clientName}?`,
+      `Full 13-service catalog & rate card: ${PUBLIC_AGENCY_SHOWCASE_URL}`,
       '',
       `Warm regards,`,
       senderName,
@@ -463,6 +533,7 @@ export function prepareOmnichannelOutreach(
       dm_text: null,
       email_subject: emailSubject,
       email_body: emailBody,
+      public_showcase_url: PUBLIC_AGENCY_SHOWCASE_URL,
       upgradedFromSocialBio: false,
       telegramCardText,
       replyMarkup: null,
@@ -553,6 +624,7 @@ export function prepareOmnichannelOutreach(
       dm_text: null,
       email_subject: null,
       email_body: null,
+      public_showcase_url: PUBLIC_AGENCY_SHOWCASE_URL,
       upgradedFromSocialBio,
       telegramCardText,
       replyMarkup,
@@ -612,6 +684,7 @@ export function prepareOmnichannelOutreach(
       dm_text: dmText,
       email_subject: null,
       email_body: null,
+      public_showcase_url: PUBLIC_AGENCY_SHOWCASE_URL,
       upgradedFromSocialBio: false,
       telegramCardText,
       replyMarkup,
@@ -639,6 +712,7 @@ export function prepareOmnichannelOutreach(
     dm_text: null,
     email_subject: null,
     email_body: null,
+    public_showcase_url: PUBLIC_AGENCY_SHOWCASE_URL,
     upgradedFromSocialBio: false,
     telegramCardText: `⚠️ No reachable email, phone/WhatsApp, or social profile found for ${clientName}.`,
     replyMarkup: null,

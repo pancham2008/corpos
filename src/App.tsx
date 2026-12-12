@@ -430,6 +430,14 @@ export default function App() {
                 ₹0 / mo
               </span>
             </div>
+            <a
+              href="./agency.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3 flex min-h-[36px] w-full items-center justify-center rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-300 transition-colors hover:bg-sky-500/20"
+            >
+              Public Agency Rate Card
+            </a>
           </div>
         </aside>
 

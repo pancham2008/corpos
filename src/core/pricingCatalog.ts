@@ -110,6 +110,9 @@ export const AGENCY_POSITIONING_TAGLINE =
 export const FREE_HOSTING_DOMAIN_NOTE =
   'Managed Live includes Cloudflare global hosting, universal security headers & WhatsApp updates; custom .in/.com domain at-actual if needed';
 
+export const PUBLIC_AGENCY_SHOWCASE_URL =
+  'https://pancham2008.github.io/corpos/agency.html';
+
 export const AGENCY_PRICING_CATALOG: ReadonlyArray<AgencyPricingService> = [
   {
     serviceId: 'boutique_website',

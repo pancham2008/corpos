@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.11.0 Automated Security & Architecture Test Suite (136 Tests)
+ * CorpOS v4.11.0 Automated Security & Architecture Test Suite (138 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -121,6 +121,7 @@ import {
   buildOnboardingQuestionnaireEmail,
   buildPriyaOnboardingEmail,
   buildPriyaQuoteReply,
+  buildPriyaServicesCatalogReply,
   buildRevisionFeedbackEmail,
   extractClientBrief,
   isLikelyPlaceOrAddressToken,
@@ -130,12 +131,14 @@ import { buildWorkPreviewClientEmail } from '../src/agency/deliverableGenerator.
 import {
   AGENCY_POSITIONING_TAGLINE,
   AGENCY_PRICING_CATALOG,
+  PUBLIC_AGENCY_SHOWCASE_URL,
   calculateDeliveryPricing,
   evaluateNegotiationOffer,
   formatPricingRateCard,
   getPricingService,
 } from '../src/core/pricingCatalog.ts';
 import {
+  buildOtherServicesCatalogReply,
   prepareOmnichannelOutreach,
   prepareOutreachForLeadOrDeal,
 } from '../src/agency/omnichannelOutreach.ts';
@@ -14153,8 +14156,126 @@ test('137. All 6 Tamper-Proof QR Micro-Web-App Archetypes (Zoya QA 100/100, Anti
   }
 });
 
+// ============================================================================
+// Part 8C (v4.11.0) Test 138: Public 1-Link Agency Showcase & Rate Card Page
+// ============================================================================
 
+test('138. Part 8C Public Agency Showcase (public/agency.html) passes Zoya 100/100 QA, syncs all 13 services, has zero broken links/secrets, and wires into Priya/Kabir outreach', () => {
+  const publicAgencyPath = path.resolve(process.cwd(), 'public/agency.html');
+  assert.equal(fs.existsSync(publicAgencyPath), true, 'public/agency.html must exist');
+  const html = fs.readFileSync(publicAgencyPath, 'utf8');
 
+  // 1. Zoya 17-point executable HTML QA must pass at 100/100 (final mode)
+  const qa = runExecutableHtmlQa(html, { mode: 'final' });
+  assert.equal(
+    qa.passed,
+    true,
+    `public/agency.html failed Zoya QA (${qa.score}/100): ${JSON.stringify(qa.issues)}`,
+  );
+  assert.equal(qa.score, 100, `Expected Zoya score 100/100, got ${qa.score}/100: ${JSON.stringify(qa.issues)}`);
 
+  // 2. Zero hardcoded secrets, zero broken wa.me/? links, and valid compilable inline JS
+  const secretScan = scanForSecrets(html);
+  assert.equal(secretScan.clean, true, `Unexpected secret match in public/agency.html: ${JSON.stringify(secretScan.findings)}`);
+  assert.equal(secretScan.findings.length, 0);
+  assert.equal(/wa\.me\/(?:\?|text=)/i.test(html), false, 'Must NEVER emit broken wa.me/? links');
 
+  const scriptMatches = [...html.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/gi)];
+  const inlineJsBlocks = scriptMatches.filter((m) => !/application\/ld\+json/i.test(m[0]));
+  assert.ok(inlineJsBlocks.length >= 1, 'public/agency.html must include interactive script');
+  for (const block of inlineJsBlocks) {
+    assert.doesNotThrow(() => new Function(block[1]), 'Inline JS in public/agency.html must compile cleanly');
+  }
 
+  // 3. Boutique design, hero positioning, 2-tab pricing toggle, 2-plan comparison, inquiry form & sticky mobile bar
+  const decodedHtml = html.replace(/&#8377;/g, '₹').replace(/&ndash;/g, '–').replace(/&amp;/g, '&');
+  assert.match(decodedHtml, /Fraunces/);
+  assert.match(decodedHtml, /Plus Jakarta Sans/);
+  assert.match(decodedHtml, /Starting Just ₹499 Setup \+ ₹299\/mo/i);
+  assert.match(decodedHtml, /Why So Affordable/i);
+  assert.match(decodedHtml, /41-Agent Digital Studio/i);
+  assert.match(decodedHtml, /id="tab-managed"/);
+  assert.match(decodedHtml, /id="tab-html"/);
+  assert.match(decodedHtml, /id="agency-inquiry-form"/);
+  assert.match(decodedHtml, /class="mobile-sticky-bar"/);
+  assert.match(decodedHtml, /Optional custom/i);
+
+  // 4. All 13 services from AGENCY_PRICING_CATALOG must be present and 100% synced
+  assert.equal(AGENCY_PRICING_CATALOG.length, 13);
+  for (const svc of AGENCY_PRICING_CATALOG) {
+    assert.ok(
+      decodedHtml.includes(`data-service-id="${svc.serviceId}"`),
+      `public/agency.html missing service card for ${svc.serviceId}`,
+    );
+    const managedSetupFormatted = `₹${svc.managedLiveSetupInr.toLocaleString('en-IN')}`;
+    const htmlOnlyFormatted = `₹${svc.htmlFileOnlyInr.toLocaleString('en-IN')}`;
+    assert.ok(
+      decodedHtml.includes(managedSetupFormatted),
+      `public/agency.html missing managed setup price ${managedSetupFormatted} for ${svc.serviceId}`,
+    );
+    assert.ok(
+      decodedHtml.includes(htmlOnlyFormatted),
+      `public/agency.html missing HTML-only price ${htmlOnlyFormatted} for ${svc.serviceId}`,
+    );
+  }
+  for (const marketRef of ['₹25,000', '₹60,000', '₹20,000', '₹12,000', '₹10,000', '₹15,000', '₹5,000', '₹35,000', '₹30,000', '₹40,000']) {
+    assert.ok(decodedHtml.includes(`<del>${marketRef}</del>`), `Expected crossed-out market price <del>${marketRef}</del>`);
+  }
+
+  // 5. index.html and src/App.tsx link cleanly to ./agency.html
+  const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+  const appTsx = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.ok(indexHtml.includes('./agency.html'), 'index.html should reference ./agency.html');
+  assert.ok(appTsx.includes('./agency.html'), 'Control Center App.tsx should link to ./agency.html');
+
+  // 6. If dist/agency.html has been built, verify it matches public/agency.html
+  const distAgencyPath = path.resolve(process.cwd(), 'dist/agency.html');
+  if (fs.existsSync(distAgencyPath)) {
+    assert.equal(fs.readFileSync(distAgencyPath, 'utf8'), html, 'dist/agency.html must match public/agency.html');
+  }
+
+  // 7. Public showcase URL wired cleanly into Priya onboarding + services catalog + Kabir omnichannel outreach
+  assert.equal(PUBLIC_AGENCY_SHOWCASE_URL, 'https://pancham2008.github.io/corpos/agency.html');
+
+  const onboarding = buildOnboardingQuestionnaireEmail({
+    clientName: 'Hotel Annapurna',
+    contactName: 'Ramesh',
+    serviceName: 'Hotel / Restaurant Tamper-Proof QR Table Menu',
+    amountInr: 799,
+    niche: 'restaurant',
+    language: 'english',
+  });
+  assert.ok(onboarding.textBody.includes(PUBLIC_AGENCY_SHOWCASE_URL), 'Onboarding text email must link showcase URL');
+  assert.ok(onboarding.htmlBody.includes(PUBLIC_AGENCY_SHOWCASE_URL), 'Onboarding HTML email must link showcase URL');
+
+  const priyaReply = buildPriyaServicesCatalogReply({
+    contactName: 'Ramesh',
+    clientName: 'Hotel Annapurna',
+    language: 'hinglish',
+  });
+  assert.equal(priyaReply.showcaseUrl, PUBLIC_AGENCY_SHOWCASE_URL);
+  assert.ok(priyaReply.body.includes(PUBLIC_AGENCY_SHOWCASE_URL));
+  assert.match(priyaReply.body, /13.*Local Impulse-Buy services/i);
+  assert.match(priyaReply.body, /6 Tamper-Proof QR Micro-Apps/i);
+
+  const kabirPlan = prepareOmnichannelOutreach({
+    clientName: 'Royal Spice Pune',
+    contactName: 'Amit',
+    niche: 'restaurant',
+    serviceId: 'hotel_qr_menu',
+    phone: '919822055443',
+  });
+  assert.equal(kabirPlan.ok, true);
+  assert.equal(kabirPlan.public_showcase_url, PUBLIC_AGENCY_SHOWCASE_URL);
+
+  for (const lang of ['english', 'hinglish', 'marathi']) {
+    const otherServices = buildOtherServicesCatalogReply({
+      contactName: 'Amit',
+      clientName: 'Royal Spice Pune',
+      language: lang,
+    });
+    assert.equal(otherServices.showcaseUrl, PUBLIC_AGENCY_SHOWCASE_URL);
+    assert.ok(otherServices.subject.length > 5);
+    assert.ok(otherServices.message.includes(PUBLIC_AGENCY_SHOWCASE_URL), `${lang} catalog reply must include showcase URL`);
+  }
+});
