@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.6.0 Automated Security & Architecture Test Suite (107 Tests)
+ * CorpOS v4.6.0 Automated Security & Architecture Test Suite (110 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -10487,6 +10487,272 @@ test('107. Zoya (#37) Client-Eye Content & Common-Sense QA Rejects Leaked Labels
     dirtyBuild.copySpec.services.some((s) => /Kalewadi|Pimpri|Shop 12|Amit Kulkarni/i.test(s.title)),
     false,
   );
+});
+
+test('108. Boutique 2026 Web Studio (Dental): Editorial Fraunces + Plus Jakarta Sans, Asymmetric Bento + INR Price Pills, #leader Doctor Spotlight, #journey Timeline, Sticky Mobile Bar & Zoya 100/100 QA', () => {
+  const dentalBuild = buildWebsiteWithWebStudio({
+    deal: {
+      dealId: 'deal-boutique-108',
+      clientName: 'Sparkle Dental Care',
+      contactName: 'Dr. Amit Kulkarni',
+      contactEmail: 'sparkle@example.com',
+      niche: 'Dental Clinic',
+    },
+    clientBrief: {
+      business_name: 'Sparkle Dental Care',
+      owner_name: 'Dr. Amit Kulkarni',
+      owner_qualification: 'BDS, MDS (Orthodontics)',
+      whatsapp_number: '919876543210',
+      services: [
+        'Root Canal (₹3500)',
+        'Teeth Whitening (₹4000)',
+        'Dental Implants (₹18000)',
+        'Braces',
+      ],
+      business_timings: 'Mon-Sat 10:00 AM to 8:00 PM',
+      address: 'Shop 12, Kalewadi Main Road, Pimpri-Chinchwad, Pune',
+      brand_colors: 'Clean White and Teal',
+    },
+    mode: 'preview',
+    whatsappPhone: '919876543210',
+  });
+
+  const { html, uxSpec, copySpec, qa } = dentalBuild;
+  assert.equal(qa.passed, true, `Expected 100/100 Boutique QA pass, got: ${qa.defects.join(', ')}`);
+  assert.equal(qa.score, 100);
+  assert.ok(qa.byteSize >= 18000, `Expected Boutique HTML >= 18KB, got ${qa.byteSize} bytes`);
+  assert.equal(qa.checks.editorialTypography, true);
+  assert.equal(qa.checks.asymmetricBento, true);
+  assert.equal(qa.checks.leaderAndJourney, true);
+  assert.equal(qa.checks.mobileStickyAndMotion, true);
+  assert.equal(qa.checks.ownerSpotlightIntegrity, true);
+
+  // Stage 1: Editorial typography pairing
+  assert.equal(uxSpec.typography.headingName, 'Fraunces');
+  assert.equal(uxSpec.typography.bodyName, 'Plus Jakarta Sans');
+  assert.ok(html.includes('fonts.googleapis.com'));
+  assert.ok(html.includes('Fraunces'));
+  assert.ok(html.includes('Plus Jakarta Sans'));
+
+  // Stage 2 & 3: Asymmetric Bento, clean INR price pills, zero AI cliches, >=5 services
+  assert.ok(copySpec.services.length >= 5);
+  assert.ok(html.includes('service-card--featured'));
+  assert.ok(html.includes('₹3,500'));
+  assert.ok(html.includes('₹4,000'));
+  assert.ok(html.includes('₹18,000'));
+  assert.ok(html.includes('<h3>Root Canal</h3>'));
+  assert.doesNotMatch(html, /Tailored Solutions|innovative solutions/i);
+
+  // Leader Spotlight & 3-Step Visit Journey
+  const leaderMatch = html.match(/<section\b[^>]*id="leader"[^>]*>([\s\S]*?)<\/section>/i);
+  assert.ok(leaderMatch, 'Expected #leader section');
+  assert.ok(leaderMatch[1].includes('Dr. Amit Kulkarni'));
+  assert.ok(leaderMatch[1].includes('BDS, MDS (Orthodontics)'));
+
+  const journeyMatch = html.match(/<section\b[^>]*id="journey"[^>]*>([\s\S]*?)<\/section>/i);
+  assert.ok(journeyMatch, 'Expected #journey section');
+  assert.ok(journeyMatch[1].includes('01'));
+  assert.ok(journeyMatch[1].includes('02'));
+  assert.ok(journeyMatch[1].includes('03'));
+
+  // Mobile sticky bar, reduced motion, IntersectionObserver, and compilable JS
+  assert.ok(html.includes('mobile-sticky-bar'));
+  assert.ok(html.includes('prefers-reduced-motion'));
+  assert.ok(html.includes('IntersectionObserver'));
+
+  const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+  let m;
+  let compiled = 0;
+  while ((m = scriptRe.exec(html)) !== null) {
+    if (/application\/ld\+json/i.test(m[1] || '')) continue;
+    // eslint-disable-next-line no-new-func
+    new Function(m[2]);
+    compiled += 1;
+  }
+  assert.ok(compiled >= 1, 'Expected at least 1 compilable inline script block');
+
+  // Negative QA test: removing ownerName from #leader trips MISSING_OWNER_IN_LEADER_SECTION
+  const missingOwnerHtml = html.replace(/Dr\. Amit Kulkarni/g, 'Clinic Team');
+  const badOwnerQa = runExecutableHtmlQa(missingOwnerHtml, {
+    mode: 'preview',
+    whatsappNumber: '919876543210',
+    ownerName: 'Dr. Amit Kulkarni',
+  });
+  assert.equal(badOwnerQa.passed, false);
+  assert.ok(badOwnerQa.defects.includes('MISSING_OWNER_IN_LEADER_SECTION'));
+
+  // Graceful non-hallucinated leader fallback when owner_name is omitted
+  const noOwnerBuild = buildWebsiteWithWebStudio({
+    deal: {
+      dealId: 'deal-no-owner-108',
+      clientName: 'SmileCraft Dental',
+      contactEmail: 'smilecraft@example.com',
+      niche: 'Dental Clinic',
+    },
+    clientBrief: {
+      business_name: 'SmileCraft Dental',
+      whatsapp_number: '919811122233',
+      services: ['Root Canal', 'Dental Implants'],
+    },
+    mode: 'preview',
+    whatsappPhone: '919811122233',
+  });
+  assert.equal(noOwnerBuild.qa.passed, true);
+  assert.equal(noOwnerBuild.copySpec.leaderProfile.hasNamedLeader, false);
+  assert.ok(noOwnerBuild.html.includes('Lead Specialist &amp; Clinical Team'));
+});
+
+test('109. Boutique 2026 Non-Medical Archetypes: Gym Dark Space Grotesk, Salon Plum Playfair, Cafe Warm Fraunces + Dynamic Color Overrides', () => {
+  const gymBuild = buildWebsiteWithWebStudio({
+    deal: {
+      dealId: 'deal-gym-109',
+      clientName: 'IronPulse Fitness',
+      contactEmail: 'coach@ironpulse.in',
+      niche: 'Gym & Personal Training',
+    },
+    clientBrief: {
+      business_name: 'IronPulse Fitness',
+      owner_name: 'Coach Vikram Sawant',
+      whatsapp_number: '919822334455',
+      services: ['1-on-1 Personal Training (₹4500)', 'HIIT Batches (₹2000)', 'Strength Zone'],
+      business_timings: 'Mon-Sat 6:00 AM to 10:00 PM',
+      address: 'Floor 2, Baner Road, Pune',
+    },
+    mode: 'preview',
+    whatsappPhone: '919822334455',
+  });
+
+  assert.equal(gymBuild.qa.passed, true, `Gym QA defects: ${gymBuild.qa.defects.join(', ')}`);
+  assert.equal(gymBuild.qa.score, 100);
+  assert.equal(gymBuild.uxSpec.themeMode, 'dark');
+  assert.equal(gymBuild.uxSpec.palette.primary, '#10B981');
+  assert.equal(gymBuild.uxSpec.typography.headingName, 'Space Grotesk');
+  assert.ok(gymBuild.html.includes('Space Grotesk'));
+  assert.ok(gymBuild.html.includes('#10B981'));
+  assert.ok(gymBuild.html.includes('Coach Vikram Sawant'));
+
+  const salonBuild = buildWebsiteWithWebStudio({
+    deal: {
+      dealId: 'deal-salon-109',
+      clientName: 'Velvet Rose Salon & Spa',
+      contactEmail: 'hello@velvetrose.in',
+      niche: 'Luxury Hair Salon & Spa',
+    },
+    clientBrief: {
+      business_name: 'Velvet Rose Salon & Spa',
+      whatsapp_number: '919833445566',
+      services: ['Bridal Makeup (₹12000)', 'Organic Glow Facials (₹1800)', 'Hair Spa'],
+      address: 'Lane 5, Koregaon Park, Pune',
+    },
+    mode: 'preview',
+    whatsappPhone: '919833445566',
+  });
+
+  assert.equal(salonBuild.qa.passed, true, `Salon QA defects: ${salonBuild.qa.defects.join(', ')}`);
+  assert.equal(salonBuild.qa.score, 100);
+  assert.equal(salonBuild.uxSpec.themeMode, 'light');
+  assert.equal(salonBuild.uxSpec.palette.primary, '#881337');
+  assert.equal(salonBuild.uxSpec.typography.headingName, 'Playfair Display');
+  assert.ok(salonBuild.html.includes('Playfair Display'));
+  assert.ok(salonBuild.html.includes('#881337'));
+
+  const cafeBuild = buildWebsiteWithWebStudio({
+    deal: {
+      dealId: 'deal-cafe-109',
+      clientName: 'Saffron Courtyard Bistro',
+      contactEmail: 'tables@saffroncourtyard.in',
+      niche: 'Artisanal Restaurant & Cafe',
+    },
+    clientBrief: {
+      business_name: 'Saffron Courtyard Bistro',
+      whatsapp_number: '919844556677',
+      services: ['Chef Signature Mains', 'Artisanal Coffee', 'Family Dining'],
+      address: 'FC Road, Shivajinagar, Pune',
+    },
+    mode: 'preview',
+    whatsappPhone: '919844556677',
+  });
+
+  assert.equal(cafeBuild.qa.passed, true, `Cafe QA defects: ${cafeBuild.qa.defects.join(', ')}`);
+  assert.equal(cafeBuild.qa.score, 100);
+  assert.equal(cafeBuild.uxSpec.palette.primary, '#78350F');
+  assert.equal(cafeBuild.uxSpec.typography.headingName, 'Fraunces');
+  assert.equal(cafeBuild.uxSpec.typography.bodyName, 'DM Sans');
+
+  // Verify distinct palettes & typography across all 3 archetypes
+  assert.notEqual(gymBuild.uxSpec.palette.primary, salonBuild.uxSpec.palette.primary);
+  assert.notEqual(salonBuild.uxSpec.palette.primary, cafeBuild.uxSpec.palette.primary);
+  assert.notEqual(gymBuild.uxSpec.typography.headingName, salonBuild.uxSpec.typography.headingName);
+
+  // Dynamic navy blue override preserves 2026 boutique architecture
+  const navyOverride = buildWebsiteWithWebStudio({
+    deal: {
+      dealId: 'deal-navy-109',
+      clientName: 'Apex Dental Studio',
+      contactEmail: 'apex@example.com',
+      niche: 'Dental Clinic',
+    },
+    clientBrief: {
+      business_name: 'Apex Dental Studio',
+      brand_colors: 'Navy Blue and White',
+      whatsapp_number: '919855667788',
+    },
+    mode: 'preview',
+    whatsappPhone: '919855667788',
+  });
+  assert.equal(navyOverride.qa.passed, true);
+  assert.equal(navyOverride.uxSpec.palette.primary, '#1E3A8A');
+  assert.ok(navyOverride.html.includes('#1E3A8A'));
+});
+
+test('110. Boutique 2026 Final Production Build strips all preview banners/watermarks while retaining all 10 boutique sections and scoring 100/100', () => {
+  const finalBuild = buildWebsiteWithWebStudio({
+    deal: {
+      dealId: 'deal-final-110',
+      clientName: 'Aura Dental & Implant Center',
+      contactName: 'Dr. Sneha Patwardhan',
+      contactEmail: 'care@auradental.in',
+      niche: 'Dental Clinic',
+      revisionCount: 1,
+    },
+    clientBrief: {
+      business_name: 'Aura Dental & Implant Center',
+      owner_name: 'Dr. Sneha Patwardhan',
+      owner_qualification: 'BDS, MDS (Prosthodontics)',
+      whatsapp_number: '919899001122',
+      services: [
+        'Dental Implants (₹18000)',
+        'Root Canal (₹3500)',
+        'Teeth Whitening (₹4000)',
+        'Smile Design',
+      ],
+      business_timings: 'Mon-Sat 9:30 AM to 8:30 PM',
+      address: 'Suite 4, Aundh ITI Road, Pune',
+    },
+    mode: 'final',
+    whatsappPhone: '919899001122',
+  });
+
+  const { html, qa } = finalBuild;
+  assert.equal(qa.passed, true, `Expected final build QA pass, got: ${qa.defects.join(', ')}`);
+  assert.equal(qa.score, 100);
+  assert.ok(qa.byteSize >= 18000);
+
+  // Strict zero preview/watermark/brand-leakage in final mode
+  assert.equal(html.includes('preview-banner'), false);
+  assert.equal(html.includes('preview-watermark'), false);
+  assert.equal(html.includes('Reply to email for any edits'), false);
+  assert.equal(/CorpOS/i.test(html), false);
+
+  // Every 2026 boutique section remains intact
+  assert.ok(html.includes('Fraunces'));
+  assert.ok(html.includes('service-card--featured'));
+  assert.ok(html.includes('id="leader"'));
+  assert.ok(html.includes('Dr. Sneha Patwardhan'));
+  assert.ok(html.includes('id="journey"'));
+  assert.ok(html.includes('mobile-sticky-bar'));
+  assert.ok(html.includes('prefers-reduced-motion'));
+  assert.ok(html.includes('https://wa.me/919899001122'));
 });
 
 

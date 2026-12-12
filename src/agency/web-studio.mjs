@@ -266,53 +266,130 @@ function detectIndustryKey(niche, businessName = '') {
   return 'default';
 }
 
+const INDUSTRY_TYPOGRAPHY = {
+  dental_medical: {
+    headingName: 'Fraunces',
+    bodyName: 'Plus Jakarta Sans',
+    headingFont: '"Fraunces", Georgia, "Times New Roman", serif',
+    bodyFont: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    googleFontsHref:
+      'https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap',
+  },
+  salon_spa: {
+    headingName: 'Playfair Display',
+    bodyName: 'Plus Jakarta Sans',
+    headingFont: '"Playfair Display", Georgia, "Times New Roman", serif',
+    bodyFont: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    googleFontsHref:
+      'https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap',
+  },
+  restaurant_cafe: {
+    headingName: 'Fraunces',
+    bodyName: 'DM Sans',
+    headingFont: '"Fraunces", Georgia, "Times New Roman", serif',
+    bodyFont: '"DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    googleFontsHref:
+      'https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap',
+  },
+  gym_fitness: {
+    headingName: 'Space Grotesk',
+    bodyName: 'Plus Jakarta Sans',
+    headingFont: '"Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    bodyFont: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    googleFontsHref:
+      'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap',
+  },
+  legal_consulting: {
+    headingName: 'Playfair Display',
+    bodyName: 'Inter',
+    headingFont: '"Playfair Display", Georgia, "Times New Roman", serif',
+    bodyFont: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    googleFontsHref:
+      'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap',
+  },
+  default: {
+    headingName: 'Space Grotesk',
+    bodyName: 'Plus Jakarta Sans',
+    headingFont: '"Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    bodyFont: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    googleFontsHref:
+      'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap',
+  },
+};
+
 const INDUSTRY_PALETTES = {
   dental_medical: {
     themeMode: 'light',
-    bg: '#FAFCFC',
+    bg: '#F8FBFA',
     surface: '#FFFFFF',
+    surfaceElevated: '#FFFFFF',
+    surfaceTinted: '#EDF7F5',
     surfaceAlt: '#F0FDFA',
     primary: '#0F766E',
-    primaryDark: '#0D5D56',
+    primaryDark: '#0B534D',
     soft: '#CCFBF1',
     ink: '#0F172A',
     muted: '#475569',
     accent: '#D97706',
-    border: '#DCE7E6',
-    heroGradient: 'linear-gradient(135deg, #F0FDFA 0%, #FAFCFC 55%, #FFFFFF 100%)',
+    border: '#D7E6E4',
+    hairline: 'rgba(15, 23, 42, 0.08)',
+    headerBg: 'rgba(248, 251, 250, 0.88)',
+    heroGradient: 'linear-gradient(135deg, #EDF7F5 0%, #F8FBFA 52%, #FFFFFF 100%)',
+    heroMesh:
+      'radial-gradient(640px circle at 10% 8%, rgba(15, 118, 110, 0.11), transparent 62%), radial-gradient(520px circle at 88% 18%, rgba(217, 119, 6, 0.08), transparent 60%)',
+    cardShadow: '0 10px 28px -18px rgba(15, 23, 42, 0.22), 0 1px 2px rgba(15, 23, 42, 0.04)',
+    cardShadowHover: '0 22px 42px -22px rgba(15, 118, 110, 0.28), 0 4px 12px rgba(15, 23, 42, 0.06)',
   },
   salon_spa: {
     themeMode: 'light',
     bg: '#FDFBF7',
     surface: '#FFFFFF',
+    surfaceElevated: '#FFFFFF',
+    surfaceTinted: '#FAF1F3',
     surfaceAlt: '#FFF5F6',
     primary: '#881337',
     primaryDark: '#6B0F2B',
     soft: '#FFE4E6',
     ink: '#1C1917',
     muted: '#57534E',
-    accent: '#C29B61',
-    border: '#EDE6DD',
-    heroGradient: 'linear-gradient(135deg, #FFF5F6 0%, #FDFBF7 60%, #FFFFFF 100%)',
+    accent: '#B68A4C',
+    border: '#EAE1D6',
+    hairline: 'rgba(28, 25, 23, 0.08)',
+    headerBg: 'rgba(253, 251, 247, 0.88)',
+    heroGradient: 'linear-gradient(135deg, #FFF5F6 0%, #FDFBF7 56%, #FFFFFF 100%)',
+    heroMesh:
+      'radial-gradient(640px circle at 12% 10%, rgba(136, 19, 55, 0.09), transparent 62%), radial-gradient(520px circle at 88% 16%, rgba(182, 138, 76, 0.11), transparent 60%)',
+    cardShadow: '0 10px 28px -18px rgba(28, 25, 23, 0.2), 0 1px 2px rgba(28, 25, 23, 0.04)',
+    cardShadowHover: '0 22px 42px -22px rgba(136, 19, 55, 0.24), 0 4px 12px rgba(28, 25, 23, 0.06)',
   },
   gym_fitness: {
     themeMode: 'dark',
-    bg: '#0B1120',
-    surface: '#1E293B',
-    surfaceAlt: '#131C2E',
+    bg: '#090F1D',
+    surface: '#131D31',
+    surfaceElevated: '#1A2742',
+    surfaceTinted: '#102427',
+    surfaceAlt: '#0F1829',
     primary: '#10B981',
     primaryDark: '#059669',
     soft: '#064E3B',
     ink: '#F8FAFC',
     muted: '#94A3B8',
     accent: '#34D399',
-    border: '#334155',
-    heroGradient: 'linear-gradient(135deg, #0F172A 0%, #0B1120 60%, #111C2E 100%)',
+    border: '#27354F',
+    hairline: 'rgba(248, 250, 252, 0.1)',
+    headerBg: 'rgba(9, 15, 29, 0.86)',
+    heroGradient: 'linear-gradient(135deg, #0E172A 0%, #090F1D 58%, #0E1B2B 100%)',
+    heroMesh:
+      'radial-gradient(620px circle at 14% 12%, rgba(16, 185, 129, 0.16), transparent 60%), radial-gradient(500px circle at 88% 18%, rgba(56, 189, 248, 0.1), transparent 60%)',
+    cardShadow: '0 14px 32px -18px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.04)',
+    cardShadowHover: '0 24px 48px -20px rgba(16, 185, 129, 0.28), 0 4px 14px rgba(0, 0, 0, 0.45)',
   },
   restaurant_cafe: {
     themeMode: 'light',
-    bg: '#FFFBEB',
+    bg: '#FDF9F0',
     surface: '#FFFFFF',
+    surfaceElevated: '#FFFFFF',
+    surfaceTinted: '#FBF0D9',
     surfaceAlt: '#FEF3C7',
     primary: '#78350F',
     primaryDark: '#451A03',
@@ -320,13 +397,21 @@ const INDUSTRY_PALETTES = {
     ink: '#1C1917',
     muted: '#57534E',
     accent: '#D97706',
-    border: '#F3DFB4',
-    heroGradient: 'linear-gradient(135deg, #FEF3C7 0%, #FFFBEB 60%, #FFFFFF 100%)',
+    border: '#EEDCB8',
+    hairline: 'rgba(28, 25, 23, 0.08)',
+    headerBg: 'rgba(253, 249, 240, 0.88)',
+    heroGradient: 'linear-gradient(135deg, #FEF3C7 0%, #FDF9F0 58%, #FFFFFF 100%)',
+    heroMesh:
+      'radial-gradient(620px circle at 10% 10%, rgba(120, 53, 15, 0.1), transparent 60%), radial-gradient(500px circle at 88% 16%, rgba(217, 119, 6, 0.12), transparent 60%)',
+    cardShadow: '0 10px 28px -18px rgba(28, 25, 23, 0.22), 0 1px 2px rgba(28, 25, 23, 0.04)',
+    cardShadowHover: '0 22px 42px -22px rgba(120, 53, 15, 0.24), 0 4px 12px rgba(28, 25, 23, 0.06)',
   },
   legal_consulting: {
     themeMode: 'light',
-    bg: '#FFFFFF',
-    surface: '#F8FAFC',
+    bg: '#FAFBFD',
+    surface: '#FFFFFF',
+    surfaceElevated: '#FFFFFF',
+    surfaceTinted: '#EEF3FB',
     surfaceAlt: '#EFF6FF',
     primary: '#1E3A8A',
     primaryDark: '#172554',
@@ -334,13 +419,21 @@ const INDUSTRY_PALETTES = {
     ink: '#0F172A',
     muted: '#475569',
     accent: '#2563EB',
-    border: '#E2E8F0',
-    heroGradient: 'linear-gradient(135deg, #EFF6FF 0%, #FFFFFF 60%, #F8FAFC 100%)',
+    border: '#DCE4F0',
+    hairline: 'rgba(15, 23, 42, 0.08)',
+    headerBg: 'rgba(250, 251, 253, 0.9)',
+    heroGradient: 'linear-gradient(135deg, #EEF3FB 0%, #FAFBFD 56%, #FFFFFF 100%)',
+    heroMesh:
+      'radial-gradient(620px circle at 12% 10%, rgba(30, 58, 138, 0.1), transparent 62%), radial-gradient(500px circle at 88% 18%, rgba(37, 99, 235, 0.08), transparent 60%)',
+    cardShadow: '0 10px 28px -18px rgba(15, 23, 42, 0.2), 0 1px 2px rgba(15, 23, 42, 0.04)',
+    cardShadowHover: '0 22px 42px -22px rgba(30, 58, 138, 0.24), 0 4px 12px rgba(15, 23, 42, 0.06)',
   },
   default: {
     themeMode: 'light',
     bg: '#F8FAFC',
     surface: '#FFFFFF',
+    surfaceElevated: '#FFFFFF',
+    surfaceTinted: '#EEF2FF',
     surfaceAlt: '#EEF2FF',
     primary: '#4338CA',
     primaryDark: '#312E81',
@@ -349,7 +442,13 @@ const INDUSTRY_PALETTES = {
     muted: '#475569',
     accent: '#059669',
     border: '#E2E8F0',
-    heroGradient: 'linear-gradient(135deg, #EEF2FF 0%, #F8FAFC 60%, #FFFFFF 100%)',
+    hairline: 'rgba(15, 23, 42, 0.08)',
+    headerBg: 'rgba(248, 250, 252, 0.88)',
+    heroGradient: 'linear-gradient(135deg, #EEF2FF 0%, #F8FAFC 58%, #FFFFFF 100%)',
+    heroMesh:
+      'radial-gradient(620px circle at 12% 10%, rgba(67, 56, 202, 0.1), transparent 60%), radial-gradient(500px circle at 88% 18%, rgba(5, 150, 105, 0.08), transparent 60%)',
+    cardShadow: '0 10px 28px -18px rgba(15, 23, 42, 0.2), 0 1px 2px rgba(15, 23, 42, 0.04)',
+    cardShadowHover: '0 22px 42px -22px rgba(67, 56, 202, 0.24), 0 4px 12px rgba(15, 23, 42, 0.06)',
   },
 };
 
@@ -389,22 +488,34 @@ function applyDynamicColorOverrides(basePalette, sources) {
     // Theme mode overrides
     if (/\b(?:dark\s*mode|dark\s*theme|dark\s*luxury|charcoal\s*black|midnight\s*dark)\b/i.test(lower)) {
       themeMode = 'dark';
-      palette.bg = '#0B1120';
-      palette.surface = '#1E293B';
-      palette.surfaceAlt = '#131C2E';
+      palette.bg = '#090F1D';
+      palette.surface = '#131D31';
+      palette.surfaceElevated = '#1A2742';
+      palette.surfaceTinted = '#142238';
+      palette.surfaceAlt = '#0F1829';
       palette.ink = '#F8FAFC';
       palette.muted = '#94A3B8';
-      palette.border = '#334155';
-      palette.heroGradient = 'linear-gradient(135deg, #0F172A 0%, #0B1120 65%, #111C2E 100%)';
+      palette.border = '#27354F';
+      palette.hairline = 'rgba(248, 250, 252, 0.1)';
+      palette.headerBg = 'rgba(9, 15, 29, 0.88)';
+      palette.heroGradient = 'linear-gradient(135deg, #0E172A 0%, #090F1D 62%, #111C2E 100%)';
+      palette.heroMesh =
+        'radial-gradient(620px circle at 12% 10%, rgba(56, 189, 248, 0.14), transparent 60%), radial-gradient(520px circle at 88% 18%, rgba(16, 185, 129, 0.1), transparent 60%)';
+      palette.cardShadow = '0 14px 32px -18px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.04)';
+      palette.cardShadowHover = '0 24px 48px -20px rgba(0, 0, 0, 0.72), 0 4px 14px rgba(0, 0, 0, 0.45)';
       overrideReason = 'dark_mode';
-    } else if (/\b(?:light\s*mode|minimal\s*white|clean\s*light)\b/i.test(lower)) {
+    } else if (/\b(?:light\s*mode|minimal\s*white|clean\s*light|minimal)\b/i.test(lower)) {
       themeMode = 'light';
       palette.bg = '#FFFFFF';
       palette.surface = '#FFFFFF';
+      palette.surfaceElevated = '#FFFFFF';
+      palette.surfaceTinted = '#F6F8FA';
       palette.surfaceAlt = '#F8FAFC';
       palette.ink = '#0F172A';
       palette.muted = '#475569';
       palette.border = '#E2E8F0';
+      palette.hairline = 'rgba(15, 23, 42, 0.08)';
+      palette.headerBg = 'rgba(255, 255, 255, 0.9)';
       overrideReason = 'light_minimal';
     }
 
@@ -425,8 +536,11 @@ function applyDynamicColorOverrides(basePalette, sources) {
       palette.soft = themeMode === 'dark' ? '#1E3A8A' : '#DBEAFE';
       palette.accent = '#2563EB';
       if (themeMode === 'light') {
+        palette.surfaceTinted = '#EEF3FB';
         palette.surfaceAlt = '#EFF6FF';
-        palette.heroGradient = 'linear-gradient(135deg, #EFF6FF 0%, #F8FAFC 60%, #FFFFFF 100%)';
+        palette.heroGradient = 'linear-gradient(135deg, #EEF3FB 0%, #F8FAFC 60%, #FFFFFF 100%)';
+        palette.heroMesh =
+          'radial-gradient(620px circle at 12% 10%, rgba(30, 58, 138, 0.12), transparent 62%), radial-gradient(500px circle at 88% 18%, rgba(37, 99, 235, 0.09), transparent 60%)';
       }
       overrideReason = 'navy_blue';
     } else if (/\b(?:royal\s*blue|sky\s*blue|slate\s*blue|\bblue\b)\b/i.test(lower)) {
@@ -435,8 +549,11 @@ function applyDynamicColorOverrides(basePalette, sources) {
       palette.soft = themeMode === 'dark' ? '#1E3A8A' : '#DBEAFE';
       palette.accent = '#2563EB';
       if (themeMode === 'light') {
+        palette.surfaceTinted = '#EFF6FF';
         palette.surfaceAlt = '#EFF6FF';
         palette.heroGradient = 'linear-gradient(135deg, #EFF6FF 0%, #F8FAFC 60%, #FFFFFF 100%)';
+        palette.heroMesh =
+          'radial-gradient(620px circle at 12% 10%, rgba(29, 78, 216, 0.12), transparent 62%), radial-gradient(500px circle at 88% 18%, rgba(37, 99, 235, 0.09), transparent 60%)';
       }
       overrideReason = 'blue';
     } else if (/\b(?:emerald|forest|mint|sage|\bgreen\b)\b/i.test(lower)) {
@@ -445,8 +562,11 @@ function applyDynamicColorOverrides(basePalette, sources) {
       palette.soft = themeMode === 'dark' ? '#064E3B' : '#D1FAE5';
       palette.accent = '#10B981';
       if (themeMode === 'light') {
+        palette.surfaceTinted = '#ECFDF5';
         palette.surfaceAlt = '#ECFDF5';
         palette.heroGradient = 'linear-gradient(135deg, #ECFDF5 0%, #F8FAFC 60%, #FFFFFF 100%)';
+        palette.heroMesh =
+          'radial-gradient(620px circle at 12% 10%, rgba(4, 120, 87, 0.12), transparent 62%), radial-gradient(500px circle at 88% 18%, rgba(16, 185, 129, 0.09), transparent 60%)';
       }
       overrideReason = 'green';
     } else if (/\b(?:purple|violet|indigo)\b/i.test(lower)) {
@@ -455,8 +575,11 @@ function applyDynamicColorOverrides(basePalette, sources) {
       palette.soft = themeMode === 'dark' ? '#3B0764' : '#EDE9FE';
       palette.accent = '#7C3AED';
       if (themeMode === 'light') {
+        palette.surfaceTinted = '#F5F3FF';
         palette.surfaceAlt = '#F5F3FF';
         palette.heroGradient = 'linear-gradient(135deg, #F5F3FF 0%, #F8FAFC 60%, #FFFFFF 100%)';
+        palette.heroMesh =
+          'radial-gradient(620px circle at 12% 10%, rgba(109, 40, 217, 0.12), transparent 62%), radial-gradient(500px circle at 88% 18%, rgba(124, 58, 237, 0.09), transparent 60%)';
       }
       overrideReason = 'purple';
     } else if (/\b(?:warm\s*gold|rose\s*gold|gold|amber)\b/i.test(lower)) {
@@ -465,18 +588,24 @@ function applyDynamicColorOverrides(basePalette, sources) {
       palette.soft = themeMode === 'dark' ? '#451A03' : '#FEF3C7';
       palette.accent = '#D97706';
       if (themeMode === 'light') {
+        palette.surfaceTinted = '#FFFBEB';
         palette.surfaceAlt = '#FFFBEB';
         palette.heroGradient = 'linear-gradient(135deg, #FFFBEB 0%, #FDFBF7 60%, #FFFFFF 100%)';
+        palette.heroMesh =
+          'radial-gradient(620px circle at 12% 10%, rgba(180, 83, 9, 0.12), transparent 62%), radial-gradient(500px circle at 88% 18%, rgba(217, 119, 6, 0.1), transparent 60%)';
       }
       overrideReason = 'gold';
     } else if (/\b(?:medical\s*teal|dark\s*teal|turquoise|\bteal\b)\b/i.test(lower)) {
       palette.primary = '#0F766E';
-      palette.primaryDark = '#115E59';
+      palette.primaryDark = '#0B534D';
       palette.soft = themeMode === 'dark' ? '#134E4A' : '#CCFBF1';
       palette.accent = '#D97706';
       if (themeMode === 'light') {
+        palette.surfaceTinted = '#EDF7F5';
         palette.surfaceAlt = '#F0FDFA';
-        palette.heroGradient = 'linear-gradient(135deg, #F0FDFA 0%, #FAFCFC 60%, #FFFFFF 100%)';
+        palette.heroGradient = 'linear-gradient(135deg, #EDF7F5 0%, #F8FBFA 60%, #FFFFFF 100%)';
+        palette.heroMesh =
+          'radial-gradient(620px circle at 12% 10%, rgba(15, 118, 110, 0.11), transparent 62%), radial-gradient(500px circle at 88% 18%, rgba(217, 119, 6, 0.08), transparent 60%)';
       }
       overrideReason = 'teal';
     } else if (/\b(?:burgundy|crimson|maroon|\bred\b)\b/i.test(lower)) {
@@ -485,8 +614,11 @@ function applyDynamicColorOverrides(basePalette, sources) {
       palette.soft = themeMode === 'dark' ? '#4C0519' : '#FFE4E6';
       palette.accent = '#E11D48';
       if (themeMode === 'light') {
+        palette.surfaceTinted = '#FFF1F2';
         palette.surfaceAlt = '#FFF1F2';
         palette.heroGradient = 'linear-gradient(135deg, #FFF1F2 0%, #FDFBF7 60%, #FFFFFF 100%)';
+        palette.heroMesh =
+          'radial-gradient(620px circle at 12% 10%, rgba(159, 18, 57, 0.11), transparent 62%), radial-gradient(500px circle at 88% 18%, rgba(225, 29, 72, 0.08), transparent 60%)';
       }
       overrideReason = 'burgundy';
     }
@@ -496,15 +628,17 @@ function applyDynamicColorOverrides(basePalette, sources) {
 }
 
 /**
- * STAGE 1 — Aditi (`prod-ux`): UX & Visual Design Architect.
- * Produces structured `uxSpec` with industry-calibrated palette, dynamic client color/theme
- * overrides, typography, section architecture, trust stats, and CTA hierarchy.
+ * STAGE 1 — Aditi (`prod-ux`): 2026 Boutique UX & Visual Design Architect.
+ * Produces structured `uxSpec` with deliberate editorial typography pairings,
+ * layered surface tokens, dynamic client color/theme overrides, and a 10-section
+ * conversion architecture (including Meet the Leader & 3-Step Visit Journey).
  */
 export function runAditiUxBlueprint({ deal, clientBrief = null, revisionNotes = [], dealEvents = [] }) {
   const businessName = sanitizeClientCopy(clientBrief?.business_name || deal?.clientName || 'Your Business');
   const niche = sanitizeClientCopy(deal?.niche || 'Local Business Services');
   const industryKey = detectIndustryKey(niche, businessName);
   const basePalette = INDUSTRY_PALETTES[industryKey] || INDUSTRY_PALETTES.default;
+  const typography = INDUSTRY_TYPOGRAPHY[industryKey] || INDUSTRY_TYPOGRAPHY.default;
 
   // Apply brief first, then revisionNotes in chronological order so latest revision wins!
   const colorSources = [
@@ -523,7 +657,7 @@ export function runAditiUxBlueprint({ deal, clientBrief = null, revisionNotes = 
     salon_spa: [
       { value: '5,000+', label: 'Styled Clients & Brides' },
       { value: '4.9 ★', label: 'Client Satisfaction' },
-      { value: '100%', label: 'Premium Authentic Products' },
+      { value: '100%', label: 'Authentic Salon Products' },
     ],
     gym_fitness: [
       { value: '1,200+', label: 'Active Transformations' },
@@ -556,6 +690,24 @@ export function runAditiUxBlueprint({ deal, clientBrief = null, revisionNotes = 
     default: 'Book via WhatsApp',
   };
 
+  const secondaryCtaByIndustry = {
+    dental_medical: 'Explore Treatments & Prices',
+    salon_spa: 'Explore Services & Prices',
+    gym_fitness: 'Explore Programs & Batches',
+    restaurant_cafe: 'Explore Menu & Highlights',
+    legal_consulting: 'Explore Advisory Services',
+    default: 'Explore Services & Prices',
+  };
+
+  const leaderNavLabelByIndustry = {
+    dental_medical: 'Doctor',
+    salon_spa: 'Stylists',
+    gym_fitness: 'Coaches',
+    restaurant_cafe: 'Chef',
+    legal_consulting: 'Lead Advisor',
+    default: 'Team',
+  };
+
   return {
     agentId: 'prod-ux',
     agentName: 'Aditi',
@@ -563,18 +715,13 @@ export function runAditiUxBlueprint({ deal, clientBrief = null, revisionNotes = 
     themeMode,
     overrideReason,
     palette,
-    typography: {
-      headingFont:
-        industryKey === 'salon_spa' || industryKey === 'restaurant_cafe'
-          ? 'Georgia, "Times New Roman", serif'
-          : '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
-      bodyFont:
-        '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
-    },
+    typography: { ...typography },
     sectionOrder: [
       'header',
       'hero',
       'services',
+      'leader',
+      'journey',
       'about',
       'booking',
       'testimonials',
@@ -583,7 +730,8 @@ export function runAditiUxBlueprint({ deal, clientBrief = null, revisionNotes = 
     ],
     trustStats: trustStatsByIndustry[industryKey] || trustStatsByIndustry.default,
     ctaLabel: ctaByIndustry[industryKey] || ctaByIndustry.default,
-    secondaryCtaLabel: 'View Services',
+    secondaryCtaLabel: secondaryCtaByIndustry[industryKey] || secondaryCtaByIndustry.default,
+    leaderNavLabel: leaderNavLabelByIndustry[industryKey] || leaderNavLabelByIndustry.default,
     traceEventCount: Array.isArray(dealEvents) ? dealEvents.length : 0,
   };
 }
@@ -643,7 +791,7 @@ const DEFAULT_SERVICES_BY_INDUSTRY = {
     },
     {
       title: 'Braces & Clear Aligners',
-      description: 'Precision orthodontic alignment options tailored for teens and adults with minimal discomfort.',
+      description: 'Precision orthodontic alignment options planned for teens and adults with minimal discomfort.',
       tag: 'Custom Plan',
       iconKey: 'check',
     },
@@ -657,7 +805,7 @@ const DEFAULT_SERVICES_BY_INDUSTRY = {
   salon_spa: [
     {
       title: 'Precision Haircut & Styling',
-      description: 'Tailored cuts, blowouts, and restorative scalp care crafted around your face shape and texture.',
+      description: 'Bespoke cuts, blowouts, and restorative scalp care shaped around your face structure and hair texture.',
       tag: 'Signature',
       iconKey: 'spark',
     },
@@ -678,6 +826,12 @@ const DEFAULT_SERVICES_BY_INDUSTRY = {
       description: 'Calming full-body relaxation therapies using pure botanical oils in serene private suites.',
       tag: 'Relaxation',
       iconKey: 'shield',
+    },
+    {
+      title: 'Keratin & Botanical Hair Spa',
+      description: 'Deep moisture repair and frizz-control treatments that restore shine without harsh chemicals.',
+      tag: 'Hair Care',
+      iconKey: 'check',
     },
   ],
   gym_fitness: [
@@ -705,6 +859,12 @@ const DEFAULT_SERVICES_BY_INDUSTRY = {
       tag: 'Results',
       iconKey: 'check',
     },
+    {
+      title: 'Mobility & Injury Recovery',
+      description: 'Guided joint-health, core stability, and posture sessions that keep your training sustainable.',
+      tag: 'Recovery',
+      iconKey: 'heart',
+    },
   ],
   restaurant_cafe: [
     {
@@ -730,6 +890,12 @@ const DEFAULT_SERVICES_BY_INDUSTRY = {
       description: 'Curated menus and dependable on-time service for birthdays, office gatherings, and celebrations.',
       tag: 'Custom Menu',
       iconKey: 'check',
+    },
+    {
+      title: 'Artisan Bakes & Desserts',
+      description: 'Small-batch pastries, warm desserts, and celebratory cakes baked fresh every morning.',
+      tag: 'Freshly Baked',
+      iconKey: 'shield',
     },
   ],
   legal_consulting: [
@@ -757,11 +923,17 @@ const DEFAULT_SERVICES_BY_INDUSTRY = {
       tag: 'Priority',
       iconKey: 'star',
     },
+    {
+      title: 'Regulatory Audits & Representation',
+      description: 'Prepared notice responses, reconciliation reviews, and clear documentation for peace of mind.',
+      tag: 'Specialist',
+      iconKey: 'heart',
+    },
   ],
   default: [
     {
       title: 'Core Consultation & Assessment',
-      description: 'Clear upfront diagnosis, transparent scope, and tailored recommendations from our specialists.',
+      description: 'Clear upfront diagnosis, transparent scope, and practical recommendations from our specialists.',
       tag: 'Popular',
       iconKey: 'spark',
     },
@@ -783,13 +955,80 @@ const DEFAULT_SERVICES_BY_INDUSTRY = {
       tag: 'Dedicated',
       iconKey: 'heart',
     },
+    {
+      title: 'Custom Packages & Maintenance',
+      description: 'Flexible multi-visit plans with clear upfront estimates and dedicated coordinator support.',
+      tag: 'Best Value',
+      iconKey: 'check',
+    },
   ],
 };
+
+function formatInrPrice(value) {
+  const num = Number(String(value || '').replace(/[^\d]/g, ''));
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const s = String(Math.round(num));
+  if (s.length <= 3) return `₹${s}`;
+  const lastThree = s.slice(-3);
+  const rest = s.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',');
+  return `₹${rest},${lastThree}`;
+}
+
+function parseServiceTitleAndPrice(raw) {
+  const cleaned = sanitizeStudioField(raw, 90);
+  if (!cleaned) return { title: '', priceBadge: null, priceValue: null };
+
+  // Matches: "Root Canal (₹3500)", "Whitening - Rs. 4,000", "Implants ₹18000", "Consultation (INR 500)"
+  const pricePattern =
+    /(?:\s*[\(\[\-–—:]\s*|\s+)(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)(?:\s*\+?\s*\/-|\s*onwards|\s*\+)?\s*[\)\]]?$/i;
+  const match = cleaned.match(pricePattern);
+  if (!match) {
+    return { title: cleaned, priceBadge: null, priceValue: null };
+  }
+
+  const numeric = Number(match[1].replace(/,/g, ''));
+  const title = cleaned
+    .slice(0, match.index)
+    .replace(/[\s\-–—:(]+$/, '')
+    .trim();
+  const formatted = formatInrPrice(numeric);
+  return {
+    title: title || cleaned,
+    priceBadge: formatted,
+    priceValue: Number.isFinite(numeric) && numeric > 0 ? numeric : null,
+  };
+}
+
+function extractCleanLocality(address) {
+  const clean = sanitizeStudioField(address || '', 160);
+  if (!clean) return '';
+  const parts = clean
+    .split(',')
+    .map((p) => p.replace(/\b\d{6}\b/g, '').trim())
+    .filter(
+      (p) =>
+        p.length >= 3 &&
+        !/^(?:shop|flat|office|plot|floor|wing|sector|building|bldg|no\.?)\b/i.test(p) &&
+        !/^(?:near|opp\.?|opposite|behind|beside|above|below)\b/i.test(p),
+    );
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0];
+  return parts.slice(-2).join(', ');
+}
+
+function stripAiCliches(text) {
+  return String(text || '')
+    .replace(/\binnovative\s+solutions?\b/gi, 'practical care')
+    .replace(/\btailored\s+solutions?\b/gi, 'personalized plans')
+    .replace(/\btailored\s+to\s+your\s+(?:exact\s+)?needs\b/gi, 'planned around your comfort and schedule')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function buildServiceDescription(title, businessName, industryKey) {
   const lower = title.toLowerCase();
   if (/braces|aligner|ortho/.test(lower)) {
-    return `Precision ${title} options at ${businessName} tailored for comfortable, predictable smile alignment and clear progress milestones.`;
+    return `Precision ${title} options at ${businessName} planned for comfortable, predictable smile alignment and clear progress milestones.`;
   }
   if (/root canal/.test(lower)) {
     return `Gentle, modern ${title} procedures at ${businessName} focused on rapid pain relief and long-term tooth preservation.`;
@@ -801,21 +1040,283 @@ function buildServiceDescription(title, businessName, industryKey) {
     return `Safe clinical ${title} at ${businessName} that refreshes brightness and supports lasting oral hygiene in one appointment.`;
   }
   if (industryKey === 'dental_medical') {
-    return `Specialized ${title} performed at ${businessName} with modern equipment, strict sterilization, and transparent treatment guidance.`;
+    return `Specialized ${title} performed at ${businessName} with modern equipment, strict sterilization, and clear step-by-step guidance.`;
   }
   if (industryKey === 'salon_spa') {
-    return `Signature ${title} at ${businessName} using authentic products and personalized attention for lasting results.`;
+    return `Signature ${title} at ${businessName} using authentic products and attentive one-on-one styling for lasting results.`;
   }
   if (industryKey === 'gym_fitness') {
     return `Structured ${title} programs at ${businessName} guided by certified trainers to help you reach measurable milestones.`;
   }
-  return `Dedicated ${title} delivered by the ${businessName} team with transparent pricing, clear timelines, and effortless WhatsApp scheduling.`;
+  return `Dedicated ${title} delivered by the ${businessName} team with upfront pricing, clear timelines, and effortless WhatsApp scheduling.`;
+}
+
+function buildFeaturedHighlights(industryKey, priceBadge) {
+  if (industryKey === 'dental_medical') {
+    return [
+      priceBadge ? `Transparent estimate starting ${priceBadge}` : 'Clear diagnosis & upfront cost estimate',
+      'Gentle chairside care with strict multi-stage sterilization',
+    ];
+  }
+  if (industryKey === 'salon_spa') {
+    return [
+      priceBadge ? `Clear studio pricing starting ${priceBadge}` : 'Complimentary 5-minute consultation before styling',
+      'Authentic dermatologically safe salon products',
+    ];
+  }
+  if (industryKey === 'gym_fitness') {
+    return [
+      priceBadge ? `Transparent coaching plans from ${priceBadge}` : 'Includes movement screening & custom roadmap',
+      'Certified floor coaches tracking form & weekly milestones',
+    ];
+  }
+  if (industryKey === 'restaurant_cafe') {
+    return [
+      priceBadge ? `Signature dining options from ${priceBadge}` : 'Prepared fresh to order in small batches daily',
+      'Instant WhatsApp table confirmation with zero third-party fees',
+    ];
+  }
+  if (industryKey === 'legal_consulting') {
+    return [
+      priceBadge ? `Fixed-scope advisory starting ${priceBadge}` : 'Written scope, checklist, and clear fee schedule upfront',
+      'Confidential partner review with punctual statutory filings',
+    ];
+  }
+  return [
+    priceBadge ? `Transparent upfront pricing from ${priceBadge}` : 'Clear written scope & timeline before work begins',
+    'Direct WhatsApp coordination with zero wait times',
+  ];
+}
+
+function buildMonogramFromName(name, fallback = 'LC') {
+  const cleaned = String(name || '')
+    .replace(/^(?:dr\.?|adv\.?|ca\.?|mr\.?|ms\.?|mrs\.?|prof\.?)\s+/i, '')
+    .trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  }
+  if (words.length === 1 && words[0].length >= 2) {
+    return words[0].slice(0, 2).toUpperCase();
+  }
+  return fallback;
+}
+
+function buildLeaderProfile({ industryKey, businessName, ownerName, ownerQual, locality }) {
+  const placeSuffix = locality ? ` in ${locality}` : '';
+  const hasNamedLeader = Boolean(ownerName);
+
+  const byIndustry = {
+    dental_medical: {
+      eyebrow: hasNamedLeader ? 'Meet Your Lead Doctor' : 'Meet Your Clinical Team',
+      fallbackName: 'Lead Specialist & Clinical Team',
+      fallbackQual: 'Gentle, Modern Family Dental Care',
+      quote: hasNamedLeader
+        ? `Every patient deserves unhurried listening, a clear explanation before any treatment starts, and gentle care that puts the whole family at ease.`
+        : `At ${businessName}${placeSuffix}, every appointment begins with listening carefully, showing clear options, and prioritizing comfort at every step.`,
+      promises: [
+        'Unhurried 1-on-1 Consultation',
+        'Multi-Stage Sterilization Protocol',
+        'Clear Upfront Treatment Estimates',
+      ],
+    },
+    salon_spa: {
+      eyebrow: hasNamedLeader ? 'Meet Our Studio Director' : 'Meet Our Senior Stylists',
+      fallbackName: 'Lead Stylist & Wellness Team',
+      fallbackQual: 'Bespoke Hair, Skin & Bridal Specialists',
+      quote: hasNamedLeader
+        ? `Great styling never feels rushed—we listen to your routine, protect your hair and skin health, and craft a finish that feels unmistakably yours.`
+        : `Our studio team at ${businessName}${placeSuffix} blends calm hospitality with trained artistry and authentic products for every guest.`,
+      promises: [
+        'Pre-Service Style Consultation',
+        'Authentic Dermatologically Safe Brands',
+        'Unhurried Private Studio Seating',
+      ],
+    },
+    gym_fitness: {
+      eyebrow: hasNamedLeader ? 'Meet Your Head Coach' : 'Meet Your Coaching Team',
+      fallbackName: 'Head Coach & Training Team',
+      fallbackQual: 'Certified Strength & Transformation Coaches',
+      quote: hasNamedLeader
+        ? `Real transformation comes from smart form, realistic Indian nutrition, and steady weekly accountability—never shortcuts or crowded guesswork.`
+        : `At ${businessName}${placeSuffix}, our certified coaches guide every rep, track your progression, and build habits that last.`,
+      promises: [
+        'Form-First Certified Coaching',
+        'Practical Indian Meal Guidance',
+        'Weekly Measurable Progress Checks',
+      ],
+    },
+    restaurant_cafe: {
+      eyebrow: hasNamedLeader ? 'From Our Founder & Kitchen' : 'From Our Kitchen Team',
+      fallbackName: 'Head Chef & Hospitality Team',
+      fallbackQual: 'Fresh Small-Batch Kitchen & Dining',
+      quote: hasNamedLeader
+        ? `We cook every dish the way we would serve family at home—honest seasonal ingredients, balanced house spices, and warm unhurried hospitality.`
+        : `Every table at ${businessName}${placeSuffix} is welcomed with freshly prepared dishes, attentive service, and comfortable family seating.`,
+      promises: [
+        'Cooked Fresh in Small Batches',
+        'Strict Daily Kitchen Hygiene',
+        'Zero-Fee Direct Table Booking',
+      ],
+    },
+    legal_consulting: {
+      eyebrow: hasNamedLeader ? 'Meet Your Lead Advisor' : 'Meet Our Advisory Partners',
+      fallbackName: 'Senior Advisory & Compliance Team',
+      fallbackQual: 'Transparent Legal, Tax & Business Counsel',
+      quote: hasNamedLeader
+        ? `Founders and families deserve straight answers without jargon—clear checklists, fixed timelines, and proactive compliance before deadlines arrive.`
+        : `Our advisors at ${businessName}${placeSuffix} focus on dependable statutory compliance, clear written scope, and strict confidentiality.`,
+      promises: [
+        'Plain-Language Written Scope',
+        'Strict Client Confidentiality',
+        'Proactive Deadline Tracking',
+      ],
+    },
+    default: {
+      eyebrow: hasNamedLeader ? 'Meet the Founder' : 'Meet Our Specialist Team',
+      fallbackName: 'Lead Specialist & Service Team',
+      fallbackQual: `Trusted Local Professionals${placeSuffix}`,
+      quote: hasNamedLeader
+        ? `Our reputation is built one client at a time—honest advice upfront, punctual execution, and responsive support long after your visit.`
+        : `At ${businessName}${placeSuffix}, our specialists focus on clear communication, dependable quality, and respectful, on-time service.`,
+      promises: [
+        'Upfront Scope & Clear Estimates',
+        'Punctual, Respectful Execution',
+        'Direct WhatsApp Coordinator Desk',
+      ],
+    },
+  };
+
+  const cfg = byIndustry[industryKey] || byIndustry.default;
+  const displayName = hasNamedLeader ? ownerName : cfg.fallbackName;
+  const displayQual = hasNamedLeader ? ownerQual || cfg.fallbackQual : cfg.fallbackQual;
+
+  return {
+    hasNamedLeader,
+    eyebrow: cfg.eyebrow,
+    name: displayName,
+    qualification: displayQual,
+    monogram: buildMonogramFromName(hasNamedLeader ? ownerName : businessName, 'BS'),
+    quote: cfg.quote,
+    promises: cfg.promises,
+  };
+}
+
+function buildVisitJourney({ industryKey, businessName, timings }) {
+  const timingNote = timings ? ` Open ${timings}.` : '';
+  const journeys = {
+    dental_medical: [
+      {
+        step: '01',
+        title: 'Pick Treatment & Time',
+        desc: `Choose your dental treatment and preferred slot below—morning, afternoon, or evening.${timingNote}`,
+      },
+      {
+        step: '02',
+        title: 'Instant WhatsApp Confirmation',
+        desc: `Receive quick slot confirmation and Google Maps directions straight from ${businessName}'s front desk.`,
+      },
+      {
+        step: '03',
+        title: 'Calm, Zero-Wait Consultation',
+        desc: 'Walk into your reserved chair for clear diagnosis, upfront estimates, and gentle modern care.',
+      },
+    ],
+    salon_spa: [
+      {
+        step: '01',
+        title: 'Choose Service & Slot',
+        desc: `Select your hair, skin, bridal, or spa ritual and pick a convenient time.${timingNote}`,
+      },
+      {
+        step: '02',
+        title: 'Instant WhatsApp Lock-In',
+        desc: `Our studio desk confirms your preferred stylist and appointment window within minutes.`,
+      },
+      {
+        step: '03',
+        title: 'Relaxed Studio Experience',
+        desc: 'Enjoy a brief personal consultation, authentic products, and an unhurried finish.',
+      },
+    ],
+    gym_fitness: [
+      {
+        step: '01',
+        title: 'Pick Your Training Goal',
+        desc: `Select strength, fat-loss, personal coaching, or a group batch and choose a trial slot.${timingNote}`,
+      },
+      {
+        step: '02',
+        title: 'Quick Coach Confirmation',
+        desc: `Get instant WhatsApp confirmation with your intro batch timing and coach details.`,
+      },
+      {
+        step: '03',
+        title: 'Guided Floor Assessment',
+        desc: 'Start with a movement check, tailored workout plan, and practical weekly milestones.',
+      },
+    ],
+    restaurant_cafe: [
+      {
+        step: '01',
+        title: 'Select Date & Party Size',
+        desc: `Pick your dining time and note any celebration or seating preference.${timingNote}`,
+      },
+      {
+        step: '02',
+        title: 'Direct WhatsApp Confirm',
+        desc: `Our host desk locks in your table directly with zero aggregator waitlists or fees.`,
+      },
+      {
+        step: '03',
+        title: 'Walk In to Your Ready Table',
+        desc: 'Enjoy freshly plated dishes, warm hospitality, and relaxed time with family or friends.',
+      },
+    ],
+    legal_consulting: [
+      {
+        step: '01',
+        title: 'Share Your Advisory Topic',
+        desc: `Pick registration, tax, contracts, or retainer support and select an office or call slot.${timingNote}`,
+      },
+      {
+        step: '02',
+        title: 'Checklist on WhatsApp',
+        desc: 'Receive slot confirmation plus a concise document checklist so your meeting is productive.',
+      },
+      {
+        step: '03',
+        title: 'Clear Action Plan & Scope',
+        desc: 'Walk away with straight answers, fixed timelines, and transparent fee visibility.',
+      },
+    ],
+    default: [
+      {
+        step: '01',
+        title: 'Select Service & Preferred Slot',
+        desc: `Pick what you need and choose a convenient date and time window below.${timingNote}`,
+      },
+      {
+        step: '02',
+        title: 'Fast WhatsApp Confirmation',
+        desc: `Our desk confirms your slot promptly and shares any helpful details beforehand.`,
+      },
+      {
+        step: '03',
+        title: 'Dependable, Zero-Stress Visit',
+        desc: `Experience clear communication, upfront estimates, and attentive care at ${businessName}.`,
+      },
+    ],
+  };
+
+  return journeys[industryKey] || journeys.default;
 }
 
 /**
- * STAGE 2 — Meera (`sales-copywriter`): Conversion Web Copy Engine.
- * Produces structured, persuasive local-business `copySpec` strictly from `clientBrief`
- * and `revisionNotes` with ZERO raw email reply or placeholder leakage.
+ * STAGE 2 — Meera (`sales-copywriter`): 2026 Boutique Conversion Copy Engine.
+ * Produces specific, plain-spoken local-business `copySpec` strictly from `clientBrief`
+ * and `revisionNotes` — including clean INR price badges, locality context, non-hallucinated
+ * `leaderProfile`, and a 3-step `visitJourney` with ZERO raw email or placeholder leakage.
  */
 export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [], uxSpec }) {
   const safeDeal = sanitizeDealForStudio(deal);
@@ -825,6 +1326,7 @@ export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [
   const industryKey = uxSpec?.industryKey || detectIndustryKey(niche, businessName);
   const timings = sanitizeStudioField(safeBrief?.business_timings || '', 120);
   const address = sanitizeStudioField(safeBrief?.address || '', 180);
+  const locality = extractCleanLocality(address);
   const ownerName = sanitizeStudioField(safeBrief?.owner_name || '', 80);
   const ownerQual = sanitizeStudioField(safeBrief?.owner_qualification || '', 80);
   const ownerSentence = ownerName
@@ -836,56 +1338,93 @@ export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [
   const revisionServices = extractRequestedServicesFromRevisions(revisionNotes).filter((s) =>
     isCleanStudioServiceTitle(s, ownerName),
   );
-  const mergedServiceTitles = dedupeStrings([...briefServices, ...revisionServices]).filter((s) =>
+  const mergedServiceRaw = dedupeStrings([...briefServices, ...revisionServices]).filter((s) =>
     isCleanStudioServiceTitle(s, ownerName),
   );
 
   const defaults = DEFAULT_SERVICES_BY_INDUSTRY[industryKey] || DEFAULT_SERVICES_BY_INDUSTRY.default;
   const iconCycle = ['spark', 'shield', 'star', 'check', 'heart', 'spark'];
-  const tagCycle = ['Specialist Choice', 'Popular', 'Trusted Care', 'Custom Plan', 'Recommended', 'Featured'];
+  const tagCycle = ['Most Requested', 'Specialist Choice', 'Popular', 'Trusted Care', 'Custom Plan', 'Recommended'];
 
   const services = [];
   const usedTitles = new Set();
 
-  for (let i = 0; i < mergedServiceTitles.length && services.length < 6; i += 1) {
-    const title = mergedServiceTitles[i];
-    const key = title.toLowerCase();
+  for (let i = 0; i < mergedServiceRaw.length && services.length < 6; i += 1) {
+    const parsed = parseServiceTitleAndPrice(mergedServiceRaw[i]);
+    if (!parsed.title || !isCleanStudioServiceTitle(parsed.title, ownerName)) continue;
+    const key = parsed.title.toLowerCase();
     if (usedTitles.has(key)) continue;
     usedTitles.add(key);
     const matchingDefault = defaults.find((d) => d.title.toLowerCase().includes(key) || key.includes(d.title.toLowerCase()));
     services.push({
-      title,
-      description: matchingDefault ? matchingDefault.description : buildServiceDescription(title, businessName, industryKey),
+      title: parsed.title,
+      description: stripAiCliches(
+        matchingDefault ? matchingDefault.description : buildServiceDescription(parsed.title, businessName, industryKey),
+      ),
       tag: matchingDefault ? matchingDefault.tag : tagCycle[i % tagCycle.length],
       iconKey: matchingDefault ? matchingDefault.iconKey : iconCycle[i % iconCycle.length],
+      priceBadge: parsed.priceBadge,
+      priceValue: parsed.priceValue,
+      featuredHighlights:
+        services.length === 0 ? buildFeaturedHighlights(industryKey, parsed.priceBadge) : [],
     });
   }
 
-  // Ensure at least 4 rich service cards
+  // Always output at least 5 services (1 featured Bento tile + >=4 regular service-card tiles)
   for (const def of defaults) {
-    if (services.length >= 4) break;
+    if (services.length >= 5) break;
     const key = def.title.toLowerCase();
     const alreadySimilar = [...usedTitles].some((u) => u.includes(key) || key.includes(u));
     if (!alreadySimilar) {
       usedTitles.add(key);
-      services.push({ ...def });
+      services.push({
+        ...def,
+        description: stripAiCliches(def.description),
+        priceBadge: null,
+        priceValue: null,
+        featuredHighlights:
+          services.length === 0 ? buildFeaturedHighlights(industryKey, null) : [],
+      });
     }
   }
 
+  // Ensure flagship service always has 2 crisp highlight ticks
+  if (services[0] && (!services[0].featuredHighlights || services[0].featuredHighlights.length === 0)) {
+    services[0].featuredHighlights = buildFeaturedHighlights(industryKey, services[0].priceBadge);
+  }
+
+  const pricedValues = services.map((s) => s.priceValue).filter((v) => Number.isFinite(v) && v > 0);
+  const minPrice = pricedValues.length > 0 ? Math.min(...pricedValues) : null;
+  const startingPriceBadge = minPrice ? formatInrPrice(minPrice) : null;
+  const priceSnippet = startingPriceBadge ? ` Transparent treatments starting ${startingPriceBadge}.` : '';
+  const localityIn = locality ? ` in ${locality}` : '';
   const topServiceSummary = services.slice(0, 3).map((s) => s.title).join(', ');
+
+  const leaderProfile = buildLeaderProfile({
+    industryKey,
+    businessName,
+    ownerName,
+    ownerQual,
+    locality,
+  });
+  const visitJourney = buildVisitJourney({ industryKey, businessName, timings });
 
   const copyTemplates = {
     dental_medical: {
-      eyebrow: `${niche} • Trusted Local Care`,
+      eyebrow: `${niche}${locality ? ` • ${locality}` : ' • Trusted Local Care'}`,
       headline: `Gentle, Modern Care for Confident Smiles at ${businessName}`,
-      subheadline: `Experience attentive specialists for ${topServiceSummary} with transparent guidance and instant WhatsApp appointment booking.${timings ? ` Open ${timings}.` : ''}`,
-      aboutTitle: `Why Families Trust ${businessName}`,
-      aboutStory: `At ${businessName}, every visit starts with listening carefully, explaining your options in plain language, and delivering gentle, hygienic care using modern clinical standards.${ownerSentence}${address ? ` Conveniently located at ${address}.` : ''}`,
+      subheadline: stripAiCliches(
+        `Trusted specialists${localityIn} for ${topServiceSummary} with clear upfront guidance and instant WhatsApp slot confirmation.${priceSnippet}${timings ? ` Open ${timings}.` : ''}`,
+      ),
+      aboutTitle: `Why Families${localityIn} Trust ${businessName}`,
+      aboutStory: stripAiCliches(
+        `At ${businessName}, every visit starts with listening carefully, explaining your options in plain language, and delivering gentle, hygienic care using modern clinical standards.${ownerSentence}${address ? ` Conveniently located at ${address}.` : ''}`,
+      ),
       whyChooseUs: [
         { title: 'Strict Clinical Hygiene', desc: 'Multi-stage sterilization protocols and spotless treatment rooms on every visit.' },
-        { title: 'Transparent Guidance', desc: 'Clear diagnosis, upfront treatment options, and zero surprise billing.' },
-        { title: 'Modern Gentle Techniques', desc: 'Updated equipment designed to minimize chair time and maximize comfort.' },
-        { title: 'Instant WhatsApp Booking', desc: 'Pick your preferred service and slot directly from your phone in seconds.' },
+        { title: 'Upfront Transparent Estimates', desc: 'Clear diagnosis, plain-language options, and zero surprise billing before treatment.' },
+        { title: 'Gentle Modern Techniques', desc: 'Updated rotary and digital diagnostics designed to minimize chair time and discomfort.' },
+        { title: 'Instant WhatsApp Booking', desc: 'Pick your preferred treatment and slot directly from your phone in seconds.' },
       ],
       testimonials: [
         {
@@ -917,7 +1456,7 @@ export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [
         },
         {
           q: 'Will I know treatment options and costs before starting?',
-          a: `Yes. Every consultation includes a clear explanation of your options, expected timelines, and transparent estimates before any procedure begins.`,
+          a: `Yes. Every consultation includes a clear explanation of your options, expected timelines, and transparent estimates${startingPriceBadge ? ` (treatments starting ${startingPriceBadge})` : ''} before any procedure begins.`,
         },
         {
           q: 'Do you accept walk-ins or urgent visits?',
@@ -932,13 +1471,17 @@ export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [
       ],
     },
     salon_spa: {
-      eyebrow: `${niche} • Bespoke Styling & Wellness`,
+      eyebrow: `${niche}${locality ? ` • ${locality}` : ' • Bespoke Styling & Wellness'}`,
       headline: `Elevated Styling, Skin & Spa Rituals at ${businessName}`,
-      subheadline: `Discover ${topServiceSummary} crafted by senior stylists with authentic products and effortless WhatsApp slot reservation.${timings ? ` Open ${timings}.` : ''}`,
+      subheadline: stripAiCliches(
+        `Discover ${topServiceSummary}${localityIn} crafted by senior stylists with authentic products and effortless WhatsApp slot reservation.${priceSnippet}${timings ? ` Open ${timings}.` : ''}`,
+      ),
       aboutTitle: `Crafted Around Your Personal Style`,
-      aboutStory: `${businessName} pairs calm studio hospitality with trained specialists who tailor every cut, facial, and bridal look to your skin tone, hair health, and schedule.${address ? ` Visit our studio at ${address}.` : ''}`,
+      aboutStory: stripAiCliches(
+        `${businessName} pairs calm studio hospitality with trained specialists who plan every cut, facial, and bridal look around your skin tone, hair health, and schedule.${ownerSentence}${address ? ` Visit our studio at ${address}.` : ''}`,
+      ),
       whyChooseUs: [
-        { title: 'Senior Trained Stylists', desc: 'Personalized consultations before every service so the finish fits you naturally.' },
+        { title: 'Senior Trained Stylists', desc: 'Personal consultations before every service so the finish fits you naturally.' },
         { title: 'Authentic Salon Products', desc: 'Verified dermatologically tested brands gentle on hair and skin.' },
         { title: 'Relaxing Hygienic Suites', desc: 'Sanitized tools and calm, unhurried studio seating for every appointment.' },
         { title: '1-Tap Slot Reservation', desc: 'Reserve your stylist and preferred time slot directly via WhatsApp.' },
@@ -964,18 +1507,22 @@ export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [
         { q: 'How far in advance should I reserve a slot?', a: 'Same-day slots are often available on weekdays; for weekends and bridal bookings, we recommend booking 2–3 days ahead.' },
         { q: 'What are your salon timings?', a: timings ? `We welcome guests ${timings}.` : 'We offer convenient morning through evening slots all week.' },
         { q: 'Can I request a consultation before styling?', a: 'Yes, every session begins with a complimentary 5-minute consultation to confirm look, products, and timing.' },
-        { q: 'Do you offer custom packages for events?', a: 'Absolutely—select your service in the booking form and add a note for tailored group or bridal packages.' },
+        { q: 'Do you offer custom packages for events?', a: 'Absolutely—select your service in the booking form and add a note for bridal or group packages.' },
         { q: `Where is ${businessName} located?`, a: address ? `Find us at ${address}.` : 'Send us a quick message from the booking section for exact directions and parking details.' },
       ],
     },
     gym_fitness: {
-      eyebrow: `${niche} • Performance & Coaching`,
+      eyebrow: `${niche}${locality ? ` • ${locality}` : ' • Performance & Coaching'}`,
       headline: `Train Smarter & Build Lasting Strength at ${businessName}`,
-      subheadline: `Dedicated coaching across ${topServiceSummary} with structured progression, modern equipment, and instant WhatsApp trial booking.${timings ? ` Open ${timings}.` : ''}`,
+      subheadline: stripAiCliches(
+        `Dedicated coaching${localityIn} across ${topServiceSummary} with structured progression, commercial equipment, and instant WhatsApp trial booking.${priceSnippet}${timings ? ` Open ${timings}.` : ''}`,
+      ),
       aboutTitle: `Built for Real, Sustainable Results`,
-      aboutStory: `${businessName} combines commercial-grade training zones with attentive coaches who track your form, recovery, and weekly milestones so you stay consistent.${address ? ` Train with us at ${address}.` : ''}`,
+      aboutStory: stripAiCliches(
+        `${businessName} combines commercial-grade training zones with attentive coaches who track your form, recovery, and weekly milestones so you stay consistent.${ownerSentence}${address ? ` Train with us at ${address}.` : ''}`,
+      ),
       whyChooseUs: [
-        { title: 'Certified Coaches on Floor', desc: 'Form guidance and progressive plans tailored for beginners and athletes alike.' },
+        { title: 'Certified Coaches on Floor', desc: 'Form guidance and progressive plans built for beginners and athletes alike.' },
         { title: 'Modern Equipment Floor', desc: 'Well-maintained strength racks, cardio zones, and clean locker amenities.' },
         { title: 'Flexible Morning & Evening Batches', desc: 'Train around your work schedule without overcrowded peak chaos.' },
         { title: 'Instant Trial Booking', desc: 'Claim a guided intro session directly through WhatsApp in seconds.' },
@@ -994,11 +1541,15 @@ export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [
       ],
     },
     restaurant_cafe: {
-      eyebrow: `${niche} • Fresh Kitchen & Warm Hospitality`,
+      eyebrow: `${niche}${locality ? ` • ${locality}` : ' • Fresh Kitchen & Warm Hospitality'}`,
       headline: `Handcrafted Flavors & Memorable Gatherings at ${businessName}`,
-      subheadline: `Enjoy ${topServiceSummary} prepared fresh daily with welcoming ambiance and effortless WhatsApp table booking.${timings ? ` Open ${timings}.` : ''}`,
+      subheadline: stripAiCliches(
+        `Enjoy ${topServiceSummary}${localityIn} prepared fresh daily with welcoming ambiance and effortless WhatsApp table booking.${priceSnippet}${timings ? ` Open ${timings}.` : ''}`,
+      ),
       aboutTitle: `Fresh Ingredients, Unhurried Hospitality`,
-      aboutStory: `Every dish at ${businessName} is cooked in small batches using fresh local ingredients and balanced spices—whether you are dropping in for coffee or celebrating with family.${address ? ` Dine with us at ${address}.` : ''}`,
+      aboutStory: stripAiCliches(
+        `Every dish at ${businessName} is cooked in small batches using fresh local ingredients and balanced spices—whether you are dropping in for coffee or celebrating with family.${ownerSentence}${address ? ` Dine with us at ${address}.` : ''}`,
+      ),
       whyChooseUs: [
         { title: 'Cooked Fresh to Order', desc: 'Quality seasonal produce and house-ground spice blends in every dish.' },
         { title: 'Warm Family Ambiance', desc: 'Comfortable seating designed for relaxed conversations and group celebrations.' },
@@ -1019,11 +1570,15 @@ export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [
       ],
     },
     legal_consulting: {
-      eyebrow: `${niche} • Reliable Advisory`,
+      eyebrow: `${niche}${locality ? ` • ${locality}` : ' • Reliable Advisory'}`,
       headline: `Clear, Dependable ${niche} Counsel at ${businessName}`,
-      subheadline: `Partner with experienced advisors for ${topServiceSummary}—delivering timely compliance, clear fee structures, and direct WhatsApp consultation booking.${timings ? ` Office hours: ${timings}.` : ''}`,
+      subheadline: stripAiCliches(
+        `Partner with experienced advisors${localityIn} for ${topServiceSummary}—delivering timely compliance, clear fee structures, and direct WhatsApp consultation booking.${priceSnippet}${timings ? ` Office hours: ${timings}.` : ''}`,
+      ),
       aboutTitle: `Precision Advisory Built on Trust`,
-      aboutStory: `${businessName} helps business owners, families, and growing enterprises navigate regulatory and commercial decisions with clarity, strict confidentiality, and dependable turnaround.${address ? ` Office located at ${address}.` : ''}`,
+      aboutStory: stripAiCliches(
+        `${businessName} helps business owners, families, and growing enterprises navigate regulatory and commercial decisions with clarity, strict confidentiality, and dependable turnaround.${ownerSentence}${address ? ` Office located at ${address}.` : ''}`,
+      ),
       whyChooseUs: [
         { title: 'Clear Fixed-Scope Guidance', desc: 'Know deliverables, timelines, and documentation requirements upfront.' },
         { title: 'Strict Confidentiality', desc: 'Client records and filings handled with rigorous privacy discipline.' },
@@ -1044,11 +1599,15 @@ export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [
       ],
     },
     default: {
-      eyebrow: `${niche} • Trusted Local Specialists`,
+      eyebrow: `${niche}${locality ? ` • ${locality}` : ' • Trusted Local Specialists'}`,
       headline: `Dependable, Modern ${niche} at ${businessName}`,
-      subheadline: `Explore ${topServiceSummary} delivered with clear communication, consistent quality, and instant WhatsApp appointment booking.${timings ? ` Open ${timings}.` : ''}`,
-      aboutTitle: `Why Clients Choose ${businessName}`,
-      aboutStory: `${businessName} is committed to straightforward service, transparent estimates, and responsive customer care tailored to your exact requirements.${address ? ` Serving clients from ${address}.` : ''}`,
+      subheadline: stripAiCliches(
+        `Explore ${topServiceSummary}${localityIn} delivered with clear communication, consistent quality, and instant WhatsApp appointment booking.${priceSnippet}${timings ? ` Open ${timings}.` : ''}`,
+      ),
+      aboutTitle: `Why Clients${localityIn} Choose ${businessName}`,
+      aboutStory: stripAiCliches(
+        `${businessName} is committed to straightforward service, transparent estimates, and responsive customer care built around your schedule.${ownerSentence}${address ? ` Serving clients from ${address}.` : ''}`,
+      ),
       whyChooseUs: [
         { title: 'Experienced Local Team', desc: 'Skilled specialists focused on dependable, detail-oriented outcomes.' },
         { title: 'Transparent Upfront Scope', desc: 'Clear timelines and honest recommendations before work begins.' },
@@ -1077,17 +1636,21 @@ export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [
     agentName: 'Meera',
     businessName,
     niche,
+    locality,
+    startingPriceBadge,
     eyebrow: tpl.eyebrow,
     headline: tpl.headline,
     subheadline: tpl.subheadline,
     primaryCta: uxSpec?.ctaLabel || 'Book via WhatsApp',
-    secondaryCta: uxSpec?.secondaryCtaLabel || 'View Services',
+    secondaryCta: uxSpec?.secondaryCtaLabel || 'Explore Services & Prices',
     trustMetrics: uxSpec?.trustStats || [
       { value: '500+', label: 'Happy Clients' },
       { value: '4.9 ★', label: 'Verified Rating' },
       { value: 'Fast Reply', label: 'WhatsApp Desk' },
     ],
     services,
+    leaderProfile,
+    visitJourney,
     aboutTitle: tpl.aboutTitle,
     aboutStory: tpl.aboutStory,
     whyChooseUs: tpl.whyChooseUs,
@@ -1114,6 +1677,23 @@ function renderServiceIconSvg(iconKey) {
   }
 }
 
+function renderHeroCrestSvg(industryKey) {
+  switch (industryKey) {
+    case 'dental_medical':
+      return `<svg width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true"><rect x="2" y="2" width="52" height="52" rx="16" fill="var(--surface-tinted)" stroke="var(--border)" stroke-width="1.5"/><circle cx="28" cy="28" r="18" stroke="var(--primary)" stroke-opacity="0.22" stroke-width="1.5" stroke-dasharray="3 3"/><path d="M28 16c-5.2 0-9 3.6-9 8.6 0 3.2 1.3 5.7 2.2 9.2.7 2.8 1.6 6.2 3.2 6.2 1.3 0 1.8-2.6 2.6-5.2.3-.9.7-1.4 1-1.4s.7.5 1 1.4c.8 2.6 1.3 5.2 2.6 5.2 1.6 0 2.5-3.4 3.2-6.2.9-3.5 2.2-6 2.2-9.2 0-5-3.8-8.6-9-8.6Z" stroke="var(--primary)" stroke-width="2" stroke-linejoin="round"/><path d="M24 23.5c1.1-.9 2.5-1.3 4-1.3" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg>`;
+    case 'salon_spa':
+      return `<svg width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true"><rect x="2" y="2" width="52" height="52" rx="16" fill="var(--surface-tinted)" stroke="var(--border)" stroke-width="1.5"/><circle cx="28" cy="28" r="17" stroke="var(--accent)" stroke-opacity="0.35" stroke-width="1.5"/><path d="M28 14c3.5 5.2 7 9.6 7 15.2a7 7 0 1 1-14 0C21 23.6 24.5 19.2 28 14Z" stroke="var(--primary)" stroke-width="2" stroke-linejoin="round"/><path d="M28 21v14m-4.5-6.5L28 33l4.5-4.5" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    case 'gym_fitness':
+      return `<svg width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true"><rect x="2" y="2" width="52" height="52" rx="16" fill="var(--surface-tinted)" stroke="var(--border)" stroke-width="1.5"/><path d="M16 24v8m4-11v14m16-14v14m4-11v8M20 28h16" stroke="var(--primary)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="28" cy="28" r="19" stroke="var(--accent)" stroke-opacity="0.24" stroke-width="1.5" stroke-dasharray="4 4"/></svg>`;
+    case 'restaurant_cafe':
+      return `<svg width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true"><rect x="2" y="2" width="52" height="52" rx="16" fill="var(--surface-tinted)" stroke="var(--border)" stroke-width="1.5"/><path d="M17 31h22a11 11 0 0 1-22 0Z" stroke="var(--primary)" stroke-width="2" stroke-linejoin="round"/><path d="M14 31h28M23 24c0-2.5 2-2.5 2-5m5 5c0-2.5 2-2.5 2-5" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg>`;
+    case 'legal_consulting':
+      return `<svg width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true"><rect x="2" y="2" width="52" height="52" rx="16" fill="var(--surface-tinted)" stroke="var(--border)" stroke-width="1.5"/><path d="M28 16v24m-9 0h18M19 21h18l-4 9h-10l-4-9Z" stroke="var(--primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="28" cy="16" r="2.5" fill="var(--accent)"/></svg>`;
+    default:
+      return `<svg width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true"><rect x="2" y="2" width="52" height="52" rx="16" fill="var(--surface-tinted)" stroke="var(--border)" stroke-width="1.5"/><path d="M28 15l3.6 9.4L41 28l-9.4 3.6L28 41l-3.6-9.4L15 28l9.4-3.6L28 15Z" stroke="var(--primary)" stroke-width="2" stroke-linejoin="round"/><circle cx="28" cy="28" r="3" fill="var(--accent)"/></svg>`;
+  }
+}
+
 function renderFiveStarsSvg() {
   const star = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
   return `<div class="stars" aria-label="5 out of 5 stars">${star}${star}${star}${star}${star}</div>`;
@@ -1132,9 +1712,11 @@ function getInitialsMonogram(name) {
 
 /**
  * STAGE 3 — Devansh (`eng-frontend`) & Rohan (`eng-dev`):
- * Full single-file HTML5 website builder with 8 agency-grade sections,
- * interactive WhatsApp booking form (with safe non-WhatsApp fallback), mobile drawer,
- * FAQ accordion, smooth scroll, and LocalBusiness JSON-LD schema.
+ * Full single-file 2026 Boutique Agency HTML5 website builder with 10 cohesive sections:
+ * frosted-glass header, editorial radial-mesh split hero, asymmetric 2026 Bento services grid
+ * with price badges & filter bar, Meet the Leader spotlight, 3-step visit journey, trust pillars,
+ * interactive WhatsApp booking desk, testimonials, accessible FAQ accordion, multi-column footer,
+ * Indian mobile-first sticky bottom action bar, and reduced-motion-safe scroll reveal.
  */
 export function runDevanshRohanBuild({
   deal,
@@ -1166,6 +1748,7 @@ export function runDevanshRohanBuild({
     sanitizeStudioField(clientBrief?.business_timings || '', 120) ||
     'Mon–Sat, 10:00 AM – 8:00 PM';
   const address = sanitizeStudioField(clientBrief?.address || '', 180);
+  const locality = sanitizeStudioField(copySpec.locality || '', 90);
   const rawMapsUrl =
     clientBrief?.google_maps_url && /^https?:\/\//i.test(String(clientBrief.google_maps_url))
       ? String(clientBrief.google_maps_url).trim()
@@ -1178,13 +1761,32 @@ export function runDevanshRohanBuild({
   const directWaHref = verifiedWaDigits
     ? `https://wa.me/${verifiedWaDigits}?text=${defaultWaText}`
     : '#booking';
+  const directCallHref = verifiedWaDigits ? `tel:+${verifiedWaDigits}` : '#booking';
 
   const palette = uxSpec.palette;
+  const typography = uxSpec.typography || INDUSTRY_TYPOGRAPHY.default;
+  const leaderNavLabel = escapeHtml(uxSpec.leaderNavLabel || 'Team');
   const year = new Date().getFullYear();
 
   const wantsPricing = Boolean(
     Array.isArray(clientBrief?.special_requests) &&
       clientBrief.special_requests.some((r) => /pricing|package|tariff|fee/i.test(String(r))),
+  );
+
+  const hasAnyPricedService = Array.isArray(copySpec.services)
+    ? copySpec.services.some((s) => Boolean(s.priceBadge))
+    : false;
+
+  const servicesSectionTitleByIndustry = {
+    dental_medical: `Treatments & Transparent Care at ${rawBusinessName}`,
+    salon_spa: `Signature Hair, Skin & Spa Rituals`,
+    gym_fitness: `Training Programs & Guided Coaching`,
+    restaurant_cafe: `Kitchen Highlights & Dining Experiences`,
+    legal_consulting: `Core Advisory & Compliance Practice`,
+    default: `Featured Services at ${rawBusinessName}`,
+  };
+  const servicesSectionTitle = escapeHtml(
+    servicesSectionTitleByIndustry[uxSpec.industryKey] || servicesSectionTitleByIndustry.default,
   );
 
   // LocalBusiness JSON-LD schema
@@ -1226,7 +1828,7 @@ export function runDevanshRohanBuild({
       pointer-events: none;
       z-index: 40;
       overflow: hidden;
-      opacity: 0.045;
+      opacity: 0.04;
       display: grid;
       place-items: center;
     }
@@ -1247,25 +1849,83 @@ export function runDevanshRohanBuild({
   <div class="preview-watermark" aria-hidden="true"><span>PREVIEW ${escapeHtml(versionTag)} &bull; ${safeBusinessName}</span></div>`
     : '';
 
+  const serviceFilterBarHtml = hasAnyPricedService
+    ? `        <div class="service-filters" role="group" aria-label="Filter services">
+          <button type="button" class="filter-pill is-active" data-filter="all" aria-pressed="true">All Services</button>
+          <button type="button" class="filter-pill" data-filter="popular" aria-pressed="false">Most Popular</button>
+          <button type="button" class="filter-pill" data-filter="priced" aria-pressed="false">With Pricing</button>
+        </div>`
+    : `        <div class="service-filters" role="group" aria-label="Filter services">
+          <button type="button" class="filter-pill is-active" data-filter="all" aria-pressed="true">All Services</button>
+          <button type="button" class="filter-pill" data-filter="popular" aria-pressed="false">Most Popular</button>
+        </div>`;
+
+  // Asymmetric 2026 Bento Grid:
+  // Tile 0 renders as `service-card service-card--featured` (span 2 on desktop);
+  // Tiles 1..N (>= 4 tiles) render with exact `class="service-card"` for full compatibility.
   const serviceCardsHtml = copySpec.services
-    .map(
-      (svc, idx) => `
-          <article class="service-card">
+    .map((svc, idx) => {
+      const isFeatured = idx === 0;
+      const isPopular = idx < 3 || /popular|featured|signature|most|specialist/i.test(String(svc.tag || ''));
+      const priceBadgeHtml = svc.priceBadge
+        ? `<span class="price-pill">${escapeHtml(svc.priceBadge)}</span>`
+        : '';
+      const highlightsHtml =
+        isFeatured && Array.isArray(svc.featuredHighlights) && svc.featuredHighlights.length > 0
+          ? `<ul class="featured-ticks">
+              ${svc.featuredHighlights
+                .slice(0, 2)
+                .map(
+                  (item) =>
+                    `<li><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>${escapeHtml(item)}</span></li>`,
+                )
+                .join('\n              ')}
+            </ul>`
+          : '';
+
+      if (isFeatured) {
+        return `
+          <article class="service-card service-card--featured" data-popular="true" data-priced="${svc.priceBadge ? 'true' : 'false'}">
             <div class="service-card-top">
-              <div class="service-icon">${renderServiceIconSvg(svc.iconKey)}</div>
-              <span class="service-tag">${escapeHtml(svc.tag || `0${idx + 1}`)}</span>
+              <div class="service-icon service-icon--featured">${renderServiceIconSvg(svc.iconKey)}</div>
+              <div class="service-badges">
+                ${priceBadgeHtml}
+                <span class="service-tag">${escapeHtml(svc.tag || 'Flagship')}</span>
+              </div>
             </div>
             <h3>${escapeHtml(svc.title)}</h3>
             <p>${escapeHtml(svc.description)}</p>
-            <button type="button" class="btn-book-service" data-service="${escapeHtml(svc.title)}">
-              Book This Service &rarr;
-            </button>
-          </article>`,
-    )
+            ${highlightsHtml}
+            <div class="service-card-foot">
+              <button type="button" class="btn-book-service btn-book-service--primary" data-service="${escapeHtml(svc.title)}">
+                Book This Service &rarr;
+              </button>
+            </div>
+          </article>`;
+      }
+
+      return `
+          <article class="service-card" data-popular="${isPopular ? 'true' : 'false'}" data-priced="${svc.priceBadge ? 'true' : 'false'}">
+            <div class="service-card-top">
+              <div class="service-icon">${renderServiceIconSvg(svc.iconKey)}</div>
+              <div class="service-badges">
+                ${priceBadgeHtml}
+                <span class="service-tag">${escapeHtml(svc.tag || `0${idx + 1}`)}</span>
+              </div>
+            </div>
+            <h3>${escapeHtml(svc.title)}</h3>
+            <p>${escapeHtml(svc.description)}</p>
+            <div class="service-card-foot">
+              <button type="button" class="btn-book-service" data-service="${escapeHtml(svc.title)}">
+                Book This Service &rarr;
+              </button>
+            </div>
+          </article>`;
+    })
     .join('\n');
 
   const serviceOptionsHtml = copySpec.services
-    .map((svc) => `<option value="${escapeHtml(svc.title)}">${escapeHtml(svc.title)}</option>`)
+    .map((svc) => `<option value="${escapeHtml(svc.title)}">${escapeHtml(svc.title)}${svc.priceBadge ? ` (${escapeHtml(svc.priceBadge)})` : ''}</option>`)
     .join('\n                  ');
 
   const trustStatsHtml = copySpec.trustMetrics
@@ -1279,11 +1939,51 @@ export function runDevanshRohanBuild({
     )
     .join('\n');
 
+  const leader = copySpec.leaderProfile || {
+    hasNamedLeader: false,
+    eyebrow: 'Meet Our Team',
+    name: 'Lead Specialist & Team',
+    qualification: safeNiche,
+    monogram,
+    quote: `Committed to attentive, honest local care at ${rawBusinessName}.`,
+    promises: ['Clear Upfront Estimates', 'Punctual Appointments', 'Direct WhatsApp Desk'],
+  };
+
+  const leaderPromisesHtml = (leader.promises || [])
+    .slice(0, 3)
+    .map(
+      (promise) => `
+              <span class="promise-badge">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                <span>${escapeHtml(promise)}</span>
+              </span>`,
+    )
+    .join('\n');
+
+  const journeySteps = Array.isArray(copySpec.visitJourney) && copySpec.visitJourney.length >= 3
+    ? copySpec.visitJourney.slice(0, 3)
+    : [
+        { step: '01', title: 'Pick Service & Slot', desc: 'Choose what you need and select a convenient time below.' },
+        { step: '02', title: 'Instant WhatsApp Confirmation', desc: 'Get quick confirmation and directions from our desk.' },
+        { step: '03', title: 'Calm, Zero-Wait Visit', desc: 'Walk in to clear guidance and attentive care.' },
+      ];
+
+  const journeyStepsHtml = journeySteps
+    .map(
+      (item) => `
+          <article class="journey-step reveal">
+            <div class="journey-num" aria-hidden="true">${escapeHtml(item.step)}</div>
+            <h3>${escapeHtml(item.title)}</h3>
+            <p>${escapeHtml(item.desc)}</p>
+          </article>`,
+    )
+    .join('\n');
+
   const pillarsHtml = copySpec.whyChooseUs
     .slice(0, 4)
     .map(
       (p) => `
-            <div class="pillar-card">
+            <div class="pillar-card reveal">
               <div class="pillar-check" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
               </div>
@@ -1347,10 +2047,25 @@ export function runDevanshRohanBuild({
 
   const floatingWaHtml = verifiedWaDigits
     ? `  <a class="floating-wa" href="${escapeHtml(directWaHref)}" target="_blank" rel="noopener noreferrer" aria-label="Chat on WhatsApp with ${safeBusinessName}">
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
     <span>WhatsApp</span>
   </a>`
     : '';
+
+  const mobileStickyBarHtml = `  <nav class="mobile-sticky-bar" aria-label="Quick Mobile Actions">
+    <a class="sticky-action" href="${escapeHtml(directCallHref)}">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+      <span>Call</span>
+    </a>
+    <a class="sticky-action sticky-action--wa" href="${escapeHtml(directWaHref)}"${verifiedWaDigits ? ' target="_blank" rel="noopener noreferrer"' : ''}>
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+      <span>WhatsApp</span>
+    </a>
+    <a class="sticky-action sticky-action--primary" href="#booking">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+      <span>Book Slot</span>
+    </a>
+  </nav>`;
 
   const bookingCtaLabel = verifiedWaDigits
     ? 'Send Booking via WhatsApp'
@@ -1366,11 +2081,16 @@ export function runDevanshRohanBuild({
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="${escapeHtml(copySpec.subheadline)}" />
   <title>${safeBusinessName} | ${safeNiche}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="${escapeHtml(typography.googleFontsHref)}" />
   <script type="application/ld+json">${safeInlineJson(jsonLd)}</script>
   <style>
     :root {
       --bg: ${palette.bg};
       --surface: ${palette.surface};
+      --surface-elevated: ${palette.surfaceElevated || palette.surface};
+      --surface-tinted: ${palette.surfaceTinted || palette.surfaceAlt};
       --surface-alt: ${palette.surfaceAlt};
       --primary: ${palette.primary};
       --primary-dark: ${palette.primaryDark};
@@ -1379,12 +2099,17 @@ export function runDevanshRohanBuild({
       --muted: ${palette.muted};
       --accent: ${palette.accent};
       --border: ${palette.border};
+      --hairline: ${palette.hairline || palette.border};
+      --header-bg: ${palette.headerBg || palette.surface};
+      --hero-mesh: ${palette.heroMesh || palette.heroGradient};
       --wa: #16A34A;
       --wa-dark: #15803D;
-      --radius: 14px;
-      --shadow: 0 8px 28px rgba(15, 23, 42, 0.06);
-      --font-heading: ${uxSpec.typography.headingFont};
-      --font-body: ${uxSpec.typography.bodyFont};
+      --radius: 16px;
+      --radius-lg: 22px;
+      --shadow: ${palette.cardShadow || '0 10px 28px -18px rgba(15, 23, 42, 0.2)'};
+      --shadow-hover: ${palette.cardShadowHover || '0 22px 42px -22px rgba(15, 23, 42, 0.28)'};
+      --font-heading: ${typography.headingFont};
+      --font-body: ${typography.bodyFont};
     }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; }
@@ -1392,64 +2117,81 @@ export function runDevanshRohanBuild({
       font-family: var(--font-body);
       background: var(--bg);
       color: var(--ink);
-      line-height: 1.6;
+      line-height: 1.65;
       -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
       overflow-x: hidden;
+      overflow-x: clip;
     }
     a { color: inherit; }
     button { font-family: inherit; cursor: pointer; }
-    .container { max-width: 1120px; margin: 0 auto; padding: 0 20px; }${previewCss}
+    .container { max-width: 1160px; margin: 0 auto; padding: 0 24px; }${previewCss}
 
-    /* 1. Sticky Responsive Header */
+    /* Progressive-enhancement scroll reveal */
+    .js-reveal .reveal {
+      opacity: 0;
+      transform: translateY(16px);
+      transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1), transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .js-reveal .reveal.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* 1. Frosted-Glass Sticky Header */
     .site-header {
       position: sticky;
       top: 0;
       z-index: 50;
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
-      backdrop-filter: blur(10px);
+      background: var(--header-bg);
+      border-bottom: 1px solid var(--hairline);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
     }
     .header-inner {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
-      min-height: 70px;
+      gap: 18px;
+      min-height: 74px;
     }
     .brand {
       display: inline-flex;
       align-items: center;
-      gap: 10px;
+      gap: 11px;
       text-decoration: none;
       font-family: var(--font-heading);
       font-weight: 700;
-      font-size: 19px;
-      letter-spacing: -0.02em;
+      font-size: 20px;
+      letter-spacing: -0.025em;
       color: var(--ink);
     }
     .brand-mark {
-      width: 36px;
-      height: 36px;
-      border-radius: 10px;
-      background: var(--primary);
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
       color: #FFFFFF;
       display: grid;
       place-items: center;
-      font-size: 14px;
+      font-family: var(--font-body);
+      font-size: 13px;
       font-weight: 800;
+      letter-spacing: 0.04em;
       flex-shrink: 0;
+      box-shadow: 0 6px 16px -8px rgba(15, 23, 42, 0.45);
     }
     .desktop-nav {
       display: flex;
       align-items: center;
-      gap: 24px;
+      gap: 26px;
     }
     .desktop-nav a {
       text-decoration: none;
       font-size: 14px;
       font-weight: 600;
       color: var(--muted);
-      transition: color 0.15s ease;
+      transition: color 0.16s ease;
     }
     .desktop-nav a:hover { color: var(--primary); }
     .header-actions {
@@ -1463,7 +2205,7 @@ export function runDevanshRohanBuild({
       justify-content: center;
       width: 44px;
       height: 44px;
-      border-radius: 10px;
+      border-radius: 11px;
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--ink);
@@ -1472,20 +2214,20 @@ export function runDevanshRohanBuild({
       display: none;
       flex-direction: column;
       gap: 6px;
-      padding: 12px 20px 18px;
+      padding: 12px 24px 20px;
       background: var(--surface);
-      border-top: 1px solid var(--border);
+      border-top: 1px solid var(--hairline);
     }
     .mobile-nav.is-open { display: flex; }
     .mobile-nav a {
       text-decoration: none;
       font-size: 15px;
       font-weight: 600;
-      padding: 10px 8px;
-      border-radius: 8px;
+      padding: 11px 10px;
+      border-radius: 10px;
       color: var(--ink);
     }
-    .mobile-nav a:hover { background: var(--surface-alt); color: var(--primary); }
+    .mobile-nav a:hover { background: var(--surface-tinted); color: var(--primary); }
 
     /* Buttons */
     .btn {
@@ -1493,26 +2235,28 @@ export function runDevanshRohanBuild({
       align-items: center;
       justify-content: center;
       gap: 8px;
-      min-height: 44px;
-      padding: 11px 22px;
-      border-radius: 10px;
+      min-height: 46px;
+      padding: 12px 24px;
+      border-radius: 12px;
       font-weight: 600;
       font-size: 15px;
       text-decoration: none;
       border: 1px solid transparent;
-      transition: background 0.15s ease, transform 0.15s ease, border-color 0.15s ease;
+      transition: background 0.18s ease, transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
     }
     .btn:active { transform: translateY(1px); }
     .btn-primary {
       background: var(--primary);
       color: #FFFFFF;
+      box-shadow: 0 10px 22px -12px rgba(15, 23, 42, 0.45);
     }
-    .btn-primary:hover { background: var(--primary-dark); }
+    .btn-primary:hover { background: var(--primary-dark); transform: translateY(-1px); }
     .btn-wa {
       background: var(--wa);
       color: #FFFFFF;
+      box-shadow: 0 10px 22px -12px rgba(22, 163, 74, 0.65);
     }
-    .btn-wa:hover { background: var(--wa-dark); }
+    .btn-wa:hover { background: var(--wa-dark); transform: translateY(-1px); }
     .btn-outline {
       background: var(--surface);
       color: var(--ink);
@@ -1520,162 +2264,276 @@ export function runDevanshRohanBuild({
     }
     .btn-outline:hover { border-color: var(--primary); color: var(--primary); }
 
-    /* 2. High-Impact Hero */
+    /* 2. Editorial Split Hero */
     .hero {
-      padding: 72px 0 64px;
-      background: ${palette.heroGradient};
-      border-bottom: 1px solid var(--border);
+      padding: 76px 0 72px;
+      background: ${palette.heroMesh || palette.heroGradient}, ${palette.heroGradient};
+      border-bottom: 1px solid var(--hairline);
     }
     .hero-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
-      gap: 36px;
+      grid-template-columns: minmax(0, 1.28fr) minmax(0, 0.88fr);
+      gap: 44px;
       align-items: center;
+    }
+    .hero-badges {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 6px 13px;
+      border-radius: 999px;
+      box-shadow: var(--shadow);
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: #16A34A;
+      box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.18);
+      flex-shrink: 0;
     }
     .eyebrow {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.08em;
       color: var(--primary);
       background: var(--soft);
-      padding: 6px 12px;
+      padding: 6px 13px;
       border-radius: 999px;
-      margin-bottom: 18px;
     }
     h1 {
       font-family: var(--font-heading);
-      font-size: clamp(32px, 4.8vw, 50px);
-      line-height: 1.12;
+      font-size: clamp(36px, 5.2vw, 58px);
+      line-height: 1.07;
       letter-spacing: -0.03em;
-      margin-bottom: 18px;
+      margin-bottom: 20px;
       color: var(--ink);
     }
     .hero-sub {
-      font-size: 17px;
+      font-size: 17.5px;
       color: var(--muted);
-      max-width: 600px;
-      margin-bottom: 28px;
+      max-width: 610px;
+      margin-bottom: 30px;
+      line-height: 1.65;
     }
     .cta-row {
       display: flex;
       flex-wrap: wrap;
       gap: 12px;
-      margin-bottom: 34px;
+      margin-bottom: 36px;
     }
     .trust-strip {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 14px;
-      padding-top: 24px;
-      border-top: 1px solid var(--border);
+      gap: 18px;
+      padding-top: 26px;
+      border-top: 1px solid var(--hairline);
     }
     .trust-value {
-      font-size: 20px;
-      font-weight: 800;
+      font-family: var(--font-heading);
+      font-size: 23px;
+      font-weight: 700;
       color: var(--primary);
       letter-spacing: -0.02em;
     }
     .trust-label {
       font-size: 13px;
       color: var(--muted);
-      margin-top: 2px;
+      margin-top: 3px;
     }
     .hero-card {
-      background: var(--surface);
+      background: var(--surface-elevated);
       border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 28px;
-      box-shadow: var(--shadow);
+      border-radius: var(--radius-lg);
+      padding: 30px;
+      box-shadow: var(--shadow-hover);
+      position: relative;
+      overflow: hidden;
+    }
+    .hero-card::before {
+      content: '';
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 4px;
+      background: linear-gradient(90deg, var(--primary), var(--accent));
+    }
+    .hero-card-head {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 18px;
     }
     .hero-card-badge {
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.08em;
       color: var(--accent);
-      margin-bottom: 10px;
+      margin-bottom: 4px;
     }
     .hero-card h2 {
       font-family: var(--font-heading);
-      font-size: 21px;
-      margin-bottom: 12px;
+      font-size: 22px;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
     }
     .hero-meta-list {
       list-style: none;
       display: grid;
       gap: 12px;
-      margin: 18px 0 22px;
+      margin: 18px 0 24px;
       font-size: 14px;
       color: var(--muted);
     }
     .hero-meta-list li {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--surface-tinted);
+      border: 1px solid var(--hairline);
     }
-    .hero-meta-list strong { color: var(--ink); display: block; font-size: 13px; }
+    .hero-meta-list strong {
+      color: var(--ink);
+      display: block;
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 2px;
+    }
 
     /* Sections */
-    .section { padding: 72px 0; }
+    .section { padding: 84px 0; }
     .section-alt {
       background: var(--surface-alt);
-      border-top: 1px solid var(--border);
-      border-bottom: 1px solid var(--border);
+      border-top: 1px solid var(--hairline);
+      border-bottom: 1px solid var(--hairline);
     }
-    .section-head { max-width: 660px; margin-bottom: 36px; }
+    .section-tinted {
+      background: var(--surface-tinted);
+      border-top: 1px solid var(--hairline);
+      border-bottom: 1px solid var(--hairline);
+    }
+    .section-head { max-width: 680px; margin-bottom: 36px; }
+    .section-head-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+      margin-bottom: 34px;
+    }
+    .section-head-row .section-head { margin-bottom: 0; }
     .section-kicker {
       font-size: 12px;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.09em;
       color: var(--primary);
       margin-bottom: 8px;
     }
     .section-title {
       font-family: var(--font-heading);
-      font-size: clamp(24px, 3.2vw, 34px);
-      line-height: 1.2;
-      letter-spacing: -0.02em;
+      font-size: clamp(26px, 3.6vw, 38px);
+      line-height: 1.15;
+      letter-spacing: -0.025em;
       margin-bottom: 10px;
     }
     .section-sub { color: var(--muted); font-size: 16px; }
 
-    /* 3. Services Grid */
+    /* 3. Asymmetric 2026 Bento Grid + Service Filters */
+    .service-filters {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 5px;
+      background: var(--surface-tinted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+    }
+    .filter-pill {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 15px;
+      border-radius: 999px;
+      min-height: 36px;
+      transition: background 0.16s ease, color 0.16s ease;
+    }
+    .filter-pill.is-active {
+      background: var(--primary);
+      color: #FFFFFF;
+    }
     .services-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 20px;
     }
     .service-card {
-      background: var(--surface);
+      background: var(--surface-elevated);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 24px;
+      padding: 26px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 13px;
       box-shadow: var(--shadow);
-      transition: transform 0.15s ease, border-color 0.15s ease;
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
     }
-    .service-card:hover { transform: translateY(-2px); border-color: var(--primary); }
+    .service-card.is-hidden { display: none; }
+    .service-card:hover {
+      transform: translateY(-3px);
+      border-color: var(--primary);
+      box-shadow: var(--shadow-hover);
+    }
+    .service-card--featured {
+      grid-column: span 2;
+      background: linear-gradient(135deg, var(--surface-tinted) 0%, var(--surface-elevated) 68%);
+      border-color: var(--primary);
+      padding: 30px;
+    }
     .service-card-top {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .service-badges {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
     }
     .service-icon {
-      width: 44px;
-      height: 44px;
-      border-radius: 12px;
+      width: 46px;
+      height: 46px;
+      border-radius: 13px;
       background: var(--soft);
       color: var(--primary);
       display: grid;
       place-items: center;
+      flex-shrink: 0;
+    }
+    .service-icon--featured {
+      background: var(--primary);
+      color: #FFFFFF;
     }
     .service-tag {
       font-size: 11px;
@@ -1684,35 +2542,200 @@ export function runDevanshRohanBuild({
       letter-spacing: 0.06em;
       color: var(--primary);
       background: var(--soft);
-      padding: 4px 10px;
+      padding: 5px 11px;
       border-radius: 999px;
     }
-    .service-card h3 { font-size: 18px; color: var(--ink); }
-    .service-card p { font-size: 14px; color: var(--muted); flex: 1; }
+    .price-pill {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 4px 11px;
+      border-radius: 999px;
+      letter-spacing: -0.01em;
+    }
+    .service-card h3 {
+      font-family: var(--font-heading);
+      font-size: 20px;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .service-card--featured h3 { font-size: 25px; }
+    .service-card p { font-size: 14.5px; color: var(--muted); flex: 1; }
+    .featured-ticks {
+      list-style: none;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin: 4px 0 6px;
+    }
+    .featured-ticks li {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+    .featured-ticks svg { color: var(--primary); flex-shrink: 0; margin-top: 3px; }
+    .service-card-foot { margin-top: 4px; }
     .btn-book-service {
-      align-self: flex-start;
-      margin-top: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       background: transparent;
       border: 1px solid var(--border);
       color: var(--primary);
       font-weight: 600;
       font-size: 14px;
-      padding: 9px 14px;
+      padding: 9px 15px;
       min-height: 40px;
-      border-radius: 9px;
-      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+      border-radius: 10px;
+      transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
     }
-    .btn-book-service:hover {
+    .btn-book-service:hover,
+    .btn-book-service--primary {
       background: var(--primary);
       border-color: var(--primary);
       color: #FFFFFF;
     }
+    .btn-book-service--primary:hover {
+      background: var(--primary-dark);
+      border-color: var(--primary-dark);
+    }
 
-    /* 4. About / Why Choose Us */
+    /* 4. Meet the Doctor / Founder Credibility Spotlight */
+    .leader-card {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 36px;
+      box-shadow: var(--shadow);
+      display: grid;
+      grid-template-columns: minmax(220px, 0.72fr) minmax(0, 1.4fr);
+      gap: 36px;
+      align-items: center;
+    }
+    .leader-portrait {
+      background: linear-gradient(145deg, var(--surface-tinted) 0%, var(--soft) 100%);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 32px 24px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .leader-monogram {
+      width: 92px;
+      height: 92px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+      color: #FFFFFF;
+      font-family: var(--font-heading);
+      font-size: 32px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+      box-shadow: 0 16px 32px -16px rgba(15, 23, 42, 0.45);
+    }
+    .leader-cred-pill {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--primary);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 999px;
+    }
+    .leader-qual {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--primary);
+      margin-bottom: 14px;
+    }
+    .leader-quote {
+      font-family: var(--font-heading);
+      font-size: 20px;
+      line-height: 1.45;
+      color: var(--ink);
+      margin-bottom: 22px;
+    }
+    .promise-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .promise-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      background: var(--surface-tinted);
+      border: 1px solid var(--border);
+      padding: 8px 13px;
+      border-radius: 10px;
+    }
+    .promise-badge svg { color: var(--primary); flex-shrink: 0; }
+
+    /* 5. 3-Step Visit Journey Timeline */
+    .journey-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 24px;
+      position: relative;
+    }
+    .journey-grid::before {
+      content: '';
+      position: absolute;
+      top: 34px;
+      left: 10%;
+      right: 10%;
+      height: 2px;
+      background: linear-gradient(90deg, var(--border), var(--primary), var(--border));
+      opacity: 0.55;
+      z-index: 0;
+    }
+    .journey-step {
+      position: relative;
+      z-index: 1;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 26px;
+      box-shadow: var(--shadow);
+    }
+    .journey-num {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: var(--primary);
+      color: #FFFFFF;
+      font-family: var(--font-heading);
+      font-size: 17px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+      margin-bottom: 16px;
+    }
+    .journey-step h3 {
+      font-family: var(--font-heading);
+      font-size: 19px;
+      margin-bottom: 8px;
+      letter-spacing: -0.015em;
+    }
+    .journey-step p { font-size: 14.5px; color: var(--muted); }
+
+    /* 6. About / Hygiene & Standards */
     .about-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-      gap: 36px;
+      grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.3fr);
+      gap: 38px;
       align-items: start;
     }
     .pillars-grid {
@@ -1721,18 +2744,19 @@ export function runDevanshRohanBuild({
       gap: 16px;
     }
     .pillar-card {
-      background: var(--surface);
+      background: var(--surface-elevated);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 20px;
+      padding: 22px;
       display: flex;
       align-items: flex-start;
-      gap: 12px;
+      gap: 13px;
+      box-shadow: var(--shadow);
     }
     .pillar-check {
-      width: 30px;
-      height: 30px;
-      border-radius: 8px;
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
       background: var(--primary);
       color: #FFFFFF;
       display: grid;
@@ -1749,15 +2773,15 @@ export function runDevanshRohanBuild({
       gap: 18px;
     }
     .pricing-item {
-      background: var(--surface);
+      background: var(--surface-elevated);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 22px;
+      padding: 24px;
     }
     .pricing-item h3 { margin: 10px 0 6px; font-size: 18px; }
     .pricing-item p { font-size: 14px; color: var(--muted); }
 
-    /* 5. Interactive WhatsApp Booking Section */
+    /* 7. Interactive WhatsApp Booking Section */
     .booking-grid {
       display: grid;
       grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
@@ -1765,28 +2789,28 @@ export function runDevanshRohanBuild({
       align-items: start;
     }
     .info-panel, .form-panel {
-      background: var(--surface);
+      background: var(--surface-elevated);
       border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 28px;
+      border-radius: var(--radius-lg);
+      padding: 30px;
       box-shadow: var(--shadow);
     }
     .info-list {
       display: grid;
-      gap: 16px;
+      gap: 14px;
       margin-top: 20px;
     }
     .info-row {
-      padding: 14px 16px;
-      border-radius: 12px;
-      background: var(--surface-alt);
-      border: 1px solid var(--border);
+      padding: 15px 16px;
+      border-radius: 13px;
+      background: var(--surface-tinted);
+      border: 1px solid var(--hairline);
     }
     .info-row-label {
       font-size: 11px;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.07em;
       color: var(--primary);
       margin-bottom: 4px;
     }
@@ -1805,16 +2829,16 @@ export function runDevanshRohanBuild({
     }
     .field input, .field select, .field textarea {
       width: 100%;
-      min-height: 44px;
-      padding: 10px 12px;
-      border-radius: 10px;
+      min-height: 45px;
+      padding: 10px 13px;
+      border-radius: 11px;
       border: 1px solid var(--border);
       background: var(--bg);
       color: var(--ink);
       font-family: inherit;
       font-size: 14px;
     }
-    .field textarea { min-height: 82px; resize: vertical; }
+    .field textarea { min-height: 84px; resize: vertical; }
     .field input:focus, .field select:focus, .field textarea:focus {
       outline: 2px solid var(--primary);
       outline-offset: 1px;
@@ -1823,7 +2847,7 @@ export function runDevanshRohanBuild({
     .booking-feedback {
       margin-top: 14px;
       padding: 14px 16px;
-      border-radius: 10px;
+      border-radius: 11px;
       font-size: 14px;
       display: none;
     }
@@ -1839,20 +2863,20 @@ export function runDevanshRohanBuild({
       border: 1px solid #A7F3D0;
     }
 
-    /* 6. Testimonials */
+    /* 8. Testimonials */
     .testimonials-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 20px;
     }
     .testimonial-card {
-      background: var(--surface);
+      background: var(--surface-elevated);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 24px;
+      padding: 26px;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 16px;
       box-shadow: var(--shadow);
     }
     .stars { display: inline-flex; gap: 3px; color: #F59E0B; }
@@ -1860,11 +2884,12 @@ export function runDevanshRohanBuild({
       font-size: 15px;
       color: var(--ink);
       flex: 1;
+      line-height: 1.65;
     }
     .testimonial-author { display: flex; align-items: center; gap: 12px; }
     .author-avatar {
-      width: 38px;
-      height: 38px;
+      width: 40px;
+      height: 40px;
       border-radius: 999px;
       background: var(--soft);
       color: var(--primary);
@@ -1877,16 +2902,16 @@ export function runDevanshRohanBuild({
     .author-name { font-size: 14px; font-weight: 700; color: var(--ink); }
     .author-meta { font-size: 12px; color: var(--muted); }
 
-    /* 7. Interactive FAQ Accordion */
+    /* 9. Accessible FAQ Accordion */
     .faq-list {
       display: grid;
       gap: 12px;
-      max-width: 820px;
+      max-width: 840px;
     }
     .faq-item {
-      background: var(--surface);
+      background: var(--surface-elevated);
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-radius: 14px;
       overflow: hidden;
     }
     .faq-trigger {
@@ -1895,47 +2920,67 @@ export function runDevanshRohanBuild({
       border: none;
       color: var(--ink);
       text-align: left;
-      padding: 18px 20px;
-      font-size: 15px;
+      padding: 19px 22px;
+      font-size: 15.5px;
       font-weight: 600;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      min-height: 54px;
+      min-height: 56px;
     }
     .faq-chevron { transition: transform 0.2s ease; flex-shrink: 0; color: var(--primary); }
     .faq-trigger[aria-expanded="true"] .faq-chevron { transform: rotate(180deg); }
     .faq-panel {
-      padding: 0 20px 18px;
-      font-size: 14px;
+      padding: 14px 22px 20px;
+      font-size: 14.5px;
       color: var(--muted);
-      border-top: 1px solid var(--border);
-      padding-top: 14px;
+      border-top: 1px solid var(--hairline);
     }
 
-    /* 8. Footer & Floating WhatsApp */
+    /* 10. Rich Multi-Column Footer, Floating WhatsApp & Mobile Sticky Bar */
     .site-footer {
-      border-top: 1px solid var(--border);
+      border-top: 1px solid var(--hairline);
       background: var(--surface);
-      padding: 40px 0 48px;
+      padding: 56px 0 36px;
       color: var(--muted);
       font-size: 14px;
     }
-    .footer-grid {
+    .footer-columns {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.8fr) minmax(0, 1fr);
+      gap: 32px;
+      padding-bottom: 32px;
+      border-bottom: 1px solid var(--hairline);
+    }
+    .footer-col-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink);
+      margin-bottom: 12px;
+    }
+    .footer-links {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .footer-links a { text-decoration: none; font-weight: 500; }
+    .footer-links a:hover { color: var(--primary); }
+    .footer-bottom {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 12px;
+      padding-top: 22px;
+      font-size: 13px;
     }
-    .footer-links { display: flex; flex-wrap: wrap; gap: 18px; }
-    .footer-links a { text-decoration: none; font-weight: 500; }
-    .footer-links a:hover { color: var(--primary); }
     .floating-wa {
       position: fixed;
-      right: 18px;
-      bottom: 18px;
+      right: 20px;
+      bottom: 20px;
       z-index: 45;
       display: inline-flex;
       align-items: center;
@@ -1947,21 +2992,93 @@ export function runDevanshRohanBuild({
       font-size: 14px;
       padding: 12px 18px;
       border-radius: 999px;
-      box-shadow: 0 10px 26px rgba(22, 163, 74, 0.35);
+      box-shadow: 0 12px 28px rgba(22, 163, 74, 0.36);
     }
     .floating-wa:hover { background: var(--wa-dark); }
+    .mobile-sticky-bar {
+      display: none;
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 55;
+      background: var(--header-bg);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-top: 1px solid var(--border);
+      padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      box-shadow: 0 -8px 26px rgba(15, 23, 42, 0.12);
+    }
+    .sticky-action {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 44px;
+      border-radius: 11px;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 700;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+    }
+    .sticky-action--wa {
+      background: var(--wa);
+      border-color: var(--wa);
+      color: #FFFFFF;
+    }
+    .sticky-action--primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #FFFFFF;
+    }
 
-    @media (max-width: 900px) {
-      .hero-grid, .about-grid, .booking-grid { grid-template-columns: 1fr; }
+    @media (max-width: 960px) {
+      .hero-grid, .about-grid, .booking-grid, .leader-card { grid-template-columns: 1fr; }
+      .services-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .service-card--featured { grid-column: span 2; }
+      .journey-grid, .testimonials-grid, .footer-columns { grid-template-columns: 1fr; }
+      .journey-grid::before { display: none; }
       .desktop-nav { display: none; }
       .nav-toggle { display: inline-flex; }
     }
+    @media (max-width: 768px) {
+      .mobile-sticky-bar { display: grid; }
+      .floating-wa { display: none; }
+      .site-footer { padding-bottom: 96px; }
+      .services-grid { grid-template-columns: 1fr; }
+      .service-card--featured { grid-column: span 1; }
+      .featured-ticks { grid-template-columns: 1fr; }
+    }
     @media (max-width: 640px) {
-      .hero { padding: 48px 0 44px; }
-      .section { padding: 52px 0; }
+      .container { padding: 0 18px; }
+      .hero { padding: 50px 0 48px; }
+      .section { padding: 58px 0; }
       .pillars-grid, .form-grid { grid-template-columns: 1fr; }
-      .trust-strip { grid-template-columns: 1fr; gap: 10px; }
+      .trust-strip { grid-template-columns: 1fr; gap: 12px; }
       .header-cta { display: none; }
+      .leader-card { padding: 24px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+      .js-reveal .reveal {
+        opacity: 1 !important;
+        transform: none !important;
+      }
+    }
+    @media print {
+      .js-reveal .reveal {
+        opacity: 1 !important;
+        transform: none !important;
+      }
+      .mobile-sticky-bar, .floating-wa { display: none !important; }
     }
   </style>
 </head>
@@ -1975,10 +3092,10 @@ ${previewMarkup}
       </a>
       <nav class="desktop-nav" aria-label="Primary Navigation">
         <a href="#services">Services</a>
-        <a href="#about">About</a>
+        <a href="#leader">${leaderNavLabel}</a>
+        <a href="#journey">Journey</a>
         <a href="#reviews">Reviews</a>
         <a href="#faq">FAQ</a>
-        <a href="#booking">Book Now</a>
       </nav>
       <div class="header-actions">
         <a class="btn ${verifiedWaDigits ? 'btn-wa' : 'btn-primary'} header-cta" href="${headerPrimaryCtaHref}"${headerPrimaryCtaTarget}>${verifiedWaDigits ? 'WhatsApp Booking' : 'Book Appointment'}</a>
@@ -1989,7 +3106,8 @@ ${previewMarkup}
     </div>
     <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile Navigation">
       <a href="#services">Services</a>
-      <a href="#about">About</a>
+      <a href="#leader">${leaderNavLabel}</a>
+      <a href="#journey">Journey</a>
       <a href="#reviews">Reviews</a>
       <a href="#faq">FAQ</a>
       <a href="#booking">Book Now</a>
@@ -2000,7 +3118,10 @@ ${previewMarkup}
     <section class="hero">
       <div class="container hero-grid">
         <div>
-          <div class="eyebrow">${escapeHtml(copySpec.eyebrow)}</div>
+          <div class="hero-badges">
+            <div class="status-pill"><span class="status-dot" aria-hidden="true"></span>Accepting Appointments Today &bull; Instant WhatsApp Confirmation</div>
+            <div class="eyebrow">${escapeHtml(copySpec.eyebrow)}</div>
+          </div>
           <h1>${escapeHtml(copySpec.headline)}</h1>
           <p class="hero-sub">${escapeHtml(copySpec.subheadline)}</p>
           <div class="cta-row">
@@ -2012,39 +3133,36 @@ ${trustStatsHtml}
           </div>
         </div>
         <aside class="hero-card" aria-label="Quick Visit Details">
-          <div class="hero-card-badge">Direct Appointment Desk</div>
-          <h2>Plan Your Visit at ${safeBusinessName}</h2>
+          <div class="hero-card-head">
+            ${renderHeroCrestSvg(uxSpec.industryKey)}
+            <div>
+              <div class="hero-card-badge">Direct Appointment Desk</div>
+              <h2>Plan Your Visit at ${safeBusinessName}</h2>
+            </div>
+          </div>
           <ul class="hero-meta-list">
             <li>
-              <div>
-                <strong>Working Hours</strong>
-                <span>${escapeHtml(timings)}</span>
-              </div>
+              <strong>Working Hours</strong>
+              <span>${escapeHtml(timings)}</span>
             </li>
             ${
               address
                 ? `<li>
-              <div>
-                <strong>Location</strong>
-                <span>${escapeHtml(address)}</span>
-              </div>
+              <strong>Location</strong>
+              <span>${escapeHtml(address)}</span>
             </li>`
                 : ''
             }
             ${
               verifiedWaDigits
                 ? `<li>
-              <div>
-                <strong>WhatsApp Desk</strong>
-                <span>${escapeHtml(displayPhone)}</span>
-              </div>
+              <strong>WhatsApp Desk</strong>
+              <span>${escapeHtml(displayPhone)}</span>
             </li>`
                 : contactEmail
                   ? `<li>
-              <div>
-                <strong>Direct Email Desk</strong>
-                <span>${escapeHtml(contactEmail)}</span>
-              </div>
+              <strong>Direct Email Desk</strong>
+              <span>${escapeHtml(contactEmail)}</span>
             </li>`
                   : ''
             }
@@ -2056,13 +3174,50 @@ ${trustStatsHtml}
 
     <section class="section" id="services">
       <div class="container">
-        <div class="section-head">
-          <div class="section-kicker">Services &amp; Treatments</div>
-          <h2 class="section-title">Tailored Solutions at ${safeBusinessName}</h2>
-          <p class="section-sub">Select any service below to pre-fill your appointment form and request your preferred time slot in seconds.</p>
+        <div class="section-head-row">
+          <div class="section-head">
+            <div class="section-kicker">Services &amp; Treatments</div>
+            <h2 class="section-title">${servicesSectionTitle}</h2>
+            <p class="section-sub">Select any option below to pre-fill your appointment request and lock in a convenient time slot in seconds.</p>
+          </div>
+${serviceFilterBarHtml}
         </div>
-        <div class="services-grid">
+        <div class="services-grid" id="services-grid">
 ${serviceCardsHtml}
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tinted" id="leader">
+      <div class="container">
+        <div class="leader-card reveal">
+          <div class="leader-portrait">
+            <div class="leader-monogram" aria-hidden="true">${escapeHtml(leader.monogram)}</div>
+            <span class="leader-cred-pill">${escapeHtml(leader.eyebrow)}</span>
+            <div style="font-size:13px;color:var(--muted);">${locality ? escapeHtml(locality) : safeBusinessName}</div>
+          </div>
+          <div>
+            <div class="section-kicker">${escapeHtml(leader.eyebrow)}</div>
+            <h2 class="section-title">${escapeHtml(leader.name)}</h2>
+            <div class="leader-qual">${escapeHtml(leader.qualification)}</div>
+            <p class="leader-quote">&ldquo;${escapeHtml(leader.quote)}&rdquo;</p>
+            <div class="promise-list">
+${leaderPromisesHtml}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="journey">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">How Your Visit Works</div>
+          <h2 class="section-title">Three Simple Steps to a Stress-Free Visit</h2>
+          <p class="section-sub">Clear scheduling, instant WhatsApp confirmation, and zero waiting room guesswork.</p>
+        </div>
+        <div class="journey-grid">
+${journeyStepsHtml}
         </div>
       </div>
     </section>
@@ -2070,8 +3225,8 @@ ${serviceCardsHtml}
     <section class="section section-alt" id="about">
       <div class="container">
         <div class="about-grid">
-          <div>
-            <div class="section-kicker">About ${safeBusinessName}</div>
+          <div class="reveal">
+            <div class="section-kicker">Standards &amp; Trust</div>
             <h2 class="section-title">${escapeHtml(copySpec.aboutTitle)}</h2>
             <p class="section-sub">${escapeHtml(copySpec.aboutStory)}</p>
           </div>
@@ -2102,7 +3257,7 @@ ${pricingHighlightHtml}
               ${
                 address
                   ? `<div class="info-row">
-                <div class="info-row-label">Address</div>
+                <div class="info-row-label">Location</div>
                 <div class="info-row-val">${escapeHtml(address)}</div>
                 ${
                   mapsUrl
@@ -2191,7 +3346,7 @@ ${pricingHighlightHtml}
           <h2 class="section-title">What Local Clients Say About ${safeBusinessName}</h2>
           <p class="section-sub">Trusted by returning families and local customers for attentive, dependable service.</p>
         </div>
-        <div class="testimonials-grid">
+        <div class="testimonials-grid reveal">
 ${testimonialsHtml}
         </div>
       </div>
@@ -2212,18 +3367,40 @@ ${faqsHtml}
   </main>
 
   <footer class="site-footer">
-    <div class="container footer-grid">
-      <div>&copy; ${year} ${safeBusinessName}. All rights reserved.</div>
-      <div class="footer-links">
-        <a href="#services">Services</a>
-        <a href="#about">About</a>
-        <a href="#booking">Booking</a>
-        <a href="#reviews">Reviews</a>
-        <a href="#faq">FAQ</a>
+    <div class="container">
+      <div class="footer-columns">
+        <div>
+          <a class="brand" href="#top" style="margin-bottom:12px;">
+            <span class="brand-mark" aria-hidden="true">${monogram}</span>
+            <span>${safeBusinessName}</span>
+          </a>
+          <p style="max-width:340px;margin-top:8px;">${safeNiche}${locality ? ` serving ${escapeHtml(locality)}` : ''}. Punctual care, clear estimates, and direct WhatsApp slot confirmation.</p>
+        </div>
+        <div>
+          <div class="footer-col-title">Quick Links</div>
+          <div class="footer-links">
+            <a href="#services">Services</a>
+            <a href="#leader">${leaderNavLabel}</a>
+            <a href="#journey">How It Works</a>
+            <a href="#reviews">Reviews</a>
+            <a href="#faq">FAQ</a>
+          </div>
+        </div>
+        <div>
+          <div class="footer-col-title">Hours &amp; Desk</div>
+          <p>${escapeHtml(timings)}</p>
+          ${address ? `<p style="margin-top:6px;">${escapeHtml(address)}</p>` : ''}
+          ${displayPhone ? `<p style="margin-top:6px;font-weight:600;color:var(--ink);">${escapeHtml(displayPhone)}</p>` : ''}
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <div>&copy; ${year} ${safeBusinessName}. All rights reserved.</div>
+        <div><a href="#booking" style="text-decoration:none;font-weight:600;color:var(--primary);">Book an Appointment &rarr;</a></div>
       </div>
     </div>
   </footer>
 ${floatingWaHtml}
+${mobileStickyBarHtml}
   <script>
     (function () {
       var BUSINESS_NAME = ${safeInlineJson(rawBusinessName)};
@@ -2249,7 +3426,32 @@ ${floatingWaHtml}
         }
       }
 
-      // 2. Service Card -> Smooth Scroll & Auto-Select Booking Service
+      // 2. Bento Service Filter Pills
+      var filterButtons = document.querySelectorAll('.filter-pill');
+      var serviceCards = document.querySelectorAll('#services-grid .service-card');
+      for (var f = 0; f < filterButtons.length; f += 1) {
+        filterButtons[f].addEventListener('click', function (ev) {
+          var activeBtn = ev.currentTarget;
+          var mode = activeBtn.getAttribute('data-filter') || 'all';
+          for (var b = 0; b < filterButtons.length; b += 1) {
+            var isSelf = filterButtons[b] === activeBtn;
+            filterButtons[b].classList.toggle('is-active', isSelf);
+            filterButtons[b].setAttribute('aria-pressed', isSelf ? 'true' : 'false');
+          }
+          for (var c = 0; c < serviceCards.length; c += 1) {
+            var card = serviceCards[c];
+            var show = true;
+            if (mode === 'popular') {
+              show = card.getAttribute('data-popular') === 'true';
+            } else if (mode === 'priced') {
+              show = card.getAttribute('data-priced') === 'true';
+            }
+            card.classList.toggle('is-hidden', !show);
+          }
+        });
+      }
+
+      // 3. Service Card -> Smooth Scroll & Auto-Select Booking Service
       var serviceSelect = document.getElementById('booking-service');
       var bookingSection = document.getElementById('booking');
       var serviceButtons = document.querySelectorAll('.btn-book-service');
@@ -2269,7 +3471,7 @@ ${floatingWaHtml}
         });
       }
 
-      // 3. Accessible FAQ Accordion
+      // 4. Accessible FAQ Accordion
       var faqTriggers = document.querySelectorAll('.faq-trigger');
       for (var k = 0; k < faqTriggers.length; k += 1) {
         faqTriggers[k].addEventListener('click', function (ev) {
@@ -2284,7 +3486,48 @@ ${floatingWaHtml}
         });
       }
 
-      // 4. Interactive Booking Form (Verified WhatsApp or Safe Inline Confirmation Fallback)
+      // 5. Progressive-Enhancement Scroll Reveal (Respects prefers-reduced-motion)
+      var revealEls = document.querySelectorAll('.reveal');
+      var prefersReduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (revealEls.length > 0 && !prefersReduced && typeof IntersectionObserver === 'function') {
+        document.documentElement.classList.add('js-reveal');
+        var revealInViewport = function () {
+          var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+          for (var idx = 0; idx < revealEls.length; idx += 1) {
+            var el = revealEls[idx];
+            if (el.classList.contains('is-visible')) continue;
+            var rect = el.getBoundingClientRect();
+            if (rect.top <= vh + 40) {
+              el.classList.add('is-visible');
+            }
+          }
+        };
+        var observer = new IntersectionObserver(
+          function (entries) {
+            for (var e = 0; e < entries.length; e += 1) {
+              if (entries[e].isIntersecting) {
+                entries[e].target.classList.add('is-visible');
+                observer.unobserve(entries[e].target);
+              }
+            }
+          },
+          { threshold: 0.02, rootMargin: '0px 0px 40px 0px' }
+        );
+        for (var r = 0; r < revealEls.length; r += 1) {
+          observer.observe(revealEls[r]);
+        }
+        revealInViewport();
+        window.addEventListener('scroll', revealInViewport, { passive: true });
+      } else {
+        for (var rv = 0; rv < revealEls.length; rv += 1) {
+          revealEls[rv].classList.add('is-visible');
+        }
+      }
+
+      // 6. Interactive Booking Form (Verified WhatsApp or Safe Inline Confirmation Fallback)
       var bookingForm = document.getElementById('booking-form');
       var feedbackEl = document.getElementById('booking-feedback');
       function showFeedback(kind, htmlMessage) {
@@ -2390,16 +3633,18 @@ ${floatingWaHtml}
 }
 
 /**
- * STAGE 4 — Zoya (`qa-design-critic`): Executable HTML / JS / Mobile QA Verification Engine.
- * Runs 7 real executable checks on generated HTML and returns `{ passed, score, defects, checks }`.
+ * STAGE 4 — Zoya (`qa-design-critic`): Executable HTML / JS / Mobile / Boutique 2026 QA Engine.
+ * Runs 16 real executable checks (7 technical + 4 Client-Eye + 5 Boutique 2026 UX checks)
+ * on generated HTML and returns `{ passed, score, defects, checks, byteSize, serviceCardCount }`.
  *
  * @param {string} html
- * @param {{ mode?: 'preview' | 'final', whatsappNumber?: string | null }} [context]
+ * @param {{ mode?: 'preview' | 'final', whatsappNumber?: string | null, ownerName?: string | null }} [context]
  */
 export function runExecutableHtmlQa(html, context = {}) {
   const source = String(html ?? '');
   const mode = context.mode === 'final' ? 'final' : 'preview';
   const expectedWaDigits = normalizePhoneDigits(context.whatsappNumber);
+  const expectedOwnerName = context.ownerName ? sanitizeStudioField(context.ownerName, 80) : '';
   const defects = [];
   const checks = {};
 
@@ -2633,6 +3878,56 @@ export function runExecutableHtmlQa(html, context = {}) {
     defects.push('TRUNCATED_WORD_LEAK');
   }
 
+  // ============================================================================
+  // BOUTIQUE 2026 DESIGN & UX QA CHECKS (Zoya #37 — CorpOS v4.6.0 Part 2)
+  // ============================================================================
+
+  // 12. Deliberate Editorial Typography Pairing (Google Fonts link + editorial display heading font)
+  const hasEditorialHeadingFont = /--font-heading:\s*[^;]*(?:Fraunces|Playfair Display|Space Grotesk)/i.test(source);
+  const hasGoogleFontsLink = /<link\b[^>]*fonts\.googleapis\.com/i.test(source);
+  const editorialTypographyOk = hasEditorialHeadingFont && hasGoogleFontsLink;
+  checks.editorialTypography = editorialTypographyOk;
+  if (!editorialTypographyOk) {
+    defects.push('MISSING_EDITORIAL_TYPOGRAPHY');
+  }
+
+  // 13. Asymmetric 2026 Bento Grid (featured flagship tile)
+  const hasAsymmetricBento = /\bservice-card--featured\b/.test(source);
+  checks.asymmetricBento = hasAsymmetricBento;
+  if (!hasAsymmetricBento) {
+    defects.push('MISSING_ASYMMETRIC_BENTO');
+  }
+
+  // 14. Leader Credibility Spotlight (#leader) & 3-Step Visit Journey (#journey)
+  const hasLeaderSection = /<section\b[^>]*id=["']leader["'][^>]*>/i.test(source);
+  const hasJourneySection = /<section\b[^>]*id=["']journey["'][^>]*>/i.test(source);
+  const leaderAndJourneyOk = hasLeaderSection && hasJourneySection;
+  checks.leaderAndJourney = leaderAndJourneyOk;
+  if (!leaderAndJourneyOk) {
+    defects.push('MISSING_LEADER_OR_JOURNEY');
+  }
+
+  // 15. Mobile-First Sticky Action Bar & Reduced Motion Respect
+  const hasMobileStickyBar = /\bmobile-sticky-bar\b/.test(source);
+  const hasReducedMotion = /prefers-reduced-motion/i.test(source);
+  const mobileStickyAndMotionOk = hasMobileStickyBar && hasReducedMotion;
+  checks.mobileStickyAndMotion = mobileStickyAndMotionOk;
+  if (!mobileStickyAndMotionOk) {
+    defects.push('MISSING_MOBILE_STICKY_OR_REDUCED_MOTION');
+  }
+
+  // 16. Owner / Doctor Spotlight Integrity (when context.ownerName is provided, must appear inside #leader)
+  let ownerSpotlightOk = true;
+  if (expectedOwnerName) {
+    const leaderSectionMatch = source.match(/<section\b[^>]*id=["']leader["'][^>]*>([\s\S]*?)<\/section>/i);
+    const leaderText = leaderSectionMatch ? stripTags(leaderSectionMatch[1]).toLowerCase() : '';
+    ownerSpotlightOk = leaderText.includes(expectedOwnerName.toLowerCase());
+    if (!ownerSpotlightOk) {
+      defects.push('MISSING_OWNER_IN_LEADER_SECTION');
+    }
+  }
+  checks.ownerSpotlightIntegrity = ownerSpotlightOk;
+
   const uniqueDefects = [...new Set(defects)];
   const penaltyPerDefect = 15;
   const score =
@@ -2684,7 +3979,7 @@ export function buildWebsiteWithWebStudio({
   const cleanDeal = sanitizeDealForStudio(deal);
   const cleanBrief = sanitizeBriefForStudio(clientBrief);
 
-  // Stage 1 — Aditi (UX & Visual Design Architect)
+  // Stage 1 — Aditi (2026 Boutique UX & Visual Design Architect)
   const uxSpec = runAditiUxBlueprint({
     deal: cleanDeal,
     clientBrief: cleanBrief,
@@ -2695,10 +3990,11 @@ export function buildWebsiteWithWebStudio({
     industryKey: uxSpec.industryKey,
     themeMode: uxSpec.themeMode,
     primaryColor: uxSpec.palette.primary,
+    headingFont: uxSpec.typography?.headingName || 'Fraunces',
     overrideReason: uxSpec.overrideReason,
   });
 
-  // Stage 2 — Meera (Conversion Web Copy Engine)
+  // Stage 2 — Meera (2026 Boutique Conversion Web Copy Engine)
   let copySpec = runMeeraCopyEngine({
     deal: cleanDeal,
     clientBrief: cleanBrief,
@@ -2709,6 +4005,7 @@ export function buildWebsiteWithWebStudio({
     businessName: copySpec.businessName,
     serviceCount: copySpec.services.length,
     services: copySpec.services.map((s) => s.title),
+    hasNamedLeader: Boolean(copySpec.leaderProfile?.hasNamedLeader),
     faqCount: copySpec.faqs.length,
   });
 
@@ -2734,8 +4031,13 @@ export function buildWebsiteWithWebStudio({
     coAuthor: 'eng-dev',
   });
 
-  // Stage 4 — Zoya (Executable HTML/JS/Mobile + Client-Eye QA Critic + up to 2 automated repair passes)
-  let qa = runExecutableHtmlQa(html, { mode, whatsappNumber: effectiveWaPhone });
+  // Stage 4 — Zoya (Executable HTML/JS/Mobile + Client-Eye + Boutique 2026 QA Critic)
+  const qaContext = {
+    mode,
+    whatsappNumber: effectiveWaPhone,
+    ownerName: cleanBrief?.owner_name || null,
+  };
+  let qa = runExecutableHtmlQa(html, qaContext);
   let repairPasses = 0;
 
   while (!qa.passed && repairPasses < 2) {
@@ -2746,11 +4048,18 @@ export function buildWebsiteWithWebStudio({
       previousScore: qa.score,
     });
 
-    const needsClientEyeRebuild =
+    const needsRebuild =
       qa.defects.includes('FIELD_LABEL_LEAK') ||
       qa.defects.includes('CLI_FLAG_LEAK') ||
       qa.defects.includes('PLACE_IN_SERVICES') ||
-      qa.defects.includes('TRUNCATED_WORD_LEAK');
+      qa.defects.includes('TRUNCATED_WORD_LEAK') ||
+      qa.defects.includes('MISSING_EDITORIAL_TYPOGRAPHY') ||
+      qa.defects.includes('MISSING_ASYMMETRIC_BENTO') ||
+      qa.defects.includes('MISSING_LEADER_OR_JOURNEY') ||
+      qa.defects.includes('MISSING_MOBILE_STICKY_OR_REDUCED_MOTION') ||
+      qa.defects.includes('MISSING_OWNER_IN_LEADER_SECTION') ||
+      qa.defects.includes('PREVIEW_FINAL_WATERMARK_MISMATCH') ||
+      qa.defects.includes('JS_SYNTAX_ERROR');
 
     // Targeted deterministic repair pass: sanitize & rebuild cleanly
     if (qa.defects.includes('RAW_EMAIL_OR_PLACEHOLDER_LEAKAGE')) {
@@ -2759,11 +4068,7 @@ export function buildWebsiteWithWebStudio({
     if (qa.defects.includes('BROKEN_WHATSAPP_LINK')) {
       html = html.replace(/https?:\/\/wa\.me\/(?:\?|text=)[^"'\s<>]*/gi, '#booking');
     }
-    if (
-      needsClientEyeRebuild ||
-      qa.defects.includes('PREVIEW_FINAL_WATERMARK_MISMATCH') ||
-      qa.defects.includes('JS_SYNTAX_ERROR')
-    ) {
+    if (needsRebuild) {
       const reSanitizedDeal = sanitizeDealForStudio(cleanDeal);
       const reSanitizedBrief = sanitizeBriefForStudio(cleanBrief);
       copySpec = runMeeraCopyEngine({
@@ -2782,7 +4087,7 @@ export function buildWebsiteWithWebStudio({
       });
     }
 
-    qa = runExecutableHtmlQa(html, { mode, whatsappNumber: effectiveWaPhone });
+    qa = runExecutableHtmlQa(html, qaContext);
   }
 
   emitStage('qa-design-critic', 'QA_CRITIC_PASSED', {
