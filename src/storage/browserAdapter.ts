@@ -13,6 +13,7 @@ import {
   type StorageAdapter,
 } from './adapter.ts';
 import type {
+  AcademyScheduleState,
   AgencyDeal,
   Agent,
   AgentMessage,
@@ -159,6 +160,7 @@ export class BrowserStorageAdapter implements StorageAdapter {
   private telegramCallbacks = new Map<string, TelegramCallbackRecord>();
   private telegramState = new Map<string, string>();
   private academyQuota = new Map<string, number>();
+  private academyScheduleState: AcademyScheduleState | null = null;
 
   private persistSyncMirror(next: PersistedCorpState): void {
     if (typeof localStorage === 'undefined') return;
@@ -563,6 +565,14 @@ export class BrowserStorageAdapter implements StorageAdapter {
     return next;
   }
 
+  getAcademyScheduleState(): AcademyScheduleState | null {
+    return this.academyScheduleState ? { ...this.academyScheduleState } : null;
+  }
+
+  async saveAcademyScheduleState(scheduleState: AcademyScheduleState): Promise<void> {
+    this.academyScheduleState = { ...scheduleState };
+  }
+
   async appendAudit(entry: AuditEntry): Promise<void> {
     this.getState().auditLog.push(entry);
     await this.persist();
@@ -572,6 +582,7 @@ export class BrowserStorageAdapter implements StorageAdapter {
     this.telegramCallbacks.clear();
     this.telegramState.clear();
     this.academyQuota.clear();
+    this.academyScheduleState = null;
     this.state = await createBootstrapState();
     await this.persist();
     return this.state;

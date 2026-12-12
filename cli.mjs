@@ -100,6 +100,11 @@ import {
   runAcademyTrainingCycle,
 } from './src/agency/trainingAcademy.ts';
 import {
+  formatAcademyScheduleCard,
+  getAcademyScheduleStatus,
+  runNextAcademyRotation,
+} from './src/agency/academySchedule.ts';
+import {
   collectAuthSystemHealth,
   formatAuthHealthReport,
   formatSelfHealingSummary,
@@ -139,6 +144,8 @@ Usage:
   node cli.mjs status
   node cli.mjs agent sop <agent_id>
   node cli.mjs agent audit-sops
+  node cli.mjs academy schedule
+  node cli.mjs academy run-next
   node cli.mjs academy train <agent_id> "<topic>"
   node cli.mjs academy list [agent_id]
   node cli.mjs academy approve <proposal_id>
@@ -1696,6 +1703,41 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
 
     if (cmd === 'academy') {
       const sub = (positionalArgs[0] || 'list').toLowerCase();
+      if (sub === 'schedule') {
+        const status = getAcademyScheduleStatus(orchestrator, { env });
+        console.log(formatAcademyScheduleCard(status));
+        return;
+      }
+
+      if (sub === 'run-next') {
+        const res = await runNextAcademyRotation(orchestrator, {
+          env,
+          fetchImpl,
+          sourcesOverride: runtimeDeps.sourcesOverride,
+        });
+        if (res.cycleResult?.summaryText) {
+          console.log(res.cycleResult.summaryText);
+        } else {
+          console.log(
+            `Training Academy rotation skipped (${res.reason ?? 'UNKNOWN'}).`,
+          );
+        }
+        if (res.cycleResult?.proposal) {
+          const p = res.cycleResult.proposal;
+          console.log(
+            `Proposal: ${p.id} | Agent: ${res.trainedAgentId} | Eval Score: ${p.evalScore}/100 | Status: ${p.status} | Telegram Sent: ${res.cycleResult.telegramSent} | Next Cursor: ${res.nextCursorIndex}/38 (Cycle #${res.cycleNumber})`,
+          );
+        } else {
+          console.log(
+            `Rotation Status: ran=${res.ran} reason=${res.reason ?? 'NONE'} | Cursor: ${res.nextCursorIndex}/38 (Cycle #${res.cycleNumber})`,
+          );
+        }
+        if (!res.ran || !res.ok) {
+          process.exitCode = 1;
+        }
+        return;
+      }
+
       if (sub === 'train') {
         const targetAgentId = positionalArgs[1];
         const topic = positionalArgs.slice(2).join(' ').trim();
@@ -1774,7 +1816,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       }
 
       throw new Error(
-        'Usage: node cli.mjs academy [train <agent_id> "<topic>" | list | approve <proposal_id> | reject <proposal_id> | rollback <proposal_id>]',
+        'Usage: node cli.mjs academy [schedule | run-next | train <agent_id> "<topic>" | list | approve <proposal_id> | reject <proposal_id> | rollback <proposal_id>]',
       );
     }
 
@@ -1804,7 +1846,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
           onCycleComplete: (cycle) => {
             if (!once) {
               console.log(
-                `[${cycle.ranAt}] Cycle #${cycle.cycleNumber}: edge=${cycle.edgeDrain?.processedCount ?? 0} telegram=${cycle.telegramPoll?.processed.length ?? 0} gmail=${cycle.gmailSync?.processed.length ?? 0} followups=${cycle.followupsDueCount} healedDeals=${cycle.selfHeal?.recoveredDeals.length ?? 0}`,
+                `[${cycle.ranAt}] Cycle #${cycle.cycleNumber}: edge=${cycle.edgeDrain?.processedCount ?? 0} telegram=${cycle.telegramPoll?.processed.length ?? 0} gmail=${cycle.gmailSync?.processed.length ?? 0} followups=${cycle.followupsDueCount} healedDeals=${cycle.selfHeal?.recoveredDeals.length ?? 0} academyTrained=${cycle.academyTrained}`,
               );
             }
           },
@@ -1813,7 +1855,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
           `=== CorpOS Agency Runner Summary (${res.stoppedReason}) ===`,
         );
         console.log(
-          `Cycles: ${res.cycles.length} | Edge: ${res.totalEdgeProcessed} | Telegram: ${res.totalTelegramProcessed} | Gmail Replies: ${res.totalGmailRepliesProcessed} | Follow-Ups Due: ${res.totalFollowupsAlerted} | Deals Healed: ${res.totalDealsRecovered} | Errors: ${res.errors.length}`,
+          `Cycles: ${res.cycles.length} | Edge: ${res.totalEdgeProcessed} | Telegram: ${res.totalTelegramProcessed} | Gmail Replies: ${res.totalGmailRepliesProcessed} | Follow-Ups Due: ${res.totalFollowupsAlerted} | Deals Healed: ${res.totalDealsRecovered} | Academy Trained: ${res.totalAcademyTrained} | Errors: ${res.errors.length}`,
         );
       } finally {
         process.removeListener('SIGINT', onSignal);

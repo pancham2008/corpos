@@ -492,7 +492,8 @@ export type AuditEventType =
   | 'ACADEMY_EVAL_REJECTED'
   | 'SOP_UPGRADED'
   | 'SOP_UPGRADE_REJECTED'
-  | 'SOP_ROLLED_BACK';
+  | 'SOP_ROLLED_BACK'
+  | 'ACADEMY_ROTATION_RAN';
 
 export interface AuditEntry {
   seq: number;
@@ -1634,6 +1635,69 @@ export interface AcademyProposalActionResult {
   replyMarkup?: TelegramInlineKeyboardMarkup;
   message: string;
 }
+
+// ============================================================================
+// v4.6.0 Part 4B: 38-Agent IST Round-Robin Daily Auto-Training Scheduler
+// ============================================================================
+
+export interface AcademyScheduleState {
+  cursorIndex: number;
+  cycleNumber: number;
+  lastSlotKey: string | null;
+  lastTrainedAgentId: string | null;
+  lastTrainedAt: string | null;
+  lastProposalId: string | null;
+  updatedAt: string;
+}
+
+export interface AcademyRosterEntry {
+  index: number;
+  agentId: string;
+  agentName: string;
+  department: DepartmentId;
+  title: string;
+  topic: string;
+}
+
+export interface IstSlotMatch {
+  dateIst: string;
+  slotLabel: string;
+  slotKey: string;
+  istTime: string;
+  minutesSinceSlot: number;
+}
+
+export interface AcademyScheduleStatus {
+  totalAgents: number;
+  cursorIndex: number;
+  cycleNumber: number;
+  nextAgentId: string;
+  nextAgentName: string;
+  nextTopic: string;
+  slotsIst: string[];
+  lastSlotKey: string | null;
+  lastTrainedAgentId: string | null;
+  lastTrainedAt: string | null;
+  lastProposalId: string | null;
+  monidConfigured: boolean;
+  pendingProposalsCount: number;
+}
+
+export interface AcademyRotationRunResult {
+  ran: boolean;
+  ok: boolean;
+  reason?: string;
+  slotKey: string | null;
+  trainedAgentId: string | null;
+  trainedAgentName: string | null;
+  topic: string | null;
+  previousCursorIndex: number;
+  nextCursorIndex: number;
+  cycleNumber: number;
+  cycleResult: AcademyTrainingCycleResult | null;
+  scheduleState: AcademyScheduleState;
+}
+
 
 
 

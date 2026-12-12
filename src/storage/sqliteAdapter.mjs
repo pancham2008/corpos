@@ -470,6 +470,17 @@ CREATE TABLE IF NOT EXISTS academy_quota (
   updated_at TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS academy_schedule_state (
+  id TEXT PRIMARY KEY CHECK (id = 'singleton'),
+  cursor_index INTEGER NOT NULL DEFAULT 0,
+  cycle_number INTEGER NOT NULL DEFAULT 1,
+  last_slot_key TEXT,
+  last_trained_agent_id TEXT,
+  last_trained_at TEXT,
+  last_proposal_id TEXT,
+  updated_at TEXT NOT NULL
+) STRICT;
+
 CREATE INDEX IF NOT EXISTS idx_policy_category ON policy_rules(action_category);
 CREATE INDEX IF NOT EXISTS idx_integrations_status ON integrations(status, category);
 CREATE INDEX IF NOT EXISTS idx_dlq_status ON dead_letter_queue(status, created_at);
@@ -2554,6 +2565,50 @@ export class SqliteStorageAdapter {
     return this.getAcademyQuotaUsage(dateKey);
   }
 
+  getAcademyScheduleState() {
+    const r = this.db
+      .prepare('SELECT * FROM academy_schedule_state WHERE id = ?')
+      .get('singleton');
+    if (!r) return null;
+    return {
+      cursorIndex: Number(r.cursor_index ?? 0),
+      cycleNumber: Number(r.cycle_number ?? 1),
+      lastSlotKey: r.last_slot_key ?? null,
+      lastTrainedAgentId: r.last_trained_agent_id ?? null,
+      lastTrainedAt: r.last_trained_at ?? null,
+      lastProposalId: r.last_proposal_id ?? null,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  async saveAcademyScheduleState(scheduleState) {
+    const updatedAt = scheduleState.updatedAt || new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO academy_schedule_state (
+          id, cursor_index, cycle_number, last_slot_key,
+          last_trained_agent_id, last_trained_at, last_proposal_id, updated_at
+        ) VALUES ('singleton', ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          cursor_index = excluded.cursor_index,
+          cycle_number = excluded.cycle_number,
+          last_slot_key = excluded.last_slot_key,
+          last_trained_agent_id = excluded.last_trained_agent_id,
+          last_trained_at = excluded.last_trained_at,
+          last_proposal_id = excluded.last_proposal_id,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        Math.max(0, Math.floor(Number(scheduleState.cursorIndex ?? 0))),
+        Math.max(1, Math.floor(Number(scheduleState.cycleNumber ?? 1))),
+        scheduleState.lastSlotKey ?? null,
+        scheduleState.lastTrainedAgentId ?? null,
+        scheduleState.lastTrainedAt ?? null,
+        scheduleState.lastProposalId ?? null,
+        updatedAt,
+      );
+  }
+
   /**
    * Reloads fresh audit_log rows directly from SQLite (used for tamper verification).
    */
@@ -2648,6 +2703,7 @@ export class SqliteStorageAdapter {
       DELETE FROM company_brain;
       DELETE FROM sop_upgrade_proposals;
       DELETE FROM academy_quota;
+      DELETE FROM academy_schedule_state;
       DELETE FROM audit_log;
       DELETE FROM agent_prompt_versions;
       DELETE FROM agents;

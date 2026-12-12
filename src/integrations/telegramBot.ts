@@ -41,6 +41,12 @@ import {
   runAcademyTrainingCycle,
 } from '../agency/trainingAcademy.ts';
 import {
+  buildAcademyRunNextKeyboard,
+  formatAcademyScheduleCard,
+  getAcademyScheduleStatus,
+  runNextAcademyRotation,
+} from '../agency/academySchedule.ts';
+import {
   collectAuthSystemHealth,
   formatAuthHealthReport,
   formatSelfHealingSummary,
@@ -527,6 +533,148 @@ export async function handleTelegramUpdate(
         dealId: existingCb.dealId,
         replyText: 'Already processed',
         sentToTelegram: false,
+        securityDenied: false,
+        updateId: update.update_id,
+      };
+    }
+
+    // Handle CorpOS Training Academy 1-Click Rotation Trigger (`academy_run_next`)
+    if (callbackData === 'academy_run_next') {
+      const hasMessageId = cb.message?.message_id !== undefined;
+
+      if (typeof orchestrator.storage.recordTelegramCallback === 'function') {
+        await orchestrator.storage.recordTelegramCallback({
+          callbackQueryId: cb.id,
+          dealId: 'academy-rotation',
+          action: 'academy_run_next',
+          status: 'IN_PROGRESS',
+          processedAt: nowIso(),
+        });
+      }
+
+      if (botToken) {
+        try {
+          await telegramApiCall(
+            botToken,
+            'answerCallbackQuery',
+            {
+              callback_query_id: cb.id,
+              text: 'Training next specialist in 38-agent rotation...',
+            },
+            fetchImpl,
+          );
+        } catch {
+          // Continue executing rotation even if immediate ack fails
+        }
+        if (hasMessageId) {
+          try {
+            await telegramApiCall(
+              botToken,
+              'editMessageReplyMarkup',
+              {
+                chat_id: ownerChatId,
+                message_id: cb.message!.message_id,
+                reply_markup: {
+                  inline_keyboard: [
+                    [{ text: '⏳ Training Next Agent (In Progress)', callback_data: 'noop' }],
+                  ],
+                },
+              },
+              fetchImpl,
+            );
+          } catch {
+            // Ignore edit errors
+          }
+        }
+      }
+
+      if (typeof orchestrator.reloadFromStorage === 'function') {
+        orchestrator.reloadFromStorage();
+      }
+
+      const rotRes = await runNextAcademyRotation(orchestrator, {
+        env: options.env,
+        fetchImpl,
+        skipAutoTelegramNotify: true,
+      });
+
+      const okOutcome = rotRes.ran && rotRes.ok;
+      const replyText =
+        rotRes.cycleResult?.summaryText ||
+        `Training Academy rotation skipped (${rotRes.reason ?? 'UNKNOWN'}).`;
+      const replyMarkup = okOutcome ? rotRes.cycleResult?.replyMarkup : undefined;
+
+      if (typeof orchestrator.storage.recordTelegramCallback === 'function') {
+        await orchestrator.storage.recordTelegramCallback({
+          callbackQueryId: cb.id,
+          dealId: rotRes.cycleResult?.proposal?.id ?? rotRes.trainedAgentId ?? 'academy-rotation',
+          action: 'academy_run_next',
+          status: okOutcome ? 'COMPLETED' : 'FAILED',
+          processedAt: nowIso(),
+        });
+      }
+
+      await orchestrator.appendAudit({
+        actorId: `owner:telegram:${ownerChatId}`,
+        eventType: 'TELEGRAM_CALLBACK',
+        targetId: rotRes.trainedAgentId ?? 'academy-rotation',
+        outcome: okOutcome ? 'ALLOW' : 'DENY',
+        details: `Vikrant processed academy_run_next callback -> ran=${rotRes.ran} ok=${rotRes.ok} agent=${rotRes.trainedAgentId ?? 'none'} cursor=${rotRes.nextCursorIndex}/38.`,
+      });
+
+      let sentToTelegram = false;
+      if (botToken) {
+        if (hasMessageId) {
+          try {
+            const finalBtn = okOutcome
+              ? `✅ Trained ${rotRes.trainedAgentName ?? rotRes.trainedAgentId}`
+              : '❌ Failed — Retry Train Next Agent';
+            await telegramApiCall(
+              botToken,
+              'editMessageReplyMarkup',
+              {
+                chat_id: ownerChatId,
+                message_id: cb.message!.message_id,
+                reply_markup: {
+                  inline_keyboard: [
+                    [
+                      {
+                        text: finalBtn,
+                        callback_data: okOutcome ? 'noop' : 'academy_run_next',
+                      },
+                    ],
+                  ],
+                },
+              },
+              fetchImpl,
+            );
+          } catch {
+            // Ignore markup edit failures
+          }
+        }
+        try {
+          const msgPayload: Record<string, unknown> = {
+            chat_id: ownerChatId,
+            text: replyText,
+            disable_web_page_preview: true,
+          };
+          if (replyMarkup) {
+            msgPayload.reply_markup = replyMarkup;
+          }
+          const sent = await telegramApiCall(botToken, 'sendMessage', msgPayload, fetchImpl);
+          sentToTelegram = sent.ok;
+        } catch {
+          sentToTelegram = false;
+        }
+      }
+
+      return {
+        accepted: okOutcome,
+        command: callbackData,
+        callbackData,
+        replyText,
+        replyMarkup,
+        sentToTelegram,
         securityDenied: false,
         updateId: update.update_id,
       };
@@ -1131,6 +1279,10 @@ export async function handleTelegramUpdate(
       env: options.env,
     });
     replyText = formatSelfHealingSummary(report);
+  } else if (cmd === '/academy') {
+    const status = getAcademyScheduleStatus(orchestrator, { env: options.env });
+    replyText = formatAcademyScheduleCard(status);
+    commandReplyMarkup = buildAcademyRunNextKeyboard();
   } else if (cmd === '/train') {
     const targetAgentId = parts[1] ?? '';
     const topic = parts.slice(2).join(' ').trim();
@@ -1157,7 +1309,7 @@ export async function handleTelegramUpdate(
     replyText = 'Emergency Kill Switch disengaged. Autonomous operations resumed.';
   } else {
     replyText =
-      'Supported commands: /status, /health, /heal, /stats, /deals, /sync, /brief <deal_id>, /train <agent_id> <topic>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
+      'Supported commands: /status, /health, /heal, /stats, /deals, /sync, /brief <deal_id>, /academy, /train <agent_id> <topic>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
   }
 
   await orchestrator.appendAudit({

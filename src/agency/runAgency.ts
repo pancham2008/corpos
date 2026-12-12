@@ -29,8 +29,13 @@ import {
   type TelegramCommandOutcome,
   type WatchTelegramLoopResult,
 } from '../integrations/telegramBot.ts';
-import type { GmailReplySyncReport } from '../core/types.ts';
+import type {
+  AcademyRotationRunResult,
+  GmailReplySyncReport,
+} from '../core/types.ts';
+import { runScheduledAcademyTrainingIfDue } from './academySchedule.ts';
 import { syncGmailReplies } from './gmailSync.ts';
+import type { AcademySourceOverrideInput } from './trainingAcademy.ts';
 
 export interface RunAgencyOptions {
   /** Execute a single unified cycle and exit cleanly (great for cron & hermetic tests). */
@@ -55,6 +60,8 @@ export interface RunAgencyOptions {
   fetchImpl?: typeof fetch;
   /** Optional clock override for deterministic tests. */
   now?: Date;
+  /** Optional hermetic Academy training sources override for tests. */
+  academySourcesOverride?: AcademySourceOverrideInput[];
   /** Optional per-cycle progress hook. */
   onCycleComplete?: (cycle: RunAgencyCycleResult) => void;
   /** Optional Telegram update hook. */
@@ -72,6 +79,8 @@ export interface RunAgencyCycleResult {
   followupsDueCount: number;
   followupsTelegramSent: number;
   selfHeal: SelfHealingReport | null;
+  academyTrained: 0 | 1;
+  academyResult: AcademyRotationRunResult | null;
   errors: string[];
 }
 
@@ -84,6 +93,7 @@ export interface RunAgencyLoopResult {
   totalGmailRepliesProcessed: number;
   totalFollowupsAlerted: number;
   totalDealsRecovered: number;
+  totalAcademyTrained: number;
   errors: string[];
 }
 
@@ -182,11 +192,13 @@ export async function runAgencyOnce(
     }
   }
 
-  // 3. Periodic Maintenance: Gmail Sync + Kabir Follow-Ups Due + Self-Healing Ops
+  // 3. Periodic Maintenance: Gmail Sync + Kabir Follow-Ups Due + Self-Healing Ops + Academy IST Auto-Training
   let gmailSync: GmailReplySyncReport | null = null;
   let followupsDueCount = 0;
   let followupsTelegramSent = 0;
   let selfHeal: SelfHealingReport | null = null;
+  let academyTrained: 0 | 1 = 0;
+  let academyResult: AcademyRotationRunResult | null = null;
 
   if (!options.signal?.aborted && runMaintenance) {
     if (!haltedByKillSwitch && hasGmailAuthConfig(env) && !offlineBlocked) {
@@ -234,6 +246,20 @@ export async function runAgencyOnce(
         `Self-healing error: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+
+    try {
+      academyResult = await runScheduledAcademyTrainingIfDue(orchestrator, {
+        env,
+        fetchImpl,
+        now: nowDate,
+        sourcesOverride: options.academySourcesOverride,
+      });
+      academyTrained = academyResult.ran ? 1 : 0;
+    } catch (err) {
+      errors.push(
+        `Academy scheduled training error: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   const result: RunAgencyCycleResult = {
@@ -247,6 +273,8 @@ export async function runAgencyOnce(
     followupsDueCount,
     followupsTelegramSent,
     selfHeal,
+    academyTrained,
+    academyResult,
     errors,
   };
   options.onCycleComplete?.(result);
@@ -336,6 +364,7 @@ export async function runAgencyLoop(
       (sum, c) => sum + (c.selfHeal?.recoveredDeals.length ?? 0),
       0,
     ),
+    totalAcademyTrained: cycles.reduce((sum, c) => sum + c.academyTrained, 0),
     errors: allErrors,
   };
 }

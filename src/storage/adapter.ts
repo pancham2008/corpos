@@ -10,6 +10,7 @@ import { createDefaultRegistry } from '../core/registry.ts';
 import { createAuditEntry, createDefaultMcpTools } from '../core/security.ts';
 import { nowIso } from '../core/crypto.ts';
 import type {
+  AcademyScheduleState,
   AgencyDeal,
   Agent,
   AgentMessage,
@@ -843,6 +844,8 @@ export interface StorageAdapter {
   listSopUpgradeProposals(targetAgentId?: string): SopUpgradeProposal[];
   getAcademyQuotaUsage(dateKey: string): number;
   incrementAcademyQuotaUsage(dateKey: string, amount?: number): Promise<number>;
+  getAcademyScheduleState(): AcademyScheduleState | null;
+  saveAcademyScheduleState(scheduleState: AcademyScheduleState): Promise<void>;
   appendAudit(entry: AuditEntry): Promise<void>;
   reset(): Promise<PersistedCorpState>;
 }
@@ -852,6 +855,7 @@ export class InMemoryStorageAdapter implements StorageAdapter {
   private telegramCallbacks = new Map<string, TelegramCallbackRecord>();
   private telegramState = new Map<string, string>();
   private academyQuota = new Map<string, number>();
+  private academyScheduleState: AcademyScheduleState | null = null;
 
   async init(): Promise<PersistedCorpState> {
     if (!this.state) {
@@ -1083,6 +1087,14 @@ export class InMemoryStorageAdapter implements StorageAdapter {
     return next;
   }
 
+  getAcademyScheduleState(): AcademyScheduleState | null {
+    return this.academyScheduleState ? { ...this.academyScheduleState } : null;
+  }
+
+  async saveAcademyScheduleState(scheduleState: AcademyScheduleState): Promise<void> {
+    this.academyScheduleState = { ...scheduleState };
+  }
+
   async appendAudit(entry: AuditEntry): Promise<void> {
     this.getState().auditLog.push(entry);
   }
@@ -1091,6 +1103,7 @@ export class InMemoryStorageAdapter implements StorageAdapter {
     this.telegramCallbacks.clear();
     this.telegramState.clear();
     this.academyQuota.clear();
+    this.academyScheduleState = null;
     this.state = await createBootstrapState();
     return this.getState();
   }

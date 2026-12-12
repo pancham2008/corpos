@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.6.0 Automated Security & Architecture Test Suite (119 Tests)
+ * CorpOS v4.6.0 Automated Security & Architecture Test Suite (123 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -40,6 +40,8 @@ for (const envKey of [
   'CORPOS_WHATSAPP_PHONE_ID',
   'CORPOS_GOOGLE_PLACES_KEY',
   'CORPOS_MONID_KEY',
+  'CORPOS_ACADEMY_SLOTS_IST',
+  'CORPOS_ACADEMY_AUTO',
   'CORPOS_OFFLINE_ONLY',
 ]) {
   delete process.env[envKey];
@@ -178,6 +180,18 @@ import {
   rollbackSopUpgrade,
   runAcademyTrainingCycle,
 } from '../src/agency/trainingAcademy.ts';
+import {
+  ACADEMY_CURRICULUM,
+  ACADEMY_TRAINER_IDS,
+  buildAcademyRunNextKeyboard,
+  formatAcademyScheduleCard,
+  getAcademyRotationRoster,
+  getAcademyScheduleStatus,
+  getIstDateAndSlot,
+  parseAcademySlotsIst,
+  runNextAcademyRotation,
+  runScheduledAcademyTrainingIfDue,
+} from '../src/agency/academySchedule.ts';
 import {
   buildVirtualOfficePresences,
   computeAgentDeskMetrics,
@@ -11692,3 +11706,469 @@ test('119. CLI `academy train/list/approve/rollback/reject` and Telegram `/train
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// CorpOS v4.6.0 Part 4B — 38-Agent IST Round-Robin Daily Auto-Training Scheduler (Tests 120–123)
+// ============================================================================
+
+test('120. getAcademyRotationRoster() returns all 38 working specialists (excluding 3 Academy trainers) with 38 unique role-specific topics and accurate IST slot math', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  await storage.init();
+
+  try {
+    const agents = storage.getState().agents;
+    assert.equal(agents.length, 41);
+
+    const roster = getAcademyRotationRoster(agents);
+    assert.equal(roster.length, 38, 'Rotation roster must contain all 38 core working specialists');
+
+    for (const trainerId of ACADEMY_TRAINER_IDS) {
+      assert.equal(
+        roster.some((r) => r.agentId === trainerId),
+        false,
+        `Academy trainer ${trainerId} must be excluded from self-training rotation`,
+      );
+    }
+
+    // All 38 agent IDs must be mapped in ACADEMY_CURRICULUM with 38 unique, non-empty topics
+    const uniqueAgentIds = new Set(roster.map((r) => r.agentId));
+    const uniqueTopics = new Set(roster.map((r) => r.topic.trim().toLowerCase()));
+    assert.equal(uniqueAgentIds.size, 38);
+    assert.equal(uniqueTopics.size, 38, 'All 38 specialists must have unique role-specific topics');
+    for (const entry of roster) {
+      assert.ok(entry.topic.trim().length >= 20, `Topic too short for ${entry.agentId}: ${entry.topic}`);
+      assert.ok(ACADEMY_CURRICULUM[entry.agentId], `Explicit curriculum entry required for ${entry.agentId}`);
+    }
+
+    // IST slot parsing & UTC->IST conversion checks
+    assert.deepEqual(parseAcademySlotsIst({}), ['09:00', '21:00']);
+    assert.deepEqual(
+      parseAcademySlotsIst({ CORPOS_ACADEMY_SLOTS_IST: '21:30, 08:15, invalid, 08:15' }),
+      ['08:15', '21:30'],
+    );
+
+    const slotMorning = getIstDateAndSlot(new Date('2026-12-12T03:35:00.000Z')); // 09:05 IST
+    assert.ok(slotMorning);
+    assert.equal(slotMorning.dateIst, '2026-12-12');
+    assert.equal(slotMorning.slotLabel, '09:00');
+    assert.equal(slotMorning.slotKey, '2026-12-12@09:00');
+
+    const slotEvening = getIstDateAndSlot(new Date('2026-12-12T15:35:00.000Z')); // 21:05 IST
+    assert.ok(slotEvening);
+    assert.equal(slotEvening.dateIst, '2026-12-12');
+    assert.equal(slotEvening.slotLabel, '21:00');
+    assert.equal(slotEvening.slotKey, '2026-12-12@21:00');
+
+    const slotOutside = getIstDateAndSlot(new Date('2026-12-12T06:00:00.000Z')); // 11:30 IST
+    assert.equal(slotOutside, null);
+  } finally {
+    storage.close();
+  }
+});
+
+test('121. IST Slot Scheduler triggers at 09:05 IST & 21:05 IST, blocks duplicate runs in same slot across SQLite restart, wraps cursor 37 -> 0 (cycle 1 -> 2), respects Kill Switch, and NEVER auto-applies SOPs', async () => {
+  const { dir, dbPath } = makeTempDbPath('t121-academy-schedule');
+  let storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  const cleanSources = [
+    {
+      sourceType: 'youtube',
+      title: '2026 Agency Craft Playbook',
+      sourceUrl: 'https://www.youtube.com/watch?v=sched_clean_1',
+      content:
+        'Verify every client deliverable against a concrete acceptance checklist before requesting owner sign-off. Document measurable response SLAs and fallback steps for every recurring workflow.',
+    },
+  ];
+
+  try {
+    let orch = createOfflineOrchestrator(storage);
+    const roster = getAcademyRotationRoster(orch.getState().agents);
+
+    // 1. At 03:35 UTC (09:05 IST) -> triggers Agent #0, advances cursor 0 -> 1, sets last_slot_key
+    const morningRun = await runScheduledAcademyTrainingIfDue(orch, {
+      now: new Date('2026-12-12T03:35:00.000Z'),
+      sourcesOverride: cleanSources,
+      skipAutoTelegramNotify: true,
+    });
+    assert.equal(morningRun.ran, true);
+    assert.equal(morningRun.ok, true);
+    assert.equal(morningRun.trainedAgentId, roster[0].agentId);
+    assert.equal(morningRun.previousCursorIndex, 0);
+    assert.equal(morningRun.nextCursorIndex, 1);
+    assert.equal(morningRun.cycleNumber, 1);
+    assert.equal(morningRun.slotKey, '2026-12-12@09:00');
+    assert.equal(morningRun.cycleResult?.proposal?.status, 'PENDING_OWNER', 'Must NEVER auto-apply without Owner 1-Click');
+
+    // Verify Agent #0 SOP was NOT auto-mutated
+    const agent0 = orch.getState().agents.find((a) => a.id === roster[0].agentId);
+    assert.equal(agent0?.sopContract?.version, 'v1.0.0');
+
+    // Reopen SQLite from disk to verify persistence across restarts
+    storage.close();
+    storage = new SqliteStorageAdapter(dbPath);
+    await storage.init();
+    orch = createOfflineOrchestrator(storage);
+
+    // 2. Re-running at 03:40 UTC (09:10 IST) -> returns SLOT_ALREADY_EXECUTED (zero duplicate runs)
+    const dupMorning = await runScheduledAcademyTrainingIfDue(orch, {
+      now: new Date('2026-12-12T03:40:00.000Z'),
+      sourcesOverride: cleanSources,
+      skipAutoTelegramNotify: true,
+    });
+    assert.equal(dupMorning.ran, false);
+    assert.equal(dupMorning.reason, 'SLOT_ALREADY_EXECUTED');
+    assert.equal(dupMorning.nextCursorIndex, 1);
+
+    // 3. Outside IST window (11:30 IST = 06:00 UTC) -> NOT_DUE
+    const notDue = await runScheduledAcademyTrainingIfDue(orch, {
+      now: new Date('2026-12-12T06:00:00.000Z'),
+      sourcesOverride: cleanSources,
+      skipAutoTelegramNotify: true,
+    });
+    assert.equal(notDue.ran, false);
+    assert.equal(notDue.reason, 'NOT_DUE');
+
+    // 4. At 15:35 UTC (21:05 IST) -> triggers Agent #1, advances cursor 1 -> 2
+    const eveningRun = await runScheduledAcademyTrainingIfDue(orch, {
+      now: new Date('2026-12-12T15:35:00.000Z'),
+      sourcesOverride: cleanSources,
+      skipAutoTelegramNotify: true,
+    });
+    assert.equal(eveningRun.ran, true);
+    assert.equal(eveningRun.ok, true);
+    assert.equal(eveningRun.trainedAgentId, roster[1].agentId);
+    assert.equal(eveningRun.previousCursorIndex, 1);
+    assert.equal(eveningRun.nextCursorIndex, 2);
+    assert.equal(eveningRun.slotKey, '2026-12-12@21:00');
+
+    // 5. Cursor wrap test: set cursor to 37 -> next run trains Agent #37, wraps 37 -> 0, increments cycle 1 -> 2
+    await storage.saveAcademyScheduleState({
+      cursorIndex: 37,
+      cycleNumber: 1,
+      lastSlotKey: '2026-12-12@21:00',
+      lastTrainedAgentId: roster[36].agentId,
+      lastTrainedAt: '2026-12-12T15:35:00.000Z',
+      lastProposalId: null,
+      updatedAt: '2026-12-12T15:35:00.000Z',
+    });
+    const wrapRun = await runScheduledAcademyTrainingIfDue(orch, {
+      now: new Date('2026-12-13T03:35:00.000Z'), // Next day 09:05 IST
+      sourcesOverride: cleanSources,
+      skipAutoTelegramNotify: true,
+    });
+    assert.equal(wrapRun.ran, true);
+    assert.equal(wrapRun.trainedAgentId, roster[37].agentId);
+    assert.equal(wrapRun.previousCursorIndex, 37);
+    assert.equal(wrapRun.nextCursorIndex, 0);
+    assert.equal(wrapRun.cycleNumber, 2);
+
+    // 6. Unconfigured CORPOS_MONID_KEY without sourcesOverride skips cleanly
+    const noMonid = await runScheduledAcademyTrainingIfDue(orch, {
+      env: {},
+      now: new Date('2026-12-13T15:35:00.000Z'),
+    });
+    assert.equal(noMonid.ran, false);
+    assert.equal(noMonid.reason, 'MONID_UNCONFIGURED');
+
+    // 7. CORPOS_ACADEMY_AUTO=0 disables scheduled training cleanly
+    const autoOff = await runScheduledAcademyTrainingIfDue(orch, {
+      env: { CORPOS_ACADEMY_AUTO: '0', CORPOS_MONID_KEY: 'test-key' },
+      now: new Date('2026-12-13T15:35:00.000Z'),
+      sourcesOverride: cleanSources,
+    });
+    assert.equal(autoOff.ran, false);
+    assert.equal(autoOff.reason, 'AUTO_TRAINING_DISABLED');
+
+    // 8. Emergency Kill Switch hard-blocks scheduled and manual rotation runs
+    await orch.triggerKillSwitch('Test Kill Switch for Academy Scheduler');
+    const haltedSched = await runScheduledAcademyTrainingIfDue(orch, {
+      now: new Date('2026-12-13T15:35:00.000Z'),
+      sourcesOverride: cleanSources,
+    });
+    assert.equal(haltedSched.ran, false);
+    assert.equal(haltedSched.reason, 'EMERGENCY_KILL_SWITCH');
+
+    const haltedManual = await runNextAcademyRotation(orch, {
+      sourcesOverride: cleanSources,
+    });
+    assert.equal(haltedManual.ran, false);
+    assert.equal(haltedManual.reason, 'EMERGENCY_KILL_SWITCH');
+
+    // Verify SHA-256 audit log contains ACADEMY_ROTATION_RAN and stays valid
+    const auditLog = storage.readAuditLogFromDisk();
+    assert.ok(auditLog.some((e) => e.eventType === 'ACADEMY_ROTATION_RAN'));
+    assert.equal((await verifyAuditChain(auditLog)).valid, true);
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('122. runAgencyOnce() triggers scheduled 38-agent training when due at 21:05 IST (academyTrained=1) and skips duplicate replay in same slot (academyTrained=0)', async () => {
+  const storage = new SqliteStorageAdapter(':memory:');
+  await storage.init();
+
+  try {
+    const orch = createOfflineOrchestrator(storage);
+    const meetings = new BlackboardMeetingEngine(orch);
+    const tgMessages = [];
+
+    const mockFetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('/youtube/search')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                videoId: 'yt_sched_122',
+                title: '2026 Operations Playbook',
+                channel: 'Agency Craft',
+                snippet: 'Structured SOP discipline.',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (u.includes('/youtube/transcript')) {
+        return new Response(
+          JSON.stringify({
+            title: '2026 Operations Playbook',
+            transcript:
+              'Track every active client onboarding deliverable with a 24-hour SLA checkpoint. Validate every outbound handoff against an explicit owner approval checklist before shipping.',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (u.includes('/reddit/search')) {
+        return new Response(JSON.stringify({ posts: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.includes('api.telegram.org') && u.includes('/getUpdates')) {
+        return new Response(JSON.stringify({ ok: true, result: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.includes('api.telegram.org') && u.includes('/sendMessage')) {
+        tgMessages.push(JSON.parse(String(init?.body || '{}')));
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 505 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    const env = {
+      CORPOS_MONID_KEY: 'hermetic-run-agency-monid-key',
+      CORPOS_TELEGRAM_BOT_TOKEN: '123456:agency-bot',
+      CORPOS_TELEGRAM_CHAT_ID: '777001',
+    };
+
+    // 15:35 UTC = 21:05 IST -> due!
+    const cycle1 = await runAgencyOnce(orch, meetings, {
+      once: true,
+      env,
+      fetchImpl: mockFetch,
+      now: new Date('2026-12-12T15:35:00.000Z'),
+    });
+    assert.equal(cycle1.academyTrained, 1);
+    assert.equal(cycle1.academyResult?.ran, true);
+    assert.equal(cycle1.academyResult?.slotKey, '2026-12-12@21:00');
+    assert.equal(cycle1.academyResult?.nextCursorIndex, 1);
+    assert.equal(cycle1.academyResult?.cycleResult?.proposal?.status, 'PENDING_OWNER');
+    assert.ok(
+      tgMessages.some((m) => String(m.text || '').includes('CorpOS Training Academy — SOP Upgrade Ready')),
+      'Scheduled run must dispatch 1-Click Approval Card to Owner Telegram',
+    );
+
+    // 15:40 UTC = 21:10 IST -> same slot, must NOT double-train!
+    const cycle2 = await runAgencyOnce(orch, meetings, {
+      once: true,
+      env,
+      fetchImpl: mockFetch,
+      now: new Date('2026-12-12T15:40:00.000Z'),
+    });
+    assert.equal(cycle2.academyTrained, 0);
+    assert.equal(cycle2.academyResult?.reason, 'SLOT_ALREADY_EXECUTED');
+  } finally {
+    storage.close();
+  }
+});
+
+test('123. CLI `academy schedule` & `academy run-next`, plus Telegram `/academy` and `academy_run_next` 1-Click callback execute hermetically end-to-end with zero secret leakage in SQLite', async () => {
+  const { dir, dbPath } = makeTempDbPath('t123-academy-cli-tg-sched');
+  const tgCalls = [];
+  const secretMonidKey = 'monid_secret_never_persist_123';
+
+  const mockFetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('/youtube/search')) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              videoId: 'yt_rot_123',
+              title: '2026 Boutique Execution Standards',
+              channel: 'Systems Guild',
+              snippet: 'High-signal SOP practices.',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (u.includes('/youtube/transcript')) {
+      return new Response(
+        JSON.stringify({
+          title: '2026 Boutique Execution Standards',
+          transcript:
+            'Attach a verified checklist summary to every client milestone update before handoff. Keep executive status notes under five concise bullet points with concrete metrics.',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (u.includes('/reddit/search')) {
+      return new Response(JSON.stringify({ posts: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('api.telegram.org')) {
+      const method = u.split('/').pop();
+      tgCalls.push({ method, body: JSON.parse(String(init?.body || '{}')) });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 808 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  const env = {
+    CORPOS_DB_PATH: dbPath,
+    CORPOS_MONID_KEY: secretMonidKey,
+    CORPOS_TELEGRAM_BOT_TOKEN: '123456:sched-tg-bot',
+    CORPOS_TELEGRAM_CHAT_ID: '888009',
+  };
+
+  try {
+    // 1. CLI `academy schedule` and `academy run-next`
+    const captured = [];
+    const origLog = console.log;
+    console.log = (...args) => captured.push(args.join(' '));
+    try {
+      await runCli(['academy', 'schedule'], { dbPath, env, fetchImpl: mockFetch });
+      const schedOut = captured.join('\n');
+      assert.match(schedOut, /Cycle #1 \| Progress: 0\/38/);
+      assert.match(schedOut, /09:00, 21:00 IST/);
+      assert.match(schedOut, /Monid API: CONFIGURED/);
+
+      captured.length = 0;
+      await runCli(['academy', 'run-next'], { dbPath, env, fetchImpl: mockFetch });
+      const runOut = captured.join('\n');
+      assert.match(runOut, /CorpOS Training Academy — SOP Upgrade Ready/);
+      assert.match(runOut, /Eval Score: \d+\/100/);
+      assert.match(runOut, /Telegram Sent: true/);
+      assert.match(runOut, /Next Cursor: 1\/38 \(Cycle #1\)/);
+    } finally {
+      console.log = origLog;
+    }
+
+    // 2. Telegram `/academy` status card + 1-Click `[🎓 Train Next Agent Now]` (`academy_run_next`)
+    const storage = new SqliteStorageAdapter(dbPath);
+    try {
+      await storage.init();
+      const orch = createOfflineOrchestrator(storage);
+      const meetings = new BlackboardMeetingEngine(orch);
+
+      const tgStatus = await handleTelegramUpdate(
+        orch,
+        meetings,
+        {
+          update_id: 9201,
+          message: {
+            message_id: 81,
+            text: '/academy',
+            chat: { id: '888009' },
+          },
+        },
+        { env, fetchImpl: mockFetch },
+      );
+      assert.equal(tgStatus.accepted, true);
+      assert.match(tgStatus.replyText, /Cycle #1 \| Progress: 1\/38/);
+      assert.match(tgStatus.replyText, /Pending Approvals: 1/);
+      const schedButtons = tgStatus.replyMarkup?.inline_keyboard?.flat() || [];
+      assert.ok(
+        schedButtons.some((b) => b.callback_data === 'academy_run_next'),
+        '/academy card must attach 1-Click academy_run_next button',
+      );
+
+      // Click [🎓 Train Next Agent Now]
+      tgCalls.length = 0;
+      const tgRunNext = await handleTelegramUpdate(
+        orch,
+        meetings,
+        {
+          update_id: 9202,
+          callback_query: {
+            id: 'cbq-academy-run-next-1',
+            from: { id: '888009' },
+            message: { message_id: 82, chat: { id: '888009' } },
+            data: 'academy_run_next',
+          },
+        },
+        { env, fetchImpl: mockFetch },
+      );
+      assert.equal(tgRunNext.accepted, true);
+      assert.match(tgRunNext.replyText, /CorpOS Training Academy — SOP Upgrade Ready/);
+      assert.ok(tgCalls.some((c) => c.method === 'answerCallbackQuery'));
+      assert.ok(tgCalls.some((c) => c.method === 'editMessageReplyMarkup'));
+      const approvalButtons = tgRunNext.replyMarkup?.inline_keyboard?.flat() || [];
+      assert.ok(approvalButtons.some((b) => b.callback_data.startsWith('academy_approve:')));
+
+      // Duplicate callback_query must be rejected idempotently
+      const dupCb = await handleTelegramUpdate(
+        orch,
+        meetings,
+        {
+          update_id: 9203,
+          callback_query: {
+            id: 'cbq-academy-run-next-1',
+            from: { id: '888009' },
+            message: { message_id: 82, chat: { id: '888009' } },
+            data: 'academy_run_next',
+          },
+        },
+        { env, fetchImpl: mockFetch },
+      );
+      assert.equal(dupCb.accepted, false);
+      assert.equal(dupCb.replyText, 'Already processed');
+
+      // Cursor is now at 2/38 and secretMonidKey is NEVER persisted in SQLite bytes
+      const postStatus = getAcademyScheduleStatus(orch, { env });
+      assert.equal(postStatus.cursorIndex, 2);
+      assert.equal(postStatus.pendingProposalsCount, 2);
+    } finally {
+      storage.close();
+    }
+
+    const dbBytes = fs.readFileSync(dbPath, 'utf8');
+    assert.equal(
+      dbBytes.includes(secretMonidKey),
+      false,
+      'CORPOS_MONID_KEY must NEVER be persisted in SQLite',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
