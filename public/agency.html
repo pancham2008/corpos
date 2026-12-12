@@ -1,98 +1,108 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-design-dna="JANEB_CLEAN_3D">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>CorpOS Digital Studio — Local Impulse-Buy Websites &amp; Tamper-Proof QR Web-Apps</title>
-  <meta name="description" content="Agency-grade business websites and tamper-proof QR micro-web-apps starting at ₹499 setup + ₹299/mo (just ₹10/day). See your live preview first, pay only if you love it." />
-  <meta property="og:title" content="CorpOS Digital Studio — Local Impulse-Buy Rate Card" />
-  <meta property="og:description" content="100% AI-Powered 41-Agent Digital Studio. Websites from ₹499 setup + ₹299/mo Care, 6 tamper-proof QR micro-web-apps, printable Counter QR Standee included." />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CorpOS Digital Studio — Websites &amp; QR Micro-Apps | Starting Just &#8377;499 Setup + &#8377;299/mo</title>
+  <meta name="description" content="Agency-grade websites and tamper-proof QR micro-apps for Indian local businesses — starting just ₹499 setup + ₹299/mo. 100% AI-powered 41-Agent Digital Studio with live preview before payment." />
+  <meta property="og:title" content="CorpOS Digital Studio — Websites & QR Apps that bring clients" />
+  <meta property="og:description" content="Starting just ₹499 setup + ₹299/mo. All 13 local services, tamper-proof QR micro-apps, live preview first, zero upfront risk." />
   <meta property="og:type" content="website" />
-  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Urbanist:wght@300;400;500;600;700&display=swap" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
-    "@type": "ProfessionalService",
+    "@type": "LocalBusiness",
     "name": "CorpOS Digital Studio",
-    "description": "100% AI-Powered 41-Agent Digital Studio delivering boutique business websites and tamper-proof QR micro-web-apps with live preview first.",
-    "url": "https://pancham2008.github.io/corpos/agency.html",
-    "areaServed": "India",
-    "priceRange": "₹149 - ₹2,499"
+    "description": "100% AI-Powered 41-Agent Digital Studio building agency-grade local business websites and tamper-proof QR web-apps starting at ₹499 setup + ₹299/mo.",
+    "priceRange": "₹149 – ₹2,499",
+    "email": "hello@corpos.studio",
+    "areaServed": "Pune, Maharashtra, India",
+    "url": "https://pancham2008.github.io/corpos/agency.html"
   }
   </script>
   <style>
     :root {
-      --bg: #F6F7F9;
+      --bg: #FFFFFF;
       --surface: #FFFFFF;
-      --surface-subtle: #EFF2F6;
-      --ink: #0F172A;
-      --muted: #475569;
-      --border: #DCE2EA;
+      --surface-soft: #F8FAFC;
+      --surface-dark: #0B0D10;
+      --ink: #0B0D10;
+      --muted: #4B5563;
+      --border: #E5E7EB;
       --primary: #0F766E;
-      --primary-hover: #0B5E58;
-      --primary-tint: #ECFDF5;
+      --primary-dark: #115E59;
+      --mint: #10B981;
+      --mint-glow: rgba(16, 185, 129, 0.18);
+      --mint-tint: #ECFDF5;
       --danger: #B91C1C;
-      --font-heading: "Fraunces", Georgia, serif;
+      --dna-bg: #FFFFFF;
+      --dna-surface: #F8FAFC;
+      --dna-ink: #0B0D10;
+      --dna-muted: #4B5563;
+      --dna-accent: #10B981;
+      --dna-accent-glow: rgba(16, 185, 129, 0.22);
+      --font-heading: "Fraunces", "Urbanist", Georgia, serif;
+      --font-display: "Urbanist", "Plus Jakarta Sans", sans-serif;
       --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-      --radius-lg: 18px;
-      --radius-md: 12px;
-      --radius-sm: 8px;
-      --ease: cubic-bezier(0.16, 1, 0.3, 1);
+      --radius-sm: 12px;
+      --radius-md: 18px;
+      --radius-lg: 26px;
+      --radius-pill: 999px;
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html { scroll-behavior: smooth; }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; overflow-x: clip; }
     body {
       font-family: var(--font-body);
       background: var(--bg);
       color: var(--ink);
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
+      overflow-x: clip;
+      padding-bottom: 92px;
     }
 
-    a { color: var(--primary); }
-    button, input, select { font-family: inherit; }
+    a { color: inherit; }
+    button, input, select { font: inherit; }
+    .container { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
 
-    :focus-visible {
-      outline: 2px solid var(--primary);
-      outline-offset: 2px;
-    }
-
-    .container {
-      width: 100%;
-      max-width: 1180px;
-      margin: 0 auto;
-      padding: 0 24px;
-    }
-
-    /* Top Bar — Strict 3-Zone Contract */
+    /* Top Navigation — Strict 3-Zone Editorial Bar */
     .topbar {
       position: sticky;
       top: 0;
       z-index: 40;
-      background: rgba(246, 247, 249, 0.94);
-      backdrop-filter: blur(10px);
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--border);
     }
     .topbar-inner {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 32px;
-      min-height: 64px;
+      gap: 20px;
+      min-height: 68px;
     }
     .brand-wordmark {
-      font-family: var(--font-heading);
-      font-size: 20px;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-display);
+      font-size: 19px;
       font-weight: 700;
       letter-spacing: -0.02em;
-      color: var(--ink);
       text-decoration: none;
+      color: var(--ink);
       white-space: nowrap;
-      flex-shrink: 0;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--mint);
+      box-shadow: 0 0 0 4px var(--mint-glow);
     }
     .nav-links {
       display: flex;
@@ -100,38 +110,25 @@
       gap: 28px;
     }
     .nav-links a {
-      color: var(--muted);
       text-decoration: none;
       font-size: 14.5px;
-      font-weight: 600;
+      font-weight: 500;
+      color: var(--muted);
+      transition: color 150ms ease;
       white-space: nowrap;
-      flex-shrink: 0;
-      padding: 6px 0;
-      border-bottom: 1.5px solid transparent;
-      transition: color 160ms var(--ease), border-color 160ms var(--ease);
     }
-    .nav-links a:hover {
-      color: var(--ink);
-      border-bottom-color: var(--primary);
-    }
-    .topbar-actions {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      flex-shrink: 0;
-    }
+    .nav-links a:hover,
+    .nav-links a:focus-visible { color: var(--ink); }
+    .topbar-actions { display: flex; align-items: center; gap: 10px; }
     .nav-toggle {
       display: none;
       min-width: 44px;
       min-height: 44px;
-      align-items: center;
-      justify-content: center;
-      border-radius: var(--radius-sm);
       border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
       background: var(--surface);
       color: var(--ink);
       font-size: 18px;
-      font-weight: 700;
       cursor: pointer;
     }
 
@@ -141,208 +138,370 @@
       align-items: center;
       justify-content: center;
       gap: 8px;
-      min-height: 44px;
-      padding: 10px 20px;
-      border-radius: var(--radius-sm);
-      font-size: 14px;
+      min-height: 46px;
+      padding: 11px 22px;
+      border-radius: var(--radius-pill);
+      font-size: 14.5px;
       font-weight: 600;
       text-decoration: none;
-      white-space: nowrap;
-      flex-shrink: 0;
       cursor: pointer;
       border: 1px solid transparent;
-      transition: background-color 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease), transform 160ms var(--ease);
+      transition: transform 160ms ease, background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+      white-space: nowrap;
     }
     .btn:active { transform: translateY(1px); }
     .btn-primary {
-      background: var(--primary);
+      background: var(--ink);
       color: #FFFFFF;
     }
-    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-primary:hover { background: var(--primary); }
+    .btn-mint {
+      background: var(--mint);
+      color: #052E16;
+    }
+    .btn-mint:hover { background: #059669; color: #FFFFFF; }
     .btn-secondary {
-      background: var(--surface);
+      background: #FFFFFF;
       color: var(--ink);
       border-color: var(--border);
     }
     .btn-secondary:hover { border-color: var(--ink); }
     .btn-block { width: 100%; }
 
-    /* Hero */
+    /* Janeb-Inspired Hero + Pure CSS 3D Stage */
     .hero {
-      padding: 64px 0 48px;
+      position: relative;
+      padding: 64px 0 56px;
+      background:
+        radial-gradient(620px 380px at 84% 16%, rgba(16, 185, 129, 0.15), transparent 65%),
+        radial-gradient(420px 320px at 10% 85%, rgba(15, 118, 110, 0.06), transparent 65%),
+        #FFFFFF;
       border-bottom: 1px solid var(--border);
     }
     .hero-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.9fr);
-      gap: 40px;
-      align-items: start;
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.85fr);
+      gap: 44px;
+      align-items: center;
     }
     .kicker-line {
-      font-size: 13px;
-      font-weight: 600;
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
       color: var(--primary);
       margin-bottom: 14px;
     }
     .hero h1 {
-      font-family: var(--font-heading);
-      font-size: clamp(2.15rem, 3.8vw, 3.45rem);
-      line-height: 1.12;
-      letter-spacing: -0.025em;
-      text-wrap: balance;
+      font-family: var(--font-display);
+      font-size: clamp(38px, 5.4vw, 64px);
+      font-weight: 300;
+      line-height: 1.04;
+      letter-spacing: -0.03em;
+      color: var(--ink);
       margin-bottom: 18px;
+      max-width: 14ch;
+    }
+    .hero h1 strong {
+      font-weight: 700;
+      color: var(--ink);
+      position: relative;
+    }
+    .hero-price-headline {
+      font-family: var(--font-heading);
+      font-size: clamp(18px, 2.2vw, 22px);
+      font-weight: 600;
+      color: var(--primary);
+      margin-bottom: 14px;
     }
     .hero-lead {
-      font-size: 17px;
+      font-size: 16.5px;
       color: var(--muted);
-      max-width: 60ch;
+      max-width: 56ch;
       margin-bottom: 28px;
     }
-    .hero-lead strong { color: var(--ink); }
+    .hero-lead strong { color: var(--ink); font-weight: 600; }
     .hero-cta-row {
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
-      gap: 14px;
+      gap: 12px;
+      margin-bottom: 28px;
     }
     .hero-meta-strip {
-      margin-top: 24px;
       display: flex;
       flex-wrap: wrap;
       gap: 10px 18px;
-      font-size: 13px;
+      font-size: 13.5px;
       color: var(--muted);
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
     }
-    .hero-aside {
-      background: var(--surface);
+
+    /* Interactive 3D Glass Prism Stage (Zero WebGL, Pure CSS 3D + Auto-Lite) */
+    .hero-stage-card {
+      position: relative;
+      background: linear-gradient(180deg, #FFFFFF 0%, #F4FBF8 100%);
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);
       padding: 28px;
-      display: flex;
-      flex-direction: column;
+      display: grid;
       gap: 20px;
+      perspective: 1000px;
+      overflow: hidden;
+      box-shadow: 0 24px 48px -32px rgba(11, 13, 16, 0.18);
     }
-    .hero-aside h2 {
+    .hero-stage-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .hero-3d-viewport {
+      width: 108px;
+      height: 108px;
+      display: grid;
+      place-items: center;
+      perspective: 1000px;
+      transform-style: preserve-3d;
+      flex-shrink: 0;
+    }
+    .glass-cube {
+      position: relative;
+      width: 56px;
+      height: 56px;
+      transform-style: preserve-3d;
+      transform: rotateX(-22deg) rotateY(34deg);
+      animation: cubeOrbit 16s linear infinite;
+    }
+    .cube-face {
+      position: absolute;
+      inset: 0;
+      border-radius: 10px;
+      border: 1.5px solid rgba(16, 185, 129, 0.72);
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(255, 255, 255, 0.45));
+      backdrop-filter: blur(4px);
+    }
+    .cube-front  { transform: translateZ(28px); }
+    .cube-back   { transform: rotateY(180deg) translateZ(28px); }
+    .cube-right  { transform: rotateY(90deg) translateZ(28px); }
+    .cube-left   { transform: rotateY(-90deg) translateZ(28px); }
+    .cube-top    { transform: rotateX(90deg) translateZ(28px); }
+    .cube-bottom { transform: rotateX(-90deg) translateZ(28px); }
+    @keyframes cubeOrbit {
+      from { transform: rotateX(-22deg) rotateY(0deg); }
+      to   { transform: rotateX(-22deg) rotateY(360deg); }
+    }
+    .dna-auto-lite .glass-cube { animation: none !important; }
+
+    .hero-stage-card h2 {
       font-family: var(--font-heading);
-      font-size: 22px;
-      line-height: 1.25;
-      margin-bottom: 10px;
+      font-size: 21px;
+      line-height: 1.2;
+      margin-bottom: 6px;
     }
-    .hero-aside p {
-      font-size: 14.5px;
-      color: var(--muted);
-    }
+    .hero-stage-card p { font-size: 14px; color: var(--muted); }
     .aside-points {
       list-style: none;
       display: grid;
-      gap: 12px;
-      padding-top: 16px;
+      gap: 10px;
       border-top: 1px solid var(--border);
+      padding-top: 16px;
     }
     .aside-points li {
-      font-size: 14px;
-      color: var(--ink);
       display: flex;
       justify-content: space-between;
       gap: 12px;
+      font-size: 13.5px;
     }
     .aside-points span { color: var(--muted); }
-    .aside-points strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .aside-points strong { color: var(--ink); font-variant-numeric: tabular-nums; }
 
-    /* Sections */
+    /* Shared Section Rhythm */
     .section {
-      padding: 56px 0;
+      padding: 68px 0;
       border-bottom: 1px solid var(--border);
-      scroll-margin-top: 76px;
     }
-    #qr-apps { scroll-margin-top: 84px; }
     .section-head {
       display: flex;
       flex-wrap: wrap;
       align-items: flex-end;
       justify-content: space-between;
-      gap: 20px;
+      gap: 16px;
       margin-bottom: 28px;
     }
     .section-head h2 {
       font-family: var(--font-heading);
-      font-size: clamp(1.7rem, 2.8vw, 2.35rem);
-      line-height: 1.18;
+      font-size: clamp(26px, 3.2vw, 38px);
+      line-height: 1.15;
       letter-spacing: -0.02em;
-      text-wrap: balance;
+      color: var(--ink);
     }
     .section-sub {
       font-size: 15px;
       color: var(--muted);
-      max-width: 62ch;
+      max-width: 60ch;
       margin-top: 8px;
     }
 
-    /* Interactive 2-Tab Pricing Switch */
+    /* Gobo-Inspired Numbered Interactive Showcase Index (01 - 06) */
+    .demo-filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 24px;
+    }
+    .demo-filter-btn {
+      min-height: 44px;
+      padding: 8px 18px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border);
+      background: #FFFFFF;
+      color: var(--muted);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 150ms ease;
+    }
+    .demo-filter-btn[aria-pressed="true"],
+    .demo-filter-btn:hover {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: #FFFFFF;
+    }
+    .demo-index-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+      perspective: 1000px;
+    }
+    .demo-card {
+      position: relative;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+      transition: transform 200ms ease, border-color 180ms ease, box-shadow 200ms ease;
+      transform-style: preserve-3d;
+    }
+    .demo-card:hover {
+      border-color: var(--mint);
+      transform: translateY(-4px);
+      box-shadow: 0 20px 36px -26px rgba(16, 185, 129, 0.35);
+    }
+    .demo-card[hidden] { display: none; }
+    .demo-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .demo-num {
+      font-family: var(--font-display);
+      font-size: 28px;
+      font-weight: 700;
+      color: var(--mint);
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+    .demo-dna-label {
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .demo-card h3 {
+      font-family: var(--font-heading);
+      font-size: 20px;
+      line-height: 1.25;
+      margin-bottom: 6px;
+    }
+    .demo-card p { font-size: 14px; color: var(--muted); }
+    .demo-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 13.5px;
+    }
+    .demo-price { font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .demo-action-btn {
+      min-height: 44px;
+      padding: 6px 14px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--ink);
+      background: transparent;
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .demo-action-btn:hover { background: var(--ink); color: #FFFFFF; }
+
+    /* Interactive 2-Tab Pricing Switcher */
     .pricing-switch-wrap {
       display: flex;
       flex-direction: column;
       align-items: flex-start;
       gap: 10px;
-      margin-bottom: 32px;
+      margin-bottom: 30px;
     }
     .pricing-switch {
       display: inline-flex;
       flex-wrap: wrap;
-      gap: 6px;
-      padding: 6px;
-      background: var(--surface-subtle);
+      background: var(--surface-soft);
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-radius: var(--radius-pill);
+      padding: 4px;
+      gap: 4px;
     }
     .plan-tab {
       min-height: 44px;
-      padding: 10px 18px;
+      padding: 10px 20px;
+      border-radius: var(--radius-pill);
       border: none;
-      border-radius: 8px;
       background: transparent;
       color: var(--muted);
       font-size: 14px;
       font-weight: 600;
       cursor: pointer;
-      white-space: nowrap;
-      transition: background-color 160ms var(--ease), color 160ms var(--ease), box-shadow 160ms var(--ease);
+      transition: background-color 150ms ease, color 150ms ease;
     }
     .plan-tab[aria-selected="true"] {
-      background: var(--surface);
-      color: var(--ink);
-      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+      background: var(--ink);
+      color: #FFFFFF;
     }
-    .switch-caption {
-      font-size: 13.5px;
-      color: var(--muted);
-    }
-    .switch-caption strong { color: var(--primary); }
+    .switch-caption { font-size: 14px; color: var(--muted); }
+    .switch-caption strong { color: var(--ink); }
 
-    /* Group Headings */
     .group-header {
       display: flex;
       align-items: baseline;
       justify-content: space-between;
-      gap: 16px;
+      gap: 12px;
       margin: 34px 0 18px;
       padding-bottom: 10px;
       border-bottom: 1px solid var(--border);
     }
-    .group-header:first-of-type { margin-top: 8px; }
     .group-header h3 {
       font-family: var(--font-heading);
       font-size: 22px;
-      font-weight: 700;
+      font-weight: 600;
     }
     .group-count {
       font-size: 13px;
+      font-weight: 600;
       color: var(--muted);
       font-variant-numeric: tabular-nums;
-      white-space: nowrap;
     }
 
-    /* Asymmetric Rate Card Bento Grid */
+    /* 12-Column Asymmetric Bento Grid for All 13 Services */
     .rate-grid {
       display: grid;
       grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -358,106 +517,71 @@
       flex-direction: column;
       justify-content: space-between;
       gap: 16px;
-      transition: border-color 160ms var(--ease), transform 160ms var(--ease);
+      transition: border-color 160ms ease, transform 160ms ease;
     }
-    .service-card:hover {
-      border-color: #94A3B8;
-      transform: translateY(-2px);
-    }
+    .service-card:hover { border-color: var(--mint); transform: translateY(-2px); }
     .service-card--featured {
       grid-column: span 8;
-      border-color: var(--primary);
-      background: linear-gradient(135deg, #FFFFFF 0%, #F2FBF8 100%);
+      border: 1.5px solid var(--mint);
+      background: linear-gradient(135deg, #FFFFFF 0%, #F2FBF7 100%);
     }
-    .service-card--wide {
-      grid-column: span 6;
-    }
+    .service-card--wide { grid-column: span 6; }
     .card-kicker {
-      font-size: 12.5px;
-      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--primary);
       margin-bottom: 6px;
     }
-    .card-kicker strong { color: var(--primary); font-weight: 600; }
     .service-card h3 {
       font-family: var(--font-heading);
       font-size: 19px;
-      line-height: 1.28;
-      color: var(--ink);
+      line-height: 1.25;
       margin-bottom: 8px;
     }
-    .service-card--featured h3 { font-size: 22px; }
-    .card-desc {
-      font-size: 14px;
-      color: var(--muted);
-      line-height: 1.55;
-    }
+    .service-card--featured h3 { font-size: 23px; }
+    .card-desc { font-size: 14px; color: var(--muted); }
     .price-block {
-      padding-top: 14px;
       border-top: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
+      padding-top: 14px;
+      display: grid;
       gap: 4px;
     }
-    .market-ref {
-      font-size: 12.5px;
-      color: var(--muted);
-      font-variant-numeric: tabular-nums;
-    }
-    .market-ref del {
-      color: #64748B;
-      text-decoration-thickness: 1.5px;
-    }
+    .market-ref { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .market-ref del { color: #9CA3AF; }
     .active-price-row {
       display: flex;
       align-items: baseline;
       flex-wrap: wrap;
-      gap: 8px;
-      font-variant-numeric: tabular-nums;
+      gap: 6px;
     }
     .price-main {
-      font-family: var(--font-heading);
-      font-size: 26px;
+      font-family: var(--font-display);
+      font-size: 28px;
       font-weight: 700;
       color: var(--ink);
-      line-height: 1.15;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.1;
     }
     .price-care {
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 600;
       color: var(--primary);
-    }
-    .price-alt-note {
-      font-size: 12.5px;
-      color: var(--muted);
       font-variant-numeric: tabular-nums;
     }
-    .card-cta-row {
-      margin-top: 8px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .btn-card {
-      width: 100%;
-      min-height: 42px;
-      padding: 8px 14px;
-      font-size: 13.5px;
-    }
-
+    .price-alt-note { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .card-cta-row { margin-top: 12px; }
+    .btn-card { width: 100%; }
     .rate-footnote {
       margin-top: 22px;
       font-size: 13.5px;
       color: var(--muted);
-      line-height: 1.6;
     }
 
-    /* 2-Plan Delivery Comparison */
+    /* Two-Plan Comparison */
     .plans-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 24px;
-      align-items: stretch;
+      gap: 22px;
     }
     .plan-box {
       background: var(--surface);
@@ -470,110 +594,58 @@
       gap: 20px;
     }
     .plan-box--recommended {
-      border-color: var(--primary);
-      background: linear-gradient(180deg, #FFFFFF 0%, #F4FBF9 100%);
+      border-color: var(--mint);
+      background: linear-gradient(180deg, #FFFFFF 0%, #F2FBF7 100%);
     }
-    .plan-kicker {
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--primary);
-      margin-bottom: 6px;
-    }
-    .plan-box h3 {
-      font-family: var(--font-heading);
-      font-size: 23px;
-      margin-bottom: 8px;
-    }
-    .plan-price-line {
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--ink);
-      font-variant-numeric: tabular-nums;
-      margin-bottom: 14px;
-    }
-    .plan-list {
-      list-style: none;
-      display: grid;
-      gap: 10px;
-      font-size: 14.5px;
-      color: var(--muted);
-    }
-    .plan-list li {
-      padding-left: 18px;
-      position: relative;
-    }
-    .plan-list li::before {
-      content: "✓";
-      position: absolute;
-      left: 0;
-      color: var(--primary);
-      font-weight: 700;
-    }
+    .plan-kicker { font-size: 12.5px; font-weight: 700; color: var(--primary); margin-bottom: 6px; }
+    .plan-box h3 { font-family: var(--font-heading); font-size: 23px; margin-bottom: 8px; }
+    .plan-price-line { font-size: 15px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; margin-bottom: 14px; }
+    .plan-list { list-style: none; display: grid; gap: 10px; font-size: 14.5px; color: var(--muted); }
+    .plan-list li { padding-left: 20px; position: relative; }
+    .plan-list li::before { content: "✓"; position: absolute; left: 0; color: var(--mint); font-weight: 700; }
 
-    /* Studio Leadership & 3-Step Preview Journey */
+    /* Leadership & 3-Step Journey */
     .leader-box {
-      background: var(--surface);
+      background: var(--surface-soft);
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);
-      padding: 28px;
+      padding: 32px;
       display: grid;
       grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
       gap: 28px;
       align-items: center;
     }
-    .leader-box h3 {
-      font-family: var(--font-heading);
-      font-size: 24px;
-      margin-bottom: 10px;
-    }
-    .leader-box p {
-      font-size: 15px;
-      color: var(--muted);
-    }
-    .proof-rows {
-      display: grid;
-      gap: 12px;
-      border-left: 1px solid var(--border);
-      padding-left: 24px;
-    }
-    .proof-row {
-      display: flex;
-      justify-content: space-between;
-      gap: 14px;
-      font-size: 14px;
-    }
+    .leader-box h3 { font-family: var(--font-heading); font-size: 24px; margin-bottom: 10px; }
+    .leader-box p { font-size: 15px; color: var(--muted); }
+    .proof-rows { display: grid; gap: 12px; border-left: 1px solid var(--border); padding-left: 24px; }
+    .proof-row { display: flex; justify-content: space-between; gap: 14px; font-size: 14px; }
     .proof-row span { color: var(--muted); }
     .proof-row strong { color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
 
-    .journey-grid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 20px;
-    }
+    .journey-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
     .journey-card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
-      padding: 22px;
+      padding: 24px;
     }
-    .journey-num {
-      font-family: var(--font-heading);
-      font-size: 24px;
-      font-weight: 700;
-      color: var(--primary);
-      margin-bottom: 8px;
-    }
-    .journey-card h3 {
-      font-size: 17px;
-      font-weight: 700;
-      margin-bottom: 6px;
-    }
+    .journey-num { font-family: var(--font-display); font-size: 26px; font-weight: 700; color: var(--mint); margin-bottom: 8px; }
+    .journey-card h3 { font-size: 17px; font-weight: 700; margin-bottom: 6px; }
     .journey-card p { font-size: 14px; color: var(--muted); }
 
-    /* Interactive Quick-Inquiry Form */
+    /* Safe Contact Section — Janeb-Style Pill Form (Zero Personal Phone Exposed) */
+    .contact-hero-title {
+      font-family: var(--font-display);
+      font-size: clamp(32px, 4.4vw, 52px);
+      font-weight: 300;
+      letter-spacing: -0.03em;
+      line-height: 1.08;
+      margin-bottom: 10px;
+    }
+    .contact-hero-title strong { font-weight: 700; }
     .inquiry-layout {
       display: grid;
-      grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.85fr);
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.85fr);
       gap: 28px;
       align-items: start;
     }
@@ -581,19 +653,19 @@
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);
-      padding: 28px;
+      padding: 30px;
       min-width: 0;
     }
     .form-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 16px;
-      margin-bottom: 16px;
+      margin-bottom: 18px;
     }
     .field {
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 7px;
       font-size: 13.5px;
       font-weight: 600;
       color: var(--ink);
@@ -605,17 +677,19 @@
       width: 100%;
       max-width: 100%;
       min-width: 0;
-      min-height: 44px;
-      padding: 10px 14px;
-      border-radius: var(--radius-sm);
+      min-height: 48px;
+      padding: 11px 18px;
+      border-radius: var(--radius-pill);
       border: 1px solid var(--border);
-      background: #FFFFFF;
+      background: var(--surface-soft);
       color: var(--ink);
       font-size: 14.5px;
+      transition: border-color 150ms ease, background-color 150ms ease;
     }
     .field input:focus,
     .field select:focus {
-      border-color: var(--primary);
+      border-color: var(--mint);
+      background: #FFFFFF;
       outline: none;
     }
     .form-error {
@@ -625,43 +699,41 @@
       margin-bottom: 12px;
     }
     .inquiry-summary {
-      background: var(--surface);
+      background: var(--surface-soft);
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);
-      padding: 24px;
+      padding: 26px;
       display: grid;
       gap: 14px;
     }
-    .inquiry-summary h3 {
-      font-family: var(--font-heading);
-      font-size: 20px;
-    }
+    .inquiry-summary h3 { font-family: var(--font-heading); font-size: 20px; }
     .summary-price {
-      font-family: var(--font-heading);
-      font-size: 28px;
+      font-family: var(--font-display);
+      font-size: 30px;
       font-weight: 700;
       color: var(--primary);
       font-variant-numeric: tabular-nums;
     }
-    .summary-meta {
-      font-size: 13.5px;
-      color: var(--muted);
+    .summary-meta { font-size: 13.5px; color: var(--muted); }
+    .safe-contact-note {
+      font-size: 13px;
+      color: var(--primary-dark);
+      background: var(--mint-tint);
+      border: 1px solid #A7F3D0;
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
     }
     .inquiry-result {
       margin-top: 18px;
-      padding: 18px;
+      padding: 20px;
       border-radius: var(--radius-md);
       border: 1px solid #A7F3D0;
-      background: var(--primary-tint);
+      background: var(--mint-tint);
       display: grid;
       gap: 12px;
     }
     .inquiry-result[hidden] { display: none; }
-    .inquiry-result-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-    }
+    .inquiry-result-actions { display: flex; flex-wrap: wrap; gap: 10px; }
     .inquiry-preview-text {
       font-size: 13px;
       color: var(--ink);
@@ -682,7 +754,7 @@
     }
     .faq-trigger {
       width: 100%;
-      min-height: 52px;
+      min-height: 54px;
       padding: 14px 20px;
       background: transparent;
       border: none;
@@ -703,49 +775,149 @@
       line-height: 1.6;
     }
 
-    /* Footer */
-    footer {
-      padding: 32px 0 40px;
-      font-size: 13.5px;
-      color: var(--muted);
+    /* Dark Rounded Footer — Janeb + Gobo Hybrid */
+    .footer-shell {
+      padding: 40px 0 36px;
     }
-    .footer-inner {
+    .dark-footer {
+      position: relative;
+      background:
+        radial-gradient(360px 260px at 94% 12%, rgba(16, 185, 129, 0.30), transparent 68%),
+        radial-gradient(rgba(16, 185, 129, 0.22) 1px, transparent 1px),
+        var(--surface-dark);
+      background-size: auto, 22px 22px, auto;
+      color: #E5E7EB;
+      border-radius: 28px;
+      padding: 40px 36px 30px;
+      overflow: hidden;
+      display: grid;
+      gap: 28px;
+    }
+    .dark-footer-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 24px;
+    }
+    .dark-footer-brand {
+      font-family: var(--font-display);
+      font-size: 24px;
+      font-weight: 700;
+      color: #FFFFFF;
+      margin-bottom: 8px;
+    }
+    .dark-footer-sub {
+      font-size: 14px;
+      color: #9CA3AF;
+      max-width: 44ch;
+    }
+    .dark-footer-email {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 14px;
+      padding: 10px 18px;
+      border-radius: var(--radius-pill);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      background: rgba(16, 185, 129, 0.12);
+      color: #ECFDF5;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .dark-footer-email:hover { background: rgba(16, 185, 129, 0.24); }
+    .dark-footer-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      align-items: center;
+    }
+    .dark-footer-nav a {
+      color: #D1D5DB;
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .dark-footer-nav a:hover { color: #FFFFFF; }
+    .dark-footer-bottom {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 14px;
+      padding-top: 20px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 13.5px;
+      color: #9CA3AF;
     }
-    .footer-links {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 20px;
-    }
-    .footer-links a {
-      color: var(--muted);
-      text-decoration: none;
-      font-weight: 500;
-    }
-    .footer-links a:hover { color: var(--ink); }
-
-    /* Mobile Sticky Bar (Hidden on desktop, <= 10% height on 844px mobile) */
-    .mobile-sticky-bar {
-      display: none;
-      position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      z-index: 50;
-      background: rgba(255, 255, 255, 0.97);
-      border-top: 1px solid var(--border);
-      padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+    .ist-clock-wrap {
+      display: inline-flex;
+      align-items: center;
       gap: 8px;
+      color: #ECFDF5;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .ist-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--mint);
+    }
+    .back-to-top {
+      color: #FFFFFF;
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    /* Floating Bottom Pill Dock (Janeb-Inspired + Mobile Sticky Compliance) */
+    .mobile-sticky-bar {
+      position: fixed;
+      left: 50%;
+      bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%);
+      z-index: 50;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px;
+      border-radius: var(--radius-pill);
+      background: rgba(11, 13, 16, 0.92);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 18px 40px -12px rgba(11, 13, 16, 0.42);
+      max-width: calc(100vw - 24px);
     }
     .mobile-sticky-bar a {
-      flex: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
       min-height: 44px;
-      padding: 8px 10px;
+      padding: 8px 14px;
+      border-radius: var(--radius-pill);
       font-size: 13px;
+      font-weight: 600;
+      color: #D1D5DB;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .mobile-sticky-bar a:hover,
+    .mobile-sticky-bar a.is-active {
+      background: rgba(255, 255, 255, 0.12);
+      color: #FFFFFF;
+    }
+    .dock-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: transparent;
+      flex-shrink: 0;
+    }
+    .mobile-sticky-bar a.is-active .dock-dot {
+      background: var(--mint);
     }
 
     @media (max-width: 980px) {
@@ -754,6 +926,9 @@
       .leader-box,
       .inquiry-layout {
         grid-template-columns: 1fr;
+      }
+      .demo-index-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
       .proof-rows {
         border-left: none;
@@ -772,10 +947,9 @@
     }
 
     @media (max-width: 768px) {
-      body { padding-bottom: 72px; overflow-x: clip; }
       .container { padding: 0 16px; }
       .topbar-inner { gap: 12px; min-height: 58px; }
-      .nav-toggle { display: inline-flex; }
+      .nav-toggle { display: inline-flex; align-items: center; justify-content: center; }
       .topbar-cta { display: none; }
       .nav-links {
         display: none;
@@ -792,8 +966,9 @@
       }
       .nav-links.is-open { display: flex; }
       .nav-links a { width: 100%; padding: 10px 0; }
-      .hero { padding: 36px 0 32px; }
-      .section { padding: 40px 0; }
+      .hero { padding: 40px 0 36px; }
+      .section { padding: 44px 0; }
+      .demo-index-grid { grid-template-columns: 1fr; }
       .service-card,
       .service-card--featured,
       .service-card--wide {
@@ -801,15 +976,15 @@
       }
       .form-grid { grid-template-columns: 1fr; }
       .inquiry-card { padding: 20px; }
-      .pricing-switch { width: 100%; }
-      .plan-tab {
-        flex: 1 1 100%;
-        text-align: center;
-        white-space: normal;
-        line-height: 1.3;
+      .dark-footer { padding: 28px 20px 24px; border-radius: 22px; }
+      .mobile-sticky-bar {
+        padding: 5px;
+        gap: 2px;
       }
-      .aside-points li { flex-wrap: wrap; }
-      .mobile-sticky-bar { display: flex; }
+      .mobile-sticky-bar a {
+        padding: 8px 10px;
+        font-size: 12px;
+      }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -824,10 +999,10 @@
 <body>
   <header class="topbar">
     <div class="container topbar-inner">
-      <a class="brand-wordmark" href="#top">CorpOS Digital Studio</a>
+      <a class="brand-wordmark" href="#top"><span class="brand-dot" aria-hidden="true"></span>CorpOS Digital Studio</a>
       <nav id="nav-links" class="nav-links" aria-label="Primary navigation">
-        <a href="#rate-card">Rate Card</a>
-        <a href="#qr-apps">QR Apps</a>
+        <a href="#demos">Demos</a>
+        <a href="#rate-card">Pricing</a>
         <a href="#plans">Plans</a>
         <a href="#faq">FAQ</a>
       </nav>
@@ -842,32 +1017,43 @@
     <section class="hero">
       <div class="container hero-grid">
         <div>
-          <p class="kicker-line">Local Impulse-Buy Digital Studio &middot; Zero Upfront Risk</p>
-          <h1>Agency-Grade Business Websites &amp; Tamper-Proof QR Web-Apps &mdash; Starting Just &#8377;499 Setup + &#8377;299/mo</h1>
+          <p class="kicker-line">41-Agent Digital Studio &middot; Zero Upfront Risk</p>
+          <h1>Websites &amp; QR Apps that <strong>bring clients.</strong></h1>
+          <p class="hero-price-headline">Starting Just &#8377;499 Setup + &#8377;299/mo</p>
           <p class="hero-lead">
-            <strong>Just &#8377;10/day for live managed hosting, security, and WhatsApp updates.</strong>
-            See your live preview first, and pay only if you love it.
+            <strong>Just &#8377;10/day for live managed HTTPS hosting, security shield, and quick updates.</strong>
+            Review your custom live preview on your phone first &mdash; pay only if you love it.
           </p>
           <div class="hero-cta-row">
-            <a class="btn btn-primary" href="#inquiry">Get Your Free Live Preview</a>
-            <a class="btn btn-secondary" href="#rate-card">View All 13 Services</a>
+            <a class="btn btn-primary" href="#inquiry">Request Free Live Preview</a>
+            <a class="btn btn-secondary" href="#demos">Explore 01&ndash;06 Demos</a>
           </div>
           <div class="hero-meta-strip">
-            <span>13 transparent local services</span>
+            <span>24 Framer-grade Design DNA styles</span>
+            <span aria-hidden="true">&middot;</span>
+            <span>All 13 local services</span>
             <span aria-hidden="true">&middot;</span>
             <span>Printable Counter QR Standee included</span>
-            <span aria-hidden="true">&middot;</span>
-            <span>Pay only after preview approval</span>
           </div>
         </div>
 
-        <aside class="hero-aside" aria-label="Why so affordable">
-          <div>
-            <p class="kicker-line">Why So Affordable?</p>
-            <h2>100% AI-Powered 41-Agent Digital Studio</h2>
-            <p>
-              Zero office rent, zero agency overhead, and automated specialist delivery. Every build ships with full enterprise security headers and a printable Counter QR Standee included.
-            </p>
+        <aside class="hero-stage-card" id="hero-3d-stage" aria-label="Why So Affordable">
+          <div class="hero-stage-top">
+            <div>
+              <p class="kicker-line">Why So Affordable?</p>
+              <h2>100% AI-Powered 41-Agent Digital Studio</h2>
+              <p>Zero office rent, zero agency markups, and automated quality-audited delivery built for Indian SMBs.</p>
+            </div>
+            <div class="hero-3d-viewport" id="hero-3d-viewport" aria-hidden="true">
+              <div class="glass-cube">
+                <div class="cube-face cube-front"></div>
+                <div class="cube-face cube-back"></div>
+                <div class="cube-face cube-right"></div>
+                <div class="cube-face cube-left"></div>
+                <div class="cube-face cube-top"></div>
+                <div class="cube-face cube-bottom"></div>
+              </div>
+            </div>
           </div>
           <ul class="aside-points">
             <li><span>Website Setup (Managed Live)</span><strong>&#8377;499 setup</strong></li>
@@ -879,13 +1065,126 @@
       </div>
     </section>
 
+    <section class="section" id="demos">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <p class="kicker-line">Interactive Showcase Index &middot; 01 to 06</p>
+            <h2>Built for Every Local Business Vertical</h2>
+            <p class="section-sub">Filter our 6 flagship tamper-proof QR micro-app archetypes paired with curated 3D Design DNA presets.</p>
+          </div>
+        </div>
+
+        <div class="demo-filters" role="group" aria-label="Filter showcase demos">
+          <button type="button" class="demo-filter-btn" data-demo-filter="all" aria-pressed="true">All 01&ndash;06</button>
+          <button type="button" class="demo-filter-btn" data-demo-filter="hospitality" aria-pressed="false">Hospitality</button>
+          <button type="button" class="demo-filter-btn" data-demo-filter="healthcare" aria-pressed="false">Healthcare</button>
+          <button type="button" class="demo-filter-btn" data-demo-filter="wellness" aria-pressed="false">Salon &amp; Gym</button>
+          <button type="button" class="demo-filter-btn" data-demo-filter="education" aria-pressed="false">Education</button>
+          <button type="button" class="demo-filter-btn" data-demo-filter="b2b" aria-pressed="false">MIDC &amp; Property</button>
+        </div>
+
+        <div class="demo-index-grid" id="demo-index-grid">
+          <article class="demo-card" data-demo-cat="hospitality" data-demo-service="hotel_qr_menu">
+            <div>
+              <div class="demo-card-head">
+                <span class="demo-num">01</span>
+                <span class="demo-dna-label">MenuMaison DNA</span>
+              </div>
+              <h3>01 Hotel QR Menu</h3>
+              <p>Signed per-table QR verification, Veg/Non-Veg filter, live INR cart, and 1-click kitchen ordering.</p>
+            </div>
+            <div class="demo-card-foot">
+              <span class="demo-price">&#8377;799 setup</span>
+              <button type="button" class="demo-action-btn" data-pick-service="hotel_qr_menu">Preview Style</button>
+            </div>
+          </article>
+
+          <article class="demo-card" data-demo-cat="healthcare" data-demo-service="clinic_qr_token">
+            <div>
+              <div class="demo-card-head">
+                <span class="demo-num">02</span>
+                <span class="demo-dna-label">Althea 3D DNA</span>
+              </div>
+              <h3>02 Clinic Token Pass</h3>
+              <p>Doctor profile, treatment selector, instant digital OPD token pass, and reception slot confirmation.</p>
+            </div>
+            <div class="demo-card-foot">
+              <span class="demo-price">&#8377;599 setup</span>
+              <button type="button" class="demo-action-btn" data-pick-service="clinic_qr_token">Preview Style</button>
+            </div>
+          </article>
+
+          <article class="demo-card" data-demo-cat="wellness" data-demo-service="salon_gym_qr_booking">
+            <div>
+              <div class="demo-card-head">
+                <span class="demo-num">03</span>
+                <span class="demo-dna-label">Fit3D Kinetic DNA</span>
+              </div>
+              <h3>03 Salon &amp; Gym Booking</h3>
+              <p>Transparent rate cards, membership tiers, stylist or turf slot lock, and instant live estimate.</p>
+            </div>
+            <div class="demo-card-foot">
+              <span class="demo-price">&#8377;599 setup</span>
+              <button type="button" class="demo-action-btn" data-pick-service="salon_gym_qr_booking">Preview Style</button>
+            </div>
+          </article>
+
+          <article class="demo-card" data-demo-cat="education" data-demo-service="coaching_qr_admission">
+            <div>
+              <div class="demo-card-head">
+                <span class="demo-num">04</span>
+                <span class="demo-dna-label">CourseTake DNA</span>
+              </div>
+              <h3>04 Coaching Admission</h3>
+              <p>Batch schedules, faculty highlights, syllabus PDF download slot, and Free Demo Class pass.</p>
+            </div>
+            <div class="demo-card-foot">
+              <span class="demo-price">&#8377;699 setup</span>
+              <button type="button" class="demo-action-btn" data-pick-service="coaching_qr_admission">Preview Style</button>
+            </div>
+          </article>
+
+          <article class="demo-card" data-demo-cat="b2b" data-demo-service="midc_qr_catalog">
+            <div>
+              <div class="demo-card-head">
+                <span class="demo-num">05</span>
+                <span class="demo-dna-label">Datum Blueprint DNA</span>
+              </div>
+              <h3>05 MIDC Digital Catalog</h3>
+              <p>Searchable SKU &amp; spec catalog, MOQ filter, multi-item Bulk Quote Cart, and instant RFQ dispatch.</p>
+            </div>
+            <div class="demo-card-foot">
+              <span class="demo-price">&#8377;799 setup</span>
+              <button type="button" class="demo-action-btn" data-pick-service="midc_qr_catalog">Preview Style</button>
+            </div>
+          </article>
+
+          <article class="demo-card" data-demo-cat="b2b" data-demo-service="realestate_qr_showcase">
+            <div>
+              <div class="demo-card-head">
+                <span class="demo-num">06</span>
+                <span class="demo-dna-label">Forma Architectural DNA</span>
+              </div>
+              <h3>06 Real Estate Showcase</h3>
+              <p>2BHK/3BHK elevation showcase, live INR Home Loan EMI calculator, brochure slot, and site-visit desk.</p>
+            </div>
+            <div class="demo-card-foot">
+              <span class="demo-price">&#8377;799 setup</span>
+              <button type="button" class="demo-action-btn" data-pick-service="realestate_qr_showcase">Preview Style</button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <section class="section" id="rate-card">
       <div class="container">
         <div class="section-head">
           <div>
             <p class="kicker-line">Official Local Impulse-Buy Rate Card &middot; All 13 Services</p>
             <h2>Transparent Pricing Without Agency Markups</h2>
-            <p class="section-sub">Switch between our lowest-setup Managed Live plan and one-time self-hosted HTML code handoff to compare every service side by side.</p>
+            <p class="section-sub">Compare our lowest-setup Managed Live plan and one-time self-hosted HTML code handoff across all 13 services.</p>
           </div>
         </div>
 
@@ -899,7 +1198,7 @@
             </button>
           </div>
           <p class="switch-caption" id="switch-caption">
-            <strong>Best Value:</strong> Lowest setup price + live HTTPS hosting + Security Shield + printable Counter QR Standee + WhatsApp updates.
+            <strong>Best Value:</strong> Lowest setup price + live HTTPS hosting + Security Shield + printable Counter QR Standee + quick updates.
           </p>
         </div>
 
@@ -913,7 +1212,7 @@
             <div>
               <p class="card-kicker"><strong>Most Popular</strong> &middot; Local SMB Flagship</p>
               <h3>Boutique Single-Page Website + QR</h3>
-              <p class="card-desc">Mobile-first business website with services showcase, transparent pricing, FAQs, 1-click WhatsApp booking, and a printable Counter QR Standee.</p>
+              <p class="card-desc">Mobile-first business website with services showcase, transparent pricing, FAQs, instant lead capture, and a printable Counter QR Standee.</p>
             </div>
             <div>
               <div class="price-block">
@@ -955,7 +1254,7 @@
             <div>
               <p class="card-kicker">Speed &amp; Conversion Upgrade</p>
               <h3>Existing Website Redesign + Mobile Fix</h3>
-              <p class="card-desc">Modernize an outdated or slow business website into a clean, fast mobile-first design with direct WhatsApp lead capture.</p>
+              <p class="card-desc">Modernize an outdated or slow business website into a clean, fast mobile-first design with direct inquiry capture.</p>
             </div>
             <div>
               <div class="price-block">
@@ -976,7 +1275,7 @@
             <div>
               <p class="card-kicker">Campaigns &amp; Ads Funnel</p>
               <h3>High-Converting Landing Page</h3>
-              <p class="card-desc">Focused single-offer landing page engineered for Google, Instagram, or WhatsApp ad traffic with instant lead qualification.</p>
+              <p class="card-desc">Focused single-offer landing page engineered for Google, Instagram, or referral traffic with instant lead qualification.</p>
             </div>
             <div>
               <div class="price-block">
@@ -1039,7 +1338,7 @@
             <div>
               <p class="card-kicker">Free Hook on Any Website Deal</p>
               <h3>Website &amp; Growth Audit Report</h3>
-              <p class="card-desc">Actionable mobile UX, speed, local SEO, and WhatsApp conversion checklist tailored to your exact business and neighborhood.</p>
+              <p class="card-desc">Actionable mobile UX, speed, local SEO, and lead conversion checklist tailored to your exact business and neighborhood.</p>
             </div>
             <div>
               <div class="price-block">
@@ -1067,7 +1366,7 @@
             <div>
               <p class="card-kicker">Signed Per-Table QR Sheet Included</p>
               <h3>Hotel / Restaurant Signed QR Table Menu</h3>
-              <p class="card-desc">Veg/Non-Veg filters, live INR bill cart, anti-tamper signed table verification, 1-click WhatsApp kitchen ordering, and printable Table QR sheet.</p>
+              <p class="card-desc">Veg/Non-Veg filters, live INR bill cart, anti-tamper signed table verification, 1-click kitchen ordering, and printable Table QR sheet.</p>
             </div>
             <div>
               <div class="price-block">
@@ -1088,7 +1387,7 @@
             <div>
               <p class="card-kicker">OPD &amp; Diagnostics Desk</p>
               <h3>Clinic / Lab QR Reception Pass &amp; Appointment</h3>
-              <p class="card-desc">Doctor credentials, treatment picker, slot selector, instant Digital Visit Token Pass, and 1-click WhatsApp reception confirmation.</p>
+              <p class="card-desc">Doctor credentials, treatment picker, slot selector, instant Digital Visit Token Pass, and reception confirmation.</p>
             </div>
             <div>
               <div class="price-block">
@@ -1109,7 +1408,7 @@
             <div>
               <p class="card-kicker">Studios, Wellness &amp; Sports Turfs</p>
               <h3>Salon / Spa / Gym / Turf QR Rate Card &amp; Slot Booking</h3>
-              <p class="card-desc">Transparent INR rate cards, membership plans, stylist or court slot picker, live booking estimate, and instant WhatsApp slot lock.</p>
+              <p class="card-desc">Transparent INR rate cards, membership plans, stylist or court slot picker, live booking estimate, and instant slot lock.</p>
             </div>
             <div>
               <div class="price-block">
@@ -1130,7 +1429,7 @@
             <div>
               <p class="card-kicker">Institutes &amp; Tuition Academies</p>
               <h3>Coaching Class QR Admission, Syllabus PDF &amp; Demo Pass</h3>
-              <p class="card-desc">Batch timings, faculty and results spotlight, downloadable syllabus PDF slot, and instant Free Demo Class WhatsApp pass.</p>
+              <p class="card-desc">Batch timings, faculty and results spotlight, downloadable syllabus PDF slot, and instant Free Demo Class pass.</p>
             </div>
             <div>
               <div class="price-block">
@@ -1151,7 +1450,7 @@
             <div>
               <p class="card-kicker">B2B Wholesale &amp; Industrial</p>
               <h3>MIDC / Retail Store QR Digital Catalog &amp; Bulk Quote Cart</h3>
-              <p class="card-desc">Searchable SKU &amp; spec catalog with MOQ filters, multi-item Bulk Quote Cart, live estimated value, and 1-click WhatsApp bulk RFQ.</p>
+              <p class="card-desc">Searchable SKU &amp; spec catalog with MOQ filters, multi-item Bulk Quote Cart, live estimated value, and 1-click bulk RFQ.</p>
             </div>
             <div>
               <div class="price-block">
@@ -1172,7 +1471,7 @@
             <div>
               <p class="card-kicker">Builders &amp; Property Experience Centers</p>
               <h3>Real Estate QR Property Showcase + Live EMI Calculator</h3>
-              <p class="card-desc">2BHK/3BHK configuration cards, interactive Home Loan EMI calculator in INR, downloadable brochure PDF slot, and Site-Visit WhatsApp scheduler.</p>
+              <p class="card-desc">2BHK/3BHK configuration cards, interactive Home Loan EMI calculator in INR, downloadable brochure PDF slot, and Site-Visit scheduler.</p>
             </div>
             <div>
               <div class="price-block">
@@ -1191,7 +1490,7 @@
         </div>
 
         <p class="rate-footnote">
-          <strong>Domain &amp; Hosting Note:</strong> Free HTTPS hosting included on Managed Live plan; optional custom <code>.in</code>/<code>.com</code> domain billed at actual (~&#8377;800&ndash;&#8377;1,000/yr) only if requested.
+          <strong>Domain &amp; Hosting Note:</strong> Free HTTPS hosting included on Managed Live plan; Optional custom <code>.in</code>/<code>.com</code> domain billed at actual (~&#8377;800&ndash;&#8377;1,000/yr) only if requested.
         </p>
       </div>
     </section>
@@ -1216,7 +1515,7 @@
                 <li>Live global HTTPS link hosted on Cloudflare Pages</li>
                 <li>Strict security headers + anti-tamper signed QR URL protection</li>
                 <li>Printable Counter QR Standee (and signed Table QR Sheet for hotels)</li>
-                <li>WhatsApp updates anytime for price, menu, photo, or timing edits</li>
+                <li>Quick menu, price, photo, or timing updates included</li>
               </ul>
             </div>
             <button type="button" class="btn btn-primary" data-pick-plan="managed_live">Choose Managed Live Plan</button>
@@ -1226,12 +1525,12 @@
             <div>
               <p class="plan-kicker">One-Time Ownership &middot; Zero Recurring Fees</p>
               <h3>Self-Hosted HTML File Only (One-Time)</h3>
-              <p class="plan-price-line">&#8377;699 &ndash; &#8377;2,499 one-time (&nbsp;&#8377;0/mo&nbsp;)</p>
+              <p class="plan-price-line">&#8377;699 &ndash; &#8377;2,499 one-time (&#8377;0/mo)</p>
               <ul class="plan-list">
                 <li>Complete clean single-page or multi-page HTML/CSS/JS bundle handed over</li>
                 <li>Zero recurring monthly fee &mdash; host on your own server or hosting panel</li>
                 <li>Printable Counter QR Standee and security headers template included</li>
-                <li>Mobile-first responsive design with direct WhatsApp lead capture</li>
+                <li>Mobile-first responsive design with direct lead capture</li>
                 <li>Upgrade to Managed Live Hosting anytime later if needed</li>
               </ul>
             </div>
@@ -1248,12 +1547,12 @@
             <p class="kicker-line">Our Digital Production Studio</p>
             <h3>41 Coordinated AI Specialists Built for Local Indian Businesses</h3>
             <p>
-              Instead of paying for downtown office leases and middle-layer account managers, our automated design, copywriting, security, and quality-review specialists deliver bespoke previews fast&mdash;verified against strict mobile usability and security checks before you ever pay a rupee.
+              Instead of paying for downtown office leases and agency markups, our automated UX, 3D Design DNA, copywriting, security, and quality-review specialists deliver bespoke previews fast&mdash;verified against strict mobile usability and security checks before you ever pay a rupee.
             </p>
           </div>
           <div class="proof-rows">
             <div class="proof-row"><span>Preview Before Payment</span><strong>100% Risk-Free</strong></div>
-            <div class="proof-row"><span>Security Shield &amp; Headers</span><strong>Included Standard</strong></div>
+            <div class="proof-row"><span>Curated Design DNA Styles</span><strong>24 Presets</strong></div>
             <div class="proof-row"><span>Printable Counter QR Standee</span><strong>Bundled Free</strong></div>
             <div class="proof-row"><span>Typical Savings vs Agencies</span><strong>Up to 95% Lower</strong></div>
           </div>
@@ -1273,12 +1572,12 @@
           <div class="journey-card">
             <div class="journey-num">01</div>
             <h3>Share Basic Business Details</h3>
-            <p>Pick your service below and send your business name, services or menu, and WhatsApp number in 2 minutes.</p>
+            <p>Pick your service below and leave your business name plus callback email or number in under 60 seconds.</p>
           </div>
           <div class="journey-card">
             <div class="journey-num">02</div>
             <h3>Review Your Live Preview</h3>
-            <p>We craft your mobile-first website or tamper-proof QR micro-app and share a live preview link for your feedback.</p>
+            <p>We craft your mobile-first website or tamper-proof QR micro-app and send you a private live preview link.</p>
           </div>
           <div class="journey-card">
             <div class="journey-num">03</div>
@@ -1293,17 +1592,27 @@
       <div class="container">
         <div class="section-head">
           <div>
-            <p class="kicker-line">Quick Preview Request</p>
-            <h2>Request Your Custom Live Preview</h2>
-            <p class="section-sub">Pick your service and preferred delivery plan below to generate a pre-filled WhatsApp or Email inquiry immediately.</p>
+            <p class="kicker-line">Safe Callback &amp; Preview Desk</p>
+            <h2 class="contact-hero-title">Got an idea? <strong>Let's talk</strong></h2>
+            <p class="section-sub">Leave your business details below. Our studio reviews every request privately and sends your custom live preview link directly to you.</p>
           </div>
         </div>
 
         <div class="inquiry-layout">
           <div class="inquiry-card">
-            <form id="agency-inquiry-form" novalidate>
+            <form id="agency-inquiry-form" data-lead-endpoint="" novalidate>
               <div class="form-grid">
-                <label class="field field--full">
+                <label class="field">
+                  <span>Business Name &amp; City</span>
+                  <input type="text" id="inq-business" name="business" placeholder="e.g., Arogya Dental, Pune" required />
+                </label>
+
+                <label class="field">
+                  <span>Your Phone or Email (For Callback)</span>
+                  <input type="text" id="inq-contact" name="contact" placeholder="e.g., dr.rohan@clinic.in or your callback number" required />
+                </label>
+
+                <label class="field">
                   <span>Choose Service</span>
                   <select id="inq-service" name="serviceId" required>
                     <option value="boutique_website">Boutique Single-Page Website + QR</option>
@@ -1322,7 +1631,7 @@
                   </select>
                 </label>
 
-                <label class="field field--full">
+                <label class="field">
                   <span>Delivery Plan</span>
                   <select id="inq-plan" name="deliveryPlan" required>
                     <option value="managed_live">Managed Live + Monthly Care (Best Value)</option>
@@ -1330,33 +1639,22 @@
                   </select>
                 </label>
 
-                <label class="field">
-                  <span>Your Full Name</span>
-                  <input type="text" id="inq-name" name="name" placeholder="e.g., Dr. Rohan Kulkarni" required />
-                </label>
-
-                <label class="field">
-                  <span>Business Name &amp; City</span>
-                  <input type="text" id="inq-business" name="business" placeholder="e.g., Arogya Dental, Pune" required />
-                </label>
-
                 <label class="field field--full">
-                  <span>Short Note (Optional)</span>
-                  <input type="text" id="inq-note" name="note" placeholder="e.g., 12 tables for QR menu, or need Google Maps SEO too" />
+                  <span>Optional Note (Design Vibe, Tables, or Custom Request)</span>
+                  <input type="text" id="inq-note" name="note" placeholder="e.g., 14 tables for QR menu, dark fine-dine look, or bilingual menu" />
                 </label>
               </div>
 
               <p id="inq-error" class="form-error" role="alert" hidden></p>
 
-              <button type="submit" class="btn btn-primary btn-block">Prepare Instant WhatsApp &amp; Email Inquiry</button>
+              <button type="submit" class="btn btn-primary btn-block">Request Free Live Preview &amp; Callback</button>
 
               <div id="inq-result" class="inquiry-result" aria-live="polite" hidden>
-                <strong>Your preview inquiry is ready to send:</strong>
+                <strong id="inq-result-title">Callback &amp; Preview Brief Ready!</strong>
                 <div id="inq-preview-text" class="inquiry-preview-text"></div>
                 <div class="inquiry-result-actions">
-                  <a id="inq-wa-link" class="btn btn-primary" href="#inquiry" target="_blank" rel="noopener noreferrer">Send on WhatsApp</a>
-                  <a id="inq-email-link" class="btn btn-secondary" href="#inquiry">Send via Email</a>
-                  <button type="button" id="inq-copy-btn" class="btn btn-secondary">Copy Message</button>
+                  <a id="inq-email-link" class="btn btn-primary" href="mailto:hello@corpos.studio">Send via Studio Email</a>
+                  <button type="button" id="inq-copy-btn" class="btn btn-secondary">Copy Request Summary</button>
                 </div>
               </div>
             </form>
@@ -1367,11 +1665,14 @@
             <h3 id="summary-service-name">Boutique Single-Page Website + QR</h3>
             <div class="summary-price" id="summary-price-line">&#8377;499 + &#8377;299/mo</div>
             <p class="summary-meta" id="summary-plan-desc">
-              Managed Live Hosting on HTTPS + Universal Security Shield + Printable Counter QR Standee + WhatsApp updates.
+              Managed Live Hosting on HTTPS + Universal Security Shield + Printable Counter QR Standee + quick updates.
             </p>
             <p class="summary-meta" id="summary-market-ref">
               Compare with typical local agency pricing of &#8377;25,000. Live preview first &mdash; zero upfront payment.
             </p>
+            <div class="safe-contact-note">
+              <strong>Privacy-First Studio Contact:</strong> We keep team phone lines spam-free. Submit your callback detail here or write directly to <strong>hello@corpos.studio</strong> and we respond promptly with your live preview.
+            </div>
           </aside>
         </div>
       </div>
@@ -1401,7 +1702,7 @@
               <span aria-hidden="true">+</span>
             </button>
             <div class="faq-panel" hidden>
-              Managed Live gives you the lowest upfront setup price (&#8377;399&ndash;&#8377;1,499) plus live HTTPS hosting, strict security headers, printable Counter QR Standee, and WhatsApp updates for &#8377;199&ndash;&#8377;399/mo. HTML File Only gives you the complete code one-time (&#8377;699&ndash;&#8377;2,499) with &#8377;0 monthly fee if you prefer to host it yourself.
+              Managed Live gives you the lowest upfront setup price (&#8377;399&ndash;&#8377;1,499) plus live HTTPS hosting, strict security headers, printable Counter QR Standee, and quick updates for &#8377;199&ndash;&#8377;399/mo. HTML File Only gives you the complete code one-time (&#8377;699&ndash;&#8377;2,499) with &#8377;0 monthly fee if you prefer to host it yourself.
             </div>
           </div>
           <div class="faq-item">
@@ -1418,26 +1719,47 @@
     </section>
   </main>
 
-  <footer>
-    <div class="container footer-inner">
-      <div><strong>CorpOS Digital Studio</strong> &middot; 100% AI-Powered 41-Agent Agency</div>
-      <div class="footer-links">
-        <a href="#rate-card">Rate Card</a>
-        <a href="#qr-apps">QR Micro-Apps</a>
-        <a href="#inquiry">Free Preview</a>
-        <a href="./">CorpOS Control Center</a>
+  <footer class="footer-shell">
+    <div class="container">
+      <div class="dark-footer">
+        <div class="dark-footer-top">
+          <div>
+            <div class="dark-footer-brand">CorpOS Digital Studio</div>
+            <p class="dark-footer-sub">100% AI-Powered 41-Agent Digital Studio crafting Framer-grade websites and tamper-proof QR micro-apps for Indian local businesses.</p>
+            <a class="dark-footer-email" href="mailto:hello@corpos.studio">hello@corpos.studio</a>
+          </div>
+          <nav class="dark-footer-nav" aria-label="Footer navigation">
+            <a href="#demos">Demos</a>
+            <a href="#rate-card">Pricing</a>
+            <a href="#plans">Plans</a>
+            <a href="#faq">FAQ</a>
+            <a href="#inquiry">Contact</a>
+            <a href="./">Control Center</a>
+          </nav>
+        </div>
+        <div class="dark-footer-bottom">
+          <div class="ist-clock-wrap">
+            <span class="ist-dot" aria-hidden="true"></span>
+            <span>Pune, India &middot; Live IST:</span>
+            <time id="pune-ist-clock">--:--:-- IST</time>
+          </div>
+          <a class="back-to-top" href="#top">Back to top &uarr;</a>
+        </div>
       </div>
     </div>
   </footer>
 
-  <div class="mobile-sticky-bar" aria-label="Quick contact actions">
-    <a class="btn btn-secondary" id="sticky-wa-btn" href="#inquiry">WhatsApp</a>
-    <a class="btn btn-secondary" id="sticky-call-btn" href="#inquiry">Call / Email</a>
-    <a class="btn btn-primary" href="#inquiry">Free Preview</a>
-  </div>
+  <nav id="floating-dock" class="mobile-sticky-bar" aria-label="Floating section dock">
+    <a href="#top" data-dock-target="top" class="is-active"><span class="dock-dot" aria-hidden="true"></span>Home</a>
+    <a href="#demos" data-dock-target="demos"><span class="dock-dot" aria-hidden="true"></span>Demos</a>
+    <a href="#rate-card" data-dock-target="rate-card"><span class="dock-dot" aria-hidden="true"></span>Pricing</a>
+    <a href="#faq" data-dock-target="faq"><span class="dock-dot" aria-hidden="true"></span>FAQ</a>
+    <a href="#inquiry" data-dock-target="inquiry"><span class="dock-dot" aria-hidden="true"></span>Contact</a>
+  </nav>
 
   <script>
   (function () {
+    var STUDIO_EMAIL = 'hello@corpos.studio';
     var SERVICES = {
       boutique_website: { name: 'Boutique Single-Page Website + QR', market: 25000, liveSetup: 499, liveCare: 299, htmlOnly: 999 },
       multipage_website: { name: 'Multi-Page Website (10–15 Pages) + QR', market: 60000, liveSetup: 1499, liveCare: 399, htmlOnly: 2499 },
@@ -1458,40 +1780,54 @@
       return '\u20B9' + Number(amount || 0).toLocaleString('en-IN');
     }
 
-    var params = new URLSearchParams(window.location.search || '');
-    var rawWa = String(params.get('wa') || '').replace(/\D+/g, '');
-    var verifiedWaDigits = rawWa.length === 10 ? ('91' + rawWa) : (rawWa.length >= 11 && rawWa.length <= 15 ? rawWa : '');
-    var rawEmail = String(params.get('email') || '').trim();
-    var verifiedEmail = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(rawEmail) ? rawEmail : '';
-
-    var activePlan = 'managed_live';
-
-    function buildWhatsAppUrl(text) {
-      if (verifiedWaDigits) {
-        return 'https://wa.me/' + verifiedWaDigits + '?text=' + encodeURIComponent(text);
-      }
-      return 'https://api.whatsapp.com/send?text=' + encodeURIComponent(text);
-    }
-
     function buildMailtoUrl(subject, body) {
-      var addr = verifiedEmail ? encodeURIComponent(verifiedEmail) : '';
-      return 'mailto:' + addr + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+      return 'mailto:' + encodeURIComponent(STUDIO_EMAIL) + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
     }
 
-    // Wire mobile sticky Call/WhatsApp buttons cleanly when optional query params are provided
-    var stickyWa = document.getElementById('sticky-wa-btn');
-    var stickyCall = document.getElementById('sticky-call-btn');
-    if (stickyWa && verifiedWaDigits) {
-      stickyWa.setAttribute('href', buildWhatsAppUrl('Hi CorpOS Digital Studio, I would like a free live preview for my business.'));
-      stickyWa.setAttribute('target', '_blank');
-      stickyWa.setAttribute('rel', 'noopener noreferrer');
-    }
-    if (stickyCall && verifiedWaDigits) {
-      stickyCall.setAttribute('href', 'tel:+' + verifiedWaDigits);
-      stickyCall.textContent = 'Call Now';
+    // Auto-Lite Mobile Fallback & Interactive 3D Pointer Tilt
+    var heroStage = document.getElementById('hero-3d-stage');
+    var heroViewport = document.getElementById('hero-3d-viewport');
+    var lowMemory = typeof navigator !== 'undefined' && typeof navigator.deviceMemory === 'number' && navigator.deviceMemory <= 2;
+    var reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (heroStage) {
+      if (lowMemory || reducedMotion) {
+        heroStage.classList.add('dna-auto-lite');
+        heroStage.setAttribute('data-auto-lite-active', 'true');
+      } else if (heroViewport) {
+        heroStage.addEventListener('pointermove', function (ev) {
+          var r = heroStage.getBoundingClientRect();
+          if (!r.width || !r.height) return;
+          var rx = ((ev.clientY - r.top) / r.height - 0.5) * -14;
+          var ry = ((ev.clientX - r.left) / r.width - 0.5) * 14;
+          heroViewport.style.transform = 'rotateX(' + rx.toFixed(1) + 'deg) rotateY(' + ry.toFixed(1) + 'deg)';
+        });
+        heroStage.addEventListener('pointerleave', function () {
+          heroViewport.style.transform = '';
+        });
+      }
     }
 
-    // Mobile nav toggle
+    // Live Pune, India IST Clock
+    var clockEl = document.getElementById('pune-ist-clock');
+    function updatePuneClock() {
+      if (!clockEl) return;
+      try {
+        var fmt = new Intl.DateTimeFormat('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: true
+        });
+        clockEl.textContent = fmt.format(new Date()) + ' IST';
+      } catch (_err) {
+        clockEl.textContent = 'Live IST';
+      }
+    }
+    updatePuneClock();
+    setInterval(updatePuneClock, 1000);
+
+    // Mobile Nav Toggle
     var navToggle = document.getElementById('nav-toggle');
     var navLinks = document.getElementById('nav-links');
     if (navToggle && navLinks) {
@@ -1508,7 +1844,36 @@
       });
     }
 
-    // FAQ accordion
+    // Gobo-Inspired Numbered Demo Filter (01 - 06)
+    var demoFilterBtns = document.querySelectorAll('[data-demo-filter]');
+    var demoCards = document.querySelectorAll('.demo-card[data-demo-cat]');
+    demoFilterBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var filter = btn.getAttribute('data-demo-filter') || 'all';
+        demoFilterBtns.forEach(function (b) {
+          b.setAttribute('aria-pressed', String(b === btn));
+        });
+        demoCards.forEach(function (card) {
+          var cat = card.getAttribute('data-demo-cat');
+          card.hidden = filter !== 'all' && cat !== filter;
+        });
+      });
+    });
+
+    // Floating Bottom Pill Dock Active State
+    var dockLinks = document.querySelectorAll('#floating-dock a[data-dock-target]');
+    function setActiveDock(targetId) {
+      dockLinks.forEach(function (a) {
+        a.classList.toggle('is-active', a.getAttribute('data-dock-target') === targetId);
+      });
+    }
+    dockLinks.forEach(function (a) {
+      a.addEventListener('click', function () {
+        setActiveDock(a.getAttribute('data-dock-target') || 'top');
+      });
+    });
+
+    // FAQ Accordion
     document.querySelectorAll('.faq-trigger').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var expanded = btn.getAttribute('aria-expanded') === 'true';
@@ -1520,7 +1885,8 @@
       });
     });
 
-    // Render pricing cards for active tab
+    // 2-Tab Pricing Switcher + All 13 Synced Service Cards
+    var activePlan = 'managed_live';
     var planTabs = document.querySelectorAll('[data-plan-tab]');
     var switchCaption = document.getElementById('switch-caption');
     var serviceSelect = document.getElementById('inq-service');
@@ -1534,7 +1900,7 @@
       });
       if (switchCaption) {
         switchCaption.innerHTML = activePlan === 'managed_live'
-          ? '<strong>Best Value:</strong> Lowest setup price + live HTTPS hosting + Security Shield + printable Counter QR Standee + WhatsApp updates.'
+          ? '<strong>Best Value:</strong> Lowest setup price + live HTTPS hosting + Security Shield + printable Counter QR Standee + quick updates.'
           : '<strong>Self-Hosted Code Handoff:</strong> Complete HTML/CSS/JS files delivered one-time with <strong>\u20B90 monthly fee</strong> (client hosts themselves).';
       }
       document.querySelectorAll('.service-card[data-service-id]').forEach(function (card) {
@@ -1585,7 +1951,7 @@
       if (descEl) {
         descEl.textContent = plan === 'file_handoff'
           ? 'Self-Hosted HTML File Only: complete code bundle handed over one-time with \u20B90/mo recurring fees.'
-          : 'Managed Live Hosting on HTTPS + Universal Security Shield + Printable Counter QR Standee + WhatsApp updates.';
+          : 'Managed Live Hosting on HTTPS + Universal Security Shield + Printable Counter QR Standee + quick updates.';
       }
       if (refEl) {
         refEl.textContent = 'Compare with typical agency rate of ' + formatInr(svc.market) + '. Live preview first — zero upfront payment.';
@@ -1605,6 +1971,7 @@
           serviceSelect.value = sid;
         }
         updateInquirySummary();
+        setActiveDock('inquiry');
         var section = document.getElementById('inquiry');
         if (section && typeof section.scrollIntoView === 'function') {
           section.scrollIntoView({ behavior: 'smooth' });
@@ -1615,6 +1982,7 @@
     document.querySelectorAll('[data-pick-plan]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         updateCardsForPlan(btn.getAttribute('data-pick-plan'));
+        setActiveDock('inquiry');
         var section = document.getElementById('inquiry');
         if (section && typeof section.scrollIntoView === 'function') {
           section.scrollIntoView({ behavior: 'smooth' });
@@ -1629,12 +1997,12 @@
       });
     }
 
-    // Quick-Inquiry Form with validation
+    // Safe Pill Callback & Preview Form (Zero Personal Phone Number Exposed)
     var form = document.getElementById('agency-inquiry-form');
     var errorEl = document.getElementById('inq-error');
     var resultBox = document.getElementById('inq-result');
+    var resultTitleEl = document.getElementById('inq-result-title');
     var previewTextEl = document.getElementById('inq-preview-text');
-    var waLinkEl = document.getElementById('inq-wa-link');
     var emailLinkEl = document.getElementById('inq-email-link');
     var copyBtn = document.getElementById('inq-copy-btn');
     var lastMessageText = '';
@@ -1642,16 +2010,16 @@
     if (form) {
       form.addEventListener('submit', function (ev) {
         ev.preventDefault();
-        var nameVal = String((document.getElementById('inq-name') || {}).value || '').trim();
         var bizVal = String((document.getElementById('inq-business') || {}).value || '').trim();
+        var contactVal = String((document.getElementById('inq-contact') || {}).value || '').trim();
         var noteVal = String((document.getElementById('inq-note') || {}).value || '').trim();
         var sid = serviceSelect ? serviceSelect.value : 'boutique_website';
         var plan = planSelect ? planSelect.value : activePlan;
         var svc = SERVICES[sid] || SERVICES.boutique_website;
 
-        if (!nameVal || !bizVal) {
+        if (!bizVal || !contactVal) {
           if (errorEl) {
-            errorEl.textContent = 'Please enter both your name and business name so we can prepare your custom preview inquiry.';
+            errorEl.textContent = 'Please enter both your business name and your callback email or phone number.';
             errorEl.hidden = false;
           }
           if (resultBox) resultBox.hidden = true;
@@ -1666,9 +2034,9 @@
             : 'One-Time Kit (' + formatInr(svc.liveSetup) + ')');
 
         var lines = [
-          'Hi CorpOS Digital Studio, I would like a free live preview!',
-          'Name: ' + nameVal,
+          'Free Live Preview & Callback Request — CorpOS Digital Studio',
           'Business: ' + bizVal,
+          'Client Callback Contact: ' + contactVal,
           'Service: ' + svc.name,
           'Plan: ' + planLabel
         ];
@@ -1676,10 +2044,32 @@
         lastMessageText = lines.join('\n');
 
         if (previewTextEl) previewTextEl.textContent = lastMessageText;
-        if (waLinkEl) waLinkEl.setAttribute('href', buildWhatsAppUrl(lastMessageText));
         if (emailLinkEl) {
           emailLinkEl.setAttribute('href', buildMailtoUrl('Free Preview Request — ' + bizVal + ' (' + svc.name + ')', lastMessageText));
         }
+
+        // Optional Worker /lead-intake dispatch when explicitly configured
+        var endpoint = String(form.getAttribute('data-lead-endpoint') || '').trim();
+        if (endpoint && typeof fetch === 'function') {
+          fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              businessName: bizVal,
+              clientContact: contactVal,
+              serviceId: sid,
+              deliveryPlan: plan,
+              note: noteVal
+            })
+          }).then(function () {
+            if (resultTitleEl) resultTitleEl.textContent = 'Request Received — Our Studio Will Send Your Preview Shortly!';
+          }).catch(function () {
+            if (resultTitleEl) resultTitleEl.textContent = 'Callback & Preview Brief Ready — Click Send via Studio Email below:';
+          });
+        } else if (resultTitleEl) {
+          resultTitleEl.textContent = 'Callback & Preview Brief Ready — Click Send via Studio Email or Copy below:';
+        }
+
         if (resultBox) resultBox.hidden = false;
       });
     }
@@ -1690,7 +2080,7 @@
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
           navigator.clipboard.writeText(lastMessageText).then(function () {
             copyBtn.textContent = 'Copied';
-            setTimeout(function () { copyBtn.textContent = 'Copy Message'; }, 1800);
+            setTimeout(function () { copyBtn.textContent = 'Copy Request Summary'; }, 1800);
           }).catch(function () {});
         }
       });

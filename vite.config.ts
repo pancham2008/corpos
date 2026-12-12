@@ -34,6 +34,17 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    optimizeDeps: {
+      include: [
+        'three',
+        'three/addons/controls/OrbitControls.js',
+        'three/addons/environments/RoomEnvironment.js',
+        'three/addons/postprocessing/EffectComposer.js',
+        'three/addons/postprocessing/OutputPass.js',
+        'three/addons/postprocessing/RenderPass.js',
+        'three/addons/postprocessing/UnrealBloomPass.js',
+      ],
+    },
     server: {
       port: 3000,
       host: '0.0.0.0',

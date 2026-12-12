@@ -64,6 +64,8 @@ export interface RunAgencyOptions {
   now?: Date;
   /** Optional hermetic Academy training sources override for tests. */
   academySourcesOverride?: AcademySourceOverrideInput[];
+  /** Skip scheduled Academy training (also auto-enabled when CORPOS_CLOUD_EPHEMERAL === '1'). */
+  skipAcademy?: boolean;
   /** Optional per-cycle progress hook. */
   onCycleComplete?: (cycle: RunAgencyCycleResult) => void;
   /** Optional Telegram update hook. */
@@ -84,6 +86,7 @@ export interface RunAgencyCycleResult {
   selfHeal: SelfHealingReport | null;
   academyTrained: 0 | 1;
   academyResult: AcademyRotationRunResult | null;
+  academySkippedReason?: 'EPHEMERAL_CLOUD_RUNNER' | 'SKIPPED_BY_FLAG' | null;
   errors: string[];
 }
 
@@ -203,6 +206,7 @@ export async function runAgencyOnce(
   let selfHeal: SelfHealingReport | null = null;
   let academyTrained: 0 | 1 = 0;
   let academyResult: AcademyRotationRunResult | null = null;
+  let academySkippedReason: 'EPHEMERAL_CLOUD_RUNNER' | 'SKIPPED_BY_FLAG' | null = null;
 
   if (!options.signal?.aborted && runMaintenance) {
     try {
@@ -259,18 +263,27 @@ export async function runAgencyOnce(
       );
     }
 
-    try {
-      academyResult = await runScheduledAcademyTrainingIfDue(orchestrator, {
-        env,
-        fetchImpl,
-        now: nowDate,
-        sourcesOverride: options.academySourcesOverride,
-      });
-      academyTrained = academyResult.ran ? 1 : 0;
-    } catch (err) {
-      errors.push(
-        `Academy scheduled training error: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    const isEphemeralCloud = String(env.CORPOS_CLOUD_EPHEMERAL || '').trim() === '1';
+    const shouldSkipAcademy = isEphemeralCloud || Boolean(options.skipAcademy);
+
+    if (shouldSkipAcademy) {
+      academyTrained = 0;
+      academyResult = null;
+      academySkippedReason = isEphemeralCloud ? 'EPHEMERAL_CLOUD_RUNNER' : 'SKIPPED_BY_FLAG';
+    } else {
+      try {
+        academyResult = await runScheduledAcademyTrainingIfDue(orchestrator, {
+          env,
+          fetchImpl,
+          now: nowDate,
+          sourcesOverride: options.academySourcesOverride,
+        });
+        academyTrained = academyResult.ran ? 1 : 0;
+      } catch (err) {
+        errors.push(
+          `Academy scheduled training error: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
   }
 
@@ -288,6 +301,7 @@ export async function runAgencyOnce(
     selfHeal,
     academyTrained,
     academyResult,
+    academySkippedReason,
     errors,
   };
   options.onCycleComplete?.(result);

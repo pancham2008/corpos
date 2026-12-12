@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.13.0 Automated Security & Architecture Test Suite (142 Tests)
+ * CorpOS v4.14.0 Automated Security & Architecture Test Suite (144 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -50,6 +50,7 @@ for (const envKey of [
   'CORPOS_MONID_KEY',
   'CORPOS_ACADEMY_SLOTS_IST',
   'CORPOS_ACADEMY_AUTO',
+  'CORPOS_CLOUD_EPHEMERAL',
   'CORPOS_OFFLINE_ONLY',
 ]) {
   delete process.env[envKey];
@@ -340,6 +341,13 @@ import {
   runMediaWorkflow,
   runStudioWorkflow,
 } from '../src/business/studioOps.ts';
+import {
+  DESIGN_DNA_ARCHETYPES,
+  DESIGN_DNA_CATALOG,
+  listDesignDnaCatalog,
+  renderCreative3DStageSnippet,
+  selectDesignDna,
+} from '../src/agency/designDnaCatalog.ts';
 import { runCli } from '../cli.mjs';
 
 function makeTempDbPath(label) {
@@ -15069,5 +15077,224 @@ test("142. Part 10A Unlimited Free LLM Fallback & Layer-3 Risky Escalation: answ
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// Part 10B (v4.14.0) Test 143: Framer-Grade 3D Design DNA Studio (24 Styles)
+// ============================================================================
+
+test('143. Part 10B Framer-Grade 3D Design DNA Studio (designDnaCatalog.ts): ships 24 curated styles across 8 service verticals, selects distinct styles per niche/override, embeds pure-HTML 3D motion with reduced-motion + low-memory mobile Auto-Lite guard passing Zoya 100/100 QA, and CLI studio styles executes hermetically', () => {
+  // 1. Verify exact 24 curated styles across 8 archetypes (3 styles per archetype)
+  assert.equal(DESIGN_DNA_CATALOG.length, 24, 'DESIGN_DNA_CATALOG must ship exactly 24 curated styles');
+  assert.equal(DESIGN_DNA_ARCHETYPES.length, 8, 'Must cover exactly 8 service archetypes');
+
+  const uniqueIds = new Set(DESIGN_DNA_CATALOG.map((s) => s.id));
+  assert.equal(uniqueIds.size, 24, 'All 24 Design DNA IDs must be unique');
+
+  for (const archetype of DESIGN_DNA_ARCHETYPES) {
+    const group = listDesignDnaCatalog(archetype);
+    assert.equal(group.length, 3, `Archetype ${archetype} must have exactly 3 distinct styles`);
+    for (const style of group) {
+      assert.equal(style.autoLiteMobileFallback, true, `${style.id} must enable autoLiteMobileFallback`);
+      assert.ok(style.palette.bg && style.palette.accent && style.palette.accentGlow);
+      assert.ok(style.displayFont && style.bodyFont && style.motion3D);
+    }
+  }
+
+  // 2. Verify deterministic selection across niches & explicit overrides
+  const hotelDna = selectDesignDna({ serviceId: 'hotel_qr_menu', niche: 'Family Thali Restaurant' });
+  const darkDineDna = selectDesignDna({ serviceId: 'hotel_qr_menu', niche: 'Fine Dining Dark Lounge' });
+  const clinicDna = selectDesignDna({ serviceId: 'clinic_qr_token', niche: 'Dental Implant Clinic' });
+  const midcDna = selectDesignDna({ serviceId: 'midc_qr_catalog', niche: 'CNC Precision Tools' });
+  const overrideDna = selectDesignDna({ serviceId: 'hotel_qr_menu', styleOverride: 'GOBO_DARK_WEBGL' });
+
+  assert.equal(hotelDna.id, 'MENUMAISON_STICKY');
+  assert.equal(darkDineDna.id, 'OBSIIDIAN_DARK_DINE');
+  assert.equal(clinicDna.id, 'DENTALO_CONVERSION');
+  assert.equal(midcDna.id, 'MOULD_PRECISION_SPEC');
+  assert.equal(overrideDna.id, 'GOBO_DARK_WEBGL');
+  assert.notEqual(hotelDna.id, darkDineDna.id);
+
+  // 3. Verify pure-HTML 3D stage snippet (zero npm deps, perspective + preserve-3d, reduced-motion, Auto-Lite deviceMemory guard, compilable JS)
+  const snippet = renderCreative3DStageSnippet(hotelDna);
+  assert.match(snippet, /perspective:\s*1000px/i);
+  assert.match(snippet, /transform-style:\s*preserve-3d/i);
+  assert.match(snippet, /@media\s*\(prefers-reduced-motion:\s*reduce\)/i);
+  assert.match(snippet, /navigator\.deviceMemory/i);
+  assert.match(snippet, /dna-auto-lite/i);
+  assert.equal(/\bonclick\s*=/i.test(snippet), false, 'Zero inline onclick attributes allowed');
+
+  const snippetScript = snippet.match(/<script[^>]*>([\s\S]*?)<\/script>/i);
+  assert.ok(snippetScript, '3D stage snippet must include lightweight vanilla JS runtime');
+  assert.doesNotThrow(() => new Function(snippetScript[1]), '3D stage JS must compile cleanly');
+
+  // 4. Verify Web Studio single-page, multi-page, and QR micro-app embed Design DNA + pass Zoya 100/100 QA
+  const qrBuild = buildQrMicroAppWithWebStudio({
+    appType: 'hotel_qr_menu',
+    deal: { dealId: 'dna-qr-1', clientName: 'Spice Courtyard', city: 'Pune' },
+    clientBrief: {
+      business_name: 'Spice Courtyard',
+      city_address: 'Kothrud, Pune',
+      whatsapp_number: '919822011223',
+    },
+    styleOverride: 'OBSIIDIAN_DARK_DINE',
+    slotCount: 3,
+    signingSecret: 'hermetic-dna-test-secret-01',
+  });
+  assert.equal(qrBuild.designDna.id, 'OBSIIDIAN_DARK_DINE');
+  assert.ok(qrBuild.html.includes('data-design-dna="OBSIIDIAN_DARK_DINE"'));
+  assert.ok(qrBuild.html.includes('--dna-accent:'));
+  assert.ok(qrBuild.html.includes('navigator.deviceMemory'));
+  assert.equal(qrBuild.qa.passed, true, `QR micro-app failed Zoya QA: ${qrBuild.qa.defects.join('; ')}`);
+  assert.equal(qrBuild.qa.score, 100);
+
+  const singleBuild = buildWebsiteWithWebStudio({
+    deal: { dealId: 'dna-web-1', clientName: 'Arogya Dental Care', niche: 'Dental Clinic' },
+    clientBrief: {
+      business_name: 'Arogya Dental Care',
+      owner_name: 'Dr. Sneha Joshi',
+      owner_qualification: 'BDS, MDS',
+      city_address: 'Baner, Pune',
+      whatsapp_number: '919822011224',
+      services: ['Painless Root Canal', 'Dental Implants', 'Teeth Whitening', 'Clear Aligners'],
+    },
+    styleOverride: 'ALTHEA_CLINICAL_3D',
+    mode: 'final',
+  });
+  assert.equal(singleBuild.designDna.id, 'ALTHEA_CLINICAL_3D');
+  assert.ok(singleBuild.html.includes('data-design-dna="ALTHEA_CLINICAL_3D"'));
+  assert.equal(singleBuild.qa.passed, true, `Single-page site failed Zoya QA: ${singleBuild.qa.defects.join('; ')}`);
+  assert.equal(singleBuild.qa.score, 100);
+
+  // 5. CLI `node cli.mjs studio styles --json` and `--service hotel_qr_menu` execute hermetically
+  const { dir, dbPath } = makeTempDbPath('part10b-dna-cli');
+  try {
+    const cliEnv = { ...process.env, CORPOS_DB_PATH: dbPath, CORPOS_HERMETIC_TEST: '1' };
+    const cliAll = spawnSync(
+      process.execPath,
+      [path.resolve(process.cwd(), 'cli.mjs'), 'studio', 'styles', '--json'],
+      { encoding: 'utf8', env: cliEnv },
+    );
+    assert.equal(cliAll.status, 0, `CLI studio styles failed: ${cliAll.stderr}`);
+    const parsedAll = JSON.parse(cliAll.stdout);
+    assert.equal(parsedAll.count, 24);
+    assert.equal(parsedAll.styles.length, 24);
+
+    const cliHotel = spawnSync(
+      process.execPath,
+      [path.resolve(process.cwd(), 'cli.mjs'), 'studio', 'styles', '--service', 'hotel_qr_menu', '--json'],
+      { encoding: 'utf8', env: cliEnv },
+    );
+    assert.equal(cliHotel.status, 0, `CLI studio styles --service failed: ${cliHotel.stderr}`);
+    const parsedHotel = JSON.parse(cliHotel.stdout);
+    assert.equal(parsedHotel.count, 3);
+    assert.deepEqual(
+      parsedHotel.styles.map((s) => s.id),
+      ['MENUMAISON_STICKY', 'LATTE_WARM_EDITORIAL', 'OBSIIDIAN_DARK_DINE'],
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// Part 10B (v4.14.0) Test 144: Safe Public Agency Page & Ephemeral Cloud Guard
+// ============================================================================
+
+test('144. Part 10B Public Agency Showcase Safe Contact (Janeb+Gobo Hybrid) & Ephemeral Cloud Pulse Academy Guard: verifies public/agency.html exposes ZERO personal phone numbers, includes Safe Pill Callback Form + Floating Bottom Dock + Numbered Demo Index + Pune IST Clock + all 13 synced services passing Zoya 100/100 QA, and verifies CORPOS_CLOUD_EPHEMERAL=1 skips ephemeral Academy runs in runAgencyOnce() and is configured in .github/workflows/corpos-cloud-pulse.yml', async () => {
+  // 1. Verify public/agency.html Safe Contact (ZERO personal phone numbers, tel:, or wa.me/91...)
+  const agencyPath = path.resolve(process.cwd(), 'public/agency.html');
+  const html = fs.readFileSync(agencyPath, 'utf8');
+  const decoded = html.replace(/&#8377;/g, '₹').replace(/&ndash;/g, '–').replace(/&amp;/g, '&');
+
+  assert.equal(/\btel:/i.test(html), false, 'public/agency.html must NEVER expose tel: links');
+  assert.equal(/wa\.me\//i.test(html), false, 'public/agency.html must NEVER expose personal wa.me links');
+  assert.equal(/\+91[\s-]?\d{5,}/i.test(html), false, 'public/agency.html must NEVER expose +91 personal phone numbers');
+  assert.equal(/(?<!\d)[6-9]\d{9}(?!\d)/.test(html), false, 'public/agency.html must NEVER expose raw 10-digit Indian phone numbers');
+
+  // 2. Verify Janeb + Gobo Hybrid visual components, Safe Pill Form, Numbered Demo Index 01-06, Dock, Pune IST Clock, and 3D Auto-Lite
+  assert.match(decoded, /Urbanist/);
+  assert.match(decoded, /Got an idea\?/i);
+  assert.match(decoded, /Let's talk/i);
+  assert.match(decoded, /id="floating-dock"/);
+  assert.match(decoded, /id="pune-ist-clock"/);
+  assert.match(decoded, /Pune, India/);
+  assert.match(decoded, /Asia\/Kolkata/);
+  assert.match(decoded, /hello@corpos\.studio/);
+  assert.match(decoded, /navigator\.deviceMemory/);
+  assert.match(decoded, /01 Hotel QR Menu/);
+  assert.match(decoded, /02 Clinic Token Pass/);
+  assert.match(decoded, /03 Salon & Gym Booking/);
+  assert.match(decoded, /04 Coaching Admission/);
+  assert.match(decoded, /05 MIDC Digital Catalog/);
+  assert.match(decoded, /06 Real Estate Showcase/);
+
+  // Zoya 100/100 QA + secret scan
+  const qa = runExecutableHtmlQa(html, { mode: 'final' });
+  assert.equal(qa.passed, true, `public/agency.html failed Zoya QA (${qa.score}/100): ${qa.defects.join('; ')}`);
+  assert.equal(qa.score, 100);
+  const secrets = scanForSecrets(html);
+  assert.equal(secrets.clean, true);
+
+  // 3. Verify .github/workflows/corpos-cloud-pulse.yml sets CORPOS_CLOUD_EPHEMERAL: "1"
+  const workflowPath = path.resolve(process.cwd(), '.github/workflows/corpos-cloud-pulse.yml');
+  const workflowYaml = fs.readFileSync(workflowPath, 'utf8');
+  assert.match(
+    workflowYaml,
+    /CORPOS_CLOUD_EPHEMERAL:\s*["']?1["']?/,
+    'Cloud Pulse workflow must set CORPOS_CLOUD_EPHEMERAL: "1" to prevent lost ephemeral Academy runs',
+  );
+
+  // 4. Verify runAgencyOnce() skips Academy training at 21:05 IST when CORPOS_CLOUD_EPHEMERAL=1 or skipAcademy=true
+  const { dir, dbPath } = makeTempDbPath('part10b-ephemeral-guard');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+  try {
+    const gateway = createOfflineGateway(storage);
+    const orchestrator = new CorpOSOrchestrator(storage, gateway);
+    const meetings = new BlackboardMeetingEngine(storage, gateway);
+
+    // 2026-04-12 21:05 IST = 2026-04-12T15:35:00Z (active Academy evening slot!)
+    const nineOhFivePmIst = new Date('2026-04-12T15:35:00.000Z');
+    const mockSources = [
+      {
+        videoId: 'ephemeral-test-vid',
+        title: 'Should Never Train On Ephemeral Runner',
+        channelTitle: 'Test Academy',
+        transcript: 'Always ask discovery questions before quoting.',
+      },
+    ];
+
+    const ephemeralRes = await runAgencyOnce(orchestrator, meetings, {
+      env: {
+        CORPOS_CLOUD_EPHEMERAL: '1',
+        CORPOS_ACADEMY_SLOTS_IST: '09:00,21:00',
+        CORPOS_OFFLINE_ONLY: '1',
+      },
+      now: nineOhFivePmIst,
+      academySourcesOverride: mockSources,
+    });
+    assert.equal(ephemeralRes.academyTrained, 0, 'Ephemeral cloud runner must NEVER run Academy training');
+    assert.equal(ephemeralRes.academyResult, null);
+    assert.equal(ephemeralRes.academySkippedReason, 'EPHEMERAL_CLOUD_RUNNER');
+    assert.equal(listSopUpgradeProposals(orchestrator).length, 0, 'Zero ephemeral SOP proposals should be created');
+
+    const flagRes = await runAgencyOnce(orchestrator, meetings, {
+      env: {
+        CORPOS_ACADEMY_SLOTS_IST: '09:00,21:00',
+        CORPOS_OFFLINE_ONLY: '1',
+      },
+      skipAcademy: true,
+      now: nineOhFivePmIst,
+      academySourcesOverride: mockSources,
+    });
+    assert.equal(flagRes.academyTrained, 0, 'skipAcademy=true must skip Academy training');
+    assert.equal(flagRes.academySkippedReason, 'SKIPPED_BY_FLAG');
+    assert.equal(listSopUpgradeProposals(orchestrator).length, 0);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 
 

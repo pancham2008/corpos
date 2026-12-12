@@ -15,6 +15,10 @@ import {
   sanitizeMediaUrl,
   signResourceToken,
 } from '../core/security.ts';
+import {
+  renderCreative3DStageSnippet,
+  selectDesignDna,
+} from './designDnaCatalog.ts';
 
 export const QR_MICRO_APP_TYPES = Object.freeze([
   'hotel_qr_menu',
@@ -1597,6 +1601,7 @@ export function buildQrMicroAppBundle({
   slotCount,
   signingSecret,
   baseUrl,
+  styleOverride = null,
   renderQrSvg,
   buildWebsiteQrStandee,
   runExecutableHtmlQa,
@@ -1608,6 +1613,15 @@ export function buildQrMicroAppBundle({
     );
   }
   const cfg = ARCHETYPE_CONFIGS[normalizedType];
+  const designDna = selectDesignDna({
+    serviceId: normalizedType,
+    niche: clientBrief?.niche || deal?.niche || cfg.label,
+    styleOverride: styleOverride || clientBrief?.design_dna_id || clientBrief?.style_override || null,
+  });
+  const dnaStageFull = renderCreative3DStageSnippet(designDna);
+  const dnaScriptMatch = dnaStageFull.match(/<script[\s\S]*?<\/script>/i);
+  const dnaStageScript = dnaScriptMatch ? dnaScriptMatch[0] : '';
+  const dnaStageMarkup = dnaScriptMatch ? dnaStageFull.replace(dnaScriptMatch[0], '').trim() : dnaStageFull;
   const businessName =
     cleanText(clientBrief?.business_name || deal?.clientName || 'Local Business Desk', 90) ||
     'Local Business Desk';
@@ -1711,7 +1725,7 @@ export function buildQrMicroAppBundle({
   });
 
   const html = `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-design-dna="${escapeHtmlLocal(designDna.id)}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1731,6 +1745,12 @@ export function buildQrMicroAppBundle({
       --ink: ${p.ink};
       --muted: ${p.muted};
       --border: ${p.border};
+      --dna-bg: ${designDna.palette.bg};
+      --dna-surface: ${designDna.palette.surface};
+      --dna-ink: ${designDna.palette.ink};
+      --dna-muted: ${designDna.palette.muted};
+      --dna-accent: ${designDna.palette.accent};
+      --dna-accent-glow: ${designDna.palette.accentGlow};
       --font-heading: ${p.fontHeading};
       --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
     }
@@ -1969,6 +1989,7 @@ export function buildQrMicroAppBundle({
       </div>
       <h1>${escapeHtmlLocal(businessName)}</h1>
       <p class="hero-sub">Fast, mobile-first ${escapeHtmlLocal(cfg.label.toLowerCase())} with tamper-proof QR verification and instant 1-click WhatsApp confirmation.</p>
+      ${dnaStageMarkup}
     </section>
 
     ${interactiveHtml}
@@ -2050,6 +2071,7 @@ export function buildQrMicroAppBundle({
   </div>
 
   <script>${runtimeScript}</script>
+  ${dnaStageScript}
 </body>
 </html>`;
 
@@ -2093,6 +2115,7 @@ export function buildQrMicroAppBundle({
   return {
     appType: normalizedType,
     archetypeLabel: cfg.label,
+    designDna,
     businessName,
     city,
     siteSlug,

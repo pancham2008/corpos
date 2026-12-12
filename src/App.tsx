@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { Suspense, lazy, useMemo, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Box,
@@ -33,18 +33,16 @@ import { OverviewView } from './components/OverviewView.tsx';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { SecurityAuditView } from './components/SecurityAuditView.tsx';
 import type { GraphicsQualityMode } from './components/VirtualOffice3D.tsx';
+import {
+  LazyVirtualOffice3D,
+  VirtualOffice3DBoundary,
+} from './components/office3d/VirtualOffice3DLoader.tsx';
 import { VirtualOfficeView } from './components/VirtualOfficeView.tsx';
 import {
   buildVirtualOfficePresences,
   type OfficeZoneId,
 } from './core/virtualOffice.ts';
 import { useCorpOS } from './hooks/useCorpOS.ts';
-
-const VirtualOffice3D = lazy(() =>
-  import('./components/VirtualOffice3D.tsx').then((m) => ({
-    default: m.VirtualOffice3D,
-  })),
-);
 
 type ShellMode = 'hq3d' | 'control_center';
 
@@ -243,32 +241,37 @@ export default function App() {
 
         {/* Main HQ Surface: AAA 3D Virtual HQ OR Keyboard-Navigable 2D List View */}
         {hqViewMode === '3d' ? (
-          <Suspense
-            fallback={
-              <div className="flex h-dvh w-screen flex-col items-center justify-center gap-2 bg-[#060B15] text-center">
-                <Box className="h-7 w-7 text-sky-400" />
-                <div className="text-sm font-semibold text-slate-100">
-                  Loading AAA 3D Virtual HQ...
-                </div>
-                <div className="text-xs text-slate-400">
-                  {corp.state.agents.length} sculpted specialists · 6 architectural zones · Holographic War Room
-                </div>
-              </div>
-            }
+          <VirtualOffice3DBoundary
+            fullScreen
+            onFallbackTo2D={() => setHqViewMode('2d')}
           >
-            <VirtualOffice3D
-              fullScreen
-              state={corp.state}
-              presences={officePresences}
-              visibleAgentIds={allAgentIds}
-              selectedAgentId={hqSelectedAgentId}
-              graphicsMode={graphicsMode}
-              focusAgentRequest={focusAgentRequest}
-              focusZoneRequest={focusZoneRequest}
-              onSelectAgent={setHqSelectedAgentId}
-              onFallbackTo2D={() => setHqViewMode('2d')}
-            />
-          </Suspense>
+            <Suspense
+              fallback={
+                <div className="flex h-dvh w-screen flex-col items-center justify-center gap-2 bg-[#060B15] text-center">
+                  <Box className="h-7 w-7 text-sky-400" />
+                  <div className="text-sm font-semibold text-slate-100">
+                    Loading AAA 3D Virtual HQ...
+                  </div>
+                  <div className="text-xs text-slate-400">
+                    {corp.state.agents.length} sculpted specialists · 6 architectural zones · Holographic War Room
+                  </div>
+                </div>
+              }
+            >
+              <LazyVirtualOffice3D
+                fullScreen
+                state={corp.state}
+                presences={officePresences}
+                visibleAgentIds={allAgentIds}
+                selectedAgentId={hqSelectedAgentId}
+                graphicsMode={graphicsMode}
+                focusAgentRequest={focusAgentRequest}
+                focusZoneRequest={focusZoneRequest}
+                onSelectAgent={setHqSelectedAgentId}
+                onFallbackTo2D={() => setHqViewMode('2d')}
+              />
+            </Suspense>
+          </VirtualOffice3DBoundary>
         ) : (
           <Hq2DListView
             state={corp.state}

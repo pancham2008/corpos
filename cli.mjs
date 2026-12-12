@@ -107,6 +107,7 @@ import { prepareOutreachForLeadOrDeal } from './src/agency/omnichannelOutreach.t
 import {
   buildMultiPageWebsiteWithWebStudio,
   buildQrMicroAppWithWebStudio,
+  listDesignDnaCatalog,
   QR_MICRO_APP_TYPES,
   slugifyServiceName,
 } from './src/agency/web-studio.mjs';
@@ -1943,6 +1944,29 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
 
     if (cmd === 'studio') {
       const sub = (positionalArgs[0] || '').toLowerCase();
+      if (sub === 'styles') {
+        let rest = positionalArgs.slice(1);
+        const jsonMode = rest.includes('--json');
+        rest = rest.filter((token) => token !== '--json');
+        const parsedSvc = extractFlagValue(rest, '--service');
+        const serviceFilter = (parsedSvc.value || '').trim() || undefined;
+        const styles = listDesignDnaCatalog(serviceFilter);
+
+        if (jsonMode) {
+          console.log(JSON.stringify({ count: styles.length, serviceFilter: serviceFilter || null, styles }, null, 2));
+          return;
+        }
+
+        console.log(
+          `=== CorpOS v4.14.0 Framer-Grade 3D Design DNA Catalog (${styles.length} styles${serviceFilter ? ` for "${serviceFilter}"` : ''}) ===`,
+        );
+        for (const s of styles) {
+          console.log(
+            `  - ${s.id.padEnd(24)} | ${s.archetype.padEnd(22)} | ${s.inspirationName.padEnd(15)} | ${s.themeMode.padEnd(6)} | ${s.displayFont} + ${s.bodyFont} | 3D: ${s.motion3D}`,
+          );
+        }
+        return;
+      }
       if (sub === 'deploy-live') {
         let rest = positionalArgs.slice(1);
         const takeFlag = (flag) => {
@@ -1997,11 +2021,12 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         const owner = (takeFlag('--owner') || '').trim() || undefined;
         const tablesRaw = (takeFlag('--tables') || takeFlag('--slots') || '').trim();
         const baseUrl = (takeFlag('--url') || '').trim() || undefined;
+        const styleOverride = (takeFlag('--style') || '').trim() || undefined;
         const outFlag = (takeFlag('--out') || '').trim();
 
         if (!appType || !company || !QR_MICRO_APP_TYPES.includes(appType)) {
           throw new Error(
-            `Usage: node cli.mjs studio build-qr-app --type <${QR_MICRO_APP_TYPES.join('|')}> --company "<name>" [--city "<city>"] [--whatsapp "<phone>"] [--tables <n>] [--out "<dir>"]`,
+            `Usage: node cli.mjs studio build-qr-app --type <${QR_MICRO_APP_TYPES.join('|')}> --company "<name>" [--city "<city>"] [--whatsapp "<phone>"] [--tables <n>] [--style <dna_id>] [--out "<dir>"]`,
           );
         }
 
@@ -2030,6 +2055,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
           slotCount,
           signingSecret,
           baseUrl,
+          styleOverride,
         });
 
         fs.mkdirSync(outDir, { recursive: true });
@@ -2039,6 +2065,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
 
         console.log(`=== CorpOS Web Studio QR Micro-App Build Complete ===`);
         console.log(`App Type:     ${result.appType} (${result.archetypeLabel})`);
+        console.log(`Design DNA:   ${result.designDna?.id || 'DEFAULT'} (${result.designDna?.inspirationName || 'Studio'} · ${result.designDna?.motion3D || 'glass_cube'})`);
         console.log(`Business:     ${result.businessName} (${result.city})`);
         console.log(`Output Dir:   ${outDir}`);
         console.log(`Files Built:  ${result.manifest.length} (${result.manifest.join(', ')})`);
@@ -2054,7 +2081,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
 
       if (sub !== 'build-multipage') {
         throw new Error(
-          `Usage:\n  node cli.mjs studio build-multipage --company "<name>" --niche "<niche>" [--owner "<name>"] [--qual "<qual>"] [--city "<city>"] [--whatsapp "<phone>"] [--services "<s1,s2,...>"] [--out "<dir>"]\n  node cli.mjs studio build-qr-app --type <${QR_MICRO_APP_TYPES.join('|')}> --company "<name>" [--city "<city>"] [--whatsapp "<phone>"] [--tables <n>] [--out "<dir>"]\n  node cli.mjs studio deploy-live <dir> --project <slug>`,
+          `Usage:\n  node cli.mjs studio styles [--service <service_id>] [--json]\n  node cli.mjs studio build-multipage --company "<name>" --niche "<niche>" [--owner "<name>"] [--qual "<qual>"] [--city "<city>"] [--whatsapp "<phone>"] [--services "<s1,s2,...>"] [--style <dna_id>] [--out "<dir>"]\n  node cli.mjs studio build-qr-app --type <${QR_MICRO_APP_TYPES.join('|')}> --company "<name>" [--city "<city>"] [--whatsapp "<phone>"] [--tables <n>] [--style <dna_id>] [--out "<dir>"]\n  node cli.mjs studio deploy-live <dir> --project <slug>`,
         );
       }
       let rest = positionalArgs.slice(1);
@@ -2070,11 +2097,12 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       const city = (takeFlag('--city') || '').trim() || null;
       const whatsapp = (takeFlag('--whatsapp') || '').trim() || null;
       const servicesRaw = (takeFlag('--services') || '').trim();
+      const styleOverride = (takeFlag('--style') || '').trim() || undefined;
       const outFlag = (takeFlag('--out') || '').trim();
 
       if (!company || !niche) {
         throw new Error(
-          'Usage: node cli.mjs studio build-multipage --company "<name>" --niche "<niche>" [--owner "<name>"] [--qual "<qual>"] [--city "<city>"] [--whatsapp "<phone>"] [--out "<dir>"]',
+          'Usage: node cli.mjs studio build-multipage --company "<name>" --niche "<niche>" [--owner "<name>"] [--qual "<qual>"] [--city "<city>"] [--whatsapp "<phone>"] [--style <dna_id>] [--out "<dir>"]',
         );
       }
 
@@ -2102,6 +2130,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
           whatsapp_number: whatsapp,
           services,
         },
+        styleOverride,
         mode: 'final',
       });
 
@@ -2112,6 +2141,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
 
       console.log(`=== CorpOS Web Studio Multi-Page Build Complete ===`);
       console.log(`Business:     ${result.copySpec.businessName} (${result.copySpec.niche})`);
+      console.log(`Design DNA:   ${result.designDna?.id || 'WAYAN_STRUCTURED_10P'} (${result.designDna?.inspirationName || 'Wayan'} · ${result.designDna?.motion3D || 'stacking_cards'})`);
       console.log(`Output Dir:   ${outDir}`);
       console.log(`Pages Built:  ${result.pageCount} (${result.manifest.join(', ')})`);
       console.log(
@@ -2329,6 +2359,7 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
 
     if (cmd === 'run-agency' || cmd === 'cloud-pulse') {
       const once = cmd === 'cloud-pulse' || positionalArgs.includes('--once');
+      const skipAcademy = positionalArgs.includes('--skip-academy');
       const controller = new AbortController();
       const onSignal = () => {
         console.log('\nStopping CorpOS Unified Agency Runner gracefully...');
@@ -2349,16 +2380,18 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
           ? await runCloudPulse(orchestrator, meetings, {
               env,
               fetchImpl,
+              skipAcademy,
               signal: controller.signal,
             })
           : await runAgencyLoop(orchestrator, meetings, {
               once: false,
               env,
               fetchImpl,
+              skipAcademy,
               signal: controller.signal,
               onCycleComplete: (cycle) => {
                 console.log(
-                  `[${cycle.ranAt}] Cycle #${cycle.cycleNumber}: edge=${cycle.edgeDrain?.processedCount ?? 0} telegram=${cycle.telegramPoll?.processed.length ?? 0} gmail=${cycle.gmailSync?.processed.length ?? 0} followups=${cycle.followupsDueCount} healedDeals=${cycle.selfHeal?.recoveredDeals.length ?? 0} academyTrained=${cycle.academyTrained}`,
+                  `[${cycle.ranAt}] Cycle #${cycle.cycleNumber}: edge=${cycle.edgeDrain?.processedCount ?? 0} telegram=${cycle.telegramPoll?.processed.length ?? 0} gmail=${cycle.gmailSync?.processed.length ?? 0} followups=${cycle.followupsDueCount} healedDeals=${cycle.selfHeal?.recoveredDeals.length ?? 0} academyTrained=${cycle.academyTrained}${cycle.academySkippedReason ? ` (${cycle.academySkippedReason})` : ''}`,
                 );
               },
             });

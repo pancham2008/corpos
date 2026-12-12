@@ -43,4 +43,5 @@ jobs:
           CORPOS_PAYEE_NAME: ${{ secrets.CORPOS_PAYEE_NAME }}
           CORPOS_CF_EDGE_URL: ${{ secrets.CORPOS_CF_EDGE_URL }}
           CORPOS_CF_EDGE_SECRET: ${{ secrets.CORPOS_CF_EDGE_SECRET }}
+          CORPOS_CLOUD_EPHEMERAL: "1"
         run: node cli.mjs run-agency --once

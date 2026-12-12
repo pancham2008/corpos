@@ -19,6 +19,21 @@ import {
   QR_MICRO_APP_TYPES,
   verifyMicroAppSignedToken,
 } from './qrMicroApps.mjs';
+import {
+  DESIGN_DNA_ARCHETYPES,
+  DESIGN_DNA_CATALOG,
+  listDesignDnaCatalog,
+  renderCreative3DStageSnippet,
+  selectDesignDna,
+} from './designDnaCatalog.ts';
+
+export {
+  DESIGN_DNA_ARCHETYPES,
+  DESIGN_DNA_CATALOG,
+  listDesignDnaCatalog,
+  renderCreative3DStageSnippet,
+  selectDesignDna,
+};
 
 /**
  * Escapes HTML special characters to prevent XSS / broken markup.
@@ -870,12 +885,24 @@ function applyDynamicColorOverrides(basePalette, sources) {
  * layered surface tokens, dynamic client color/theme overrides, and a 10-section
  * conversion architecture (including Meet the Leader & 3-Step Visit Journey).
  */
-export function runAditiUxBlueprint({ deal, clientBrief = null, revisionNotes = [], dealEvents = [] }) {
+export function runAditiUxBlueprint({
+  deal,
+  clientBrief = null,
+  revisionNotes = [],
+  dealEvents = [],
+  serviceId = null,
+  styleOverride = null,
+}) {
   const businessName = sanitizeClientCopy(clientBrief?.business_name || deal?.clientName || 'Your Business');
   const niche = sanitizeStudioNiche(deal?.niche || 'Local Business Services');
   const industryKey = detectIndustryKey(niche, businessName);
   const basePalette = INDUSTRY_PALETTES[industryKey] || INDUSTRY_PALETTES.default;
   const typography = INDUSTRY_TYPOGRAPHY[industryKey] || INDUSTRY_TYPOGRAPHY.default;
+  const designDna = selectDesignDna({
+    serviceId: serviceId || clientBrief?.service_id || deal?.serviceId || null,
+    niche: `${niche} ${clientBrief?.style_preference || ''}`.trim(),
+    styleOverride: styleOverride || clientBrief?.design_dna_id || clientBrief?.style_override || null,
+  });
 
   // Apply brief first, then revisionNotes in chronological order so latest revision wins!
   const colorSources = [
@@ -951,6 +978,7 @@ export function runAditiUxBlueprint({ deal, clientBrief = null, revisionNotes = 
     industryKey,
     themeMode,
     overrideReason,
+    designDna,
     palette,
     typography: { ...typography },
     sectionOrder: [
@@ -2310,8 +2338,11 @@ export function runDevanshRohanBuild({
   const headerPrimaryCtaHref = verifiedWaDigits ? escapeHtml(directWaHref) : '#booking';
   const headerPrimaryCtaTarget = verifiedWaDigits ? ' target="_blank" rel="noopener noreferrer"' : '';
 
+  const designDna = uxSpec.designDna || selectDesignDna({ niche: copySpec.niche });
+  const dnaStageHtml = renderCreative3DStageSnippet(designDna);
+
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-design-dna="${escapeHtml(designDna.id)}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -3446,6 +3477,7 @@ ${previewMarkup}
           <div class="trust-strip">
 ${trustStatsHtml}
           </div>
+          ${dnaStageHtml}
         </div>
         <aside class="hero-card" aria-label="Quick Visit Details">
           <div class="hero-card-head">
@@ -4354,6 +4386,8 @@ export function buildWebsiteWithWebStudio({
   dealEvents = [],
   mode = 'preview',
   whatsappPhone = null,
+  serviceId = null,
+  styleOverride = null,
   onStageEvent = null,
 }) {
   const stageEvents = [];
@@ -4375,12 +4409,15 @@ export function buildWebsiteWithWebStudio({
     clientBrief: cleanBrief,
     revisionNotes,
     dealEvents,
+    serviceId,
+    styleOverride,
   });
   emitStage('prod-ux', 'UX_SPEC_CREATED', {
     industryKey: uxSpec.industryKey,
     themeMode: uxSpec.themeMode,
     primaryColor: uxSpec.palette.primary,
     headingFont: uxSpec.typography?.headingName || 'Fraunces',
+    designDnaId: uxSpec.designDna?.id || 'JANEB_CLEAN_3D',
     overrideReason: uxSpec.overrideReason,
   });
 
@@ -4494,6 +4531,7 @@ export function buildWebsiteWithWebStudio({
   return {
     html,
     uxSpec,
+    designDna: uxSpec.designDna,
     copySpec,
     qa,
     repairPasses,
@@ -5375,8 +5413,10 @@ function renderMultiPageShell({
     <a class="sticky-action sticky-action--primary" href="${escapeHtml(bookAnchorHref)}"><span>Book Slot</span></a>
   </nav>`;
 
+  const designDnaId = uxSpec?.designDna?.id || 'WAYAN_STRUCTURED_10P';
+
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-design-dna="${escapeHtml(designDnaId)}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -5680,6 +5720,7 @@ export function buildMultiPageWebsiteWithWebStudio({
   dealEvents = [],
   mode = 'final',
   whatsappPhone = null,
+  styleOverride = null,
   onStageEvent = null,
 }) {
   const stageEvents = [];
@@ -5698,12 +5739,15 @@ export function buildMultiPageWebsiteWithWebStudio({
     clientBrief: cleanBrief,
     revisionNotes,
     dealEvents,
+    serviceId: 'multipage_business',
+    styleOverride,
   });
   emitStage('prod-ux', 'UX_SPEC_CREATED', {
     industryKey: uxSpec.industryKey,
     themeMode: uxSpec.themeMode,
     primaryColor: uxSpec.palette.primary,
     headingFont: uxSpec.typography?.headingName || 'Fraunces',
+    designDnaId: uxSpec.designDna?.id || 'WAYAN_STRUCTURED_10P',
     multipage: true,
   });
 
@@ -5988,6 +6032,7 @@ export function buildMultiPageWebsiteWithWebStudio({
           <div class="trust-strip">
 ${trustStatsHtml}
           </div>
+          ${renderCreative3DStageSnippet(uxSpec.designDna)}
         </div>
         <aside class="hero-card" aria-label="Quick Visit Details">
           <div class="hero-card-head">
@@ -6484,6 +6529,7 @@ ${serviceBookingHtml}`,
     pageCount: manifest.length,
     manifest,
     uxSpec,
+    designDna: uxSpec.designDna,
     copySpec,
     qa,
     stageEvents,
@@ -7041,6 +7087,7 @@ export function buildQrMicroAppWithWebStudio({
   slotCount,
   signingSecret,
   baseUrl,
+  styleOverride = null,
 }) {
   return buildQrMicroAppBundle({
     appType,
@@ -7050,6 +7097,7 @@ export function buildQrMicroAppWithWebStudio({
     slotCount,
     signingSecret,
     baseUrl,
+    styleOverride,
     renderQrSvg,
     buildWebsiteQrStandee,
     runExecutableHtmlQa,

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useMemo, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Box,
@@ -28,10 +28,10 @@ import {
   type OfficeFilterId,
 } from '../core/virtualOffice.ts';
 import { AgentDeskDrawer, AgentPortraitSvg } from './AgentDeskDrawer.tsx';
-
-const VirtualOffice3D = lazy(() =>
-  import('./VirtualOffice3D.tsx').then((m) => ({ default: m.VirtualOffice3D })),
-);
+import {
+  LazyVirtualOffice3D,
+  VirtualOffice3DBoundary,
+} from './office3d/VirtualOffice3DLoader.tsx';
 
 interface VirtualOfficeViewProps {
   state: PersistedCorpState;
@@ -674,28 +674,30 @@ export function VirtualOfficeView({
 
       {/* Main 2D Floorplan (Responsive Zero-Overflow Mobile + Desktop SVG) OR 3D Isometric Office */}
       {viewMode === '3d' ? (
-        <Suspense
-          fallback={
-            <div className="flex h-[460px] w-full flex-col items-center justify-center gap-2 rounded-xl border border-slate-800 bg-[#070b14] p-6 text-center sm:h-[540px]">
-              <Box className="h-7 w-7 text-sky-400" />
-              <div className="text-sm font-semibold text-slate-100">
-                Loading 3D Isometric Virtual Office...
+        <VirtualOffice3DBoundary onFallbackTo2D={() => setViewMode('2d')}>
+          <Suspense
+            fallback={
+              <div className="flex h-[460px] w-full flex-col items-center justify-center gap-2 rounded-xl border border-slate-800 bg-[#070b14] p-6 text-center sm:h-[540px]">
+                <Box className="h-7 w-7 text-sky-400" />
+                <div className="text-sm font-semibold text-slate-100">
+                  Loading 3D Isometric Virtual Office...
+                </div>
+                <p className="text-xs text-slate-400">
+                  Building {presences.length} procedural desks, 6 zones, and the Central Holographic War Room
+                </p>
               </div>
-              <p className="text-xs text-slate-400">
-                Building {presences.length} procedural desks, 6 zones, and the Central Holographic War Room
-              </p>
-            </div>
-          }
-        >
-          <VirtualOffice3D
-            state={state}
-            presences={presences}
-            visibleAgentIds={visibleIds}
-            selectedAgentId={selectedAgentId}
-            onSelectAgent={setSelectedAgentId}
-            onFallbackTo2D={() => setViewMode('2d')}
-          />
-        </Suspense>
+            }
+          >
+            <LazyVirtualOffice3D
+              state={state}
+              presences={presences}
+              visibleAgentIds={visibleIds}
+              selectedAgentId={selectedAgentId}
+              onSelectAgent={setSelectedAgentId}
+              onFallbackTo2D={() => setViewMode('2d')}
+            />
+          </Suspense>
+        </VirtualOffice3DBoundary>
       ) : (
         <div className="w-full overflow-x-hidden">
           {/* Mobile & Tablet (< lg): Responsive Zero-Overflow 2-Column Compact Zone Floorplan */}
