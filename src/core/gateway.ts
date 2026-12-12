@@ -14,11 +14,13 @@
  * - Automatic HTTP 429 / 5xx / timeout failover -> Degraded Offline Mode
  */
 
+import { formatAgentSystemPrompt } from './agentSops.ts';
 import { stampLegalOutput } from './analytics.ts';
 import { nowIso } from './crypto.ts';
 import { CORE_DEPARTMENTS } from './registry.ts';
 import { createAuditEntry, scanForSecrets } from './security.ts';
 import type {
+  Agent,
   DepartmentId,
   ProviderByokConfig,
   ProviderId,
@@ -33,10 +35,25 @@ export interface GatewayRequest {
   department: DepartmentId;
   purpose: string;
   prompt: string;
+  /** Optional explicit SOP system prompt override; auto-resolved from agent SOP contract when omitted */
+  systemPrompt?: string;
   maxTokens?: number;
   timeoutMs?: number;
   /** Optional deterministic local response generator when offline or failed over */
   deterministicFallback?: () => string;
+}
+
+/**
+ * Pure helper assembling an agent's strict SOP Contract system prompt + user task prompt.
+ */
+export function assembleAgentPromptPayload(
+  agent: Agent,
+  userPrompt: string,
+): { systemPrompt: string; userPrompt: string } {
+  return {
+    systemPrompt: formatAgentSystemPrompt(agent),
+    userPrompt,
+  };
 }
 
 export interface GatewayResponse {
@@ -385,11 +402,31 @@ export class ModelGateway {
     await this.storage.appendAudit(entry);
   }
 
+  private resolveSystemPromptForActor(
+    actorId: string,
+    explicitSystemPrompt?: string,
+  ): string {
+    if (typeof explicitSystemPrompt === 'string' && explicitSystemPrompt.trim()) {
+      return explicitSystemPrompt.trim();
+    }
+    try {
+      const state = this.storage.getState();
+      const agent = state.agents.find((a) => a.id === actorId);
+      if (agent) {
+        return formatAgentSystemPrompt(agent);
+      }
+    } catch {
+      // Storage may not be initialized yet; safely skip auto-resolution
+    }
+    return '';
+  }
+
   private async invokeRemoteProvider(
     providerId: Exclude<ProviderId, 'deterministic_offline'>,
     prompt: string,
     maxTokens: number,
     timeoutMs: number,
+    systemPrompt = '',
   ): Promise<{
     status: number;
     latencyMs: number;
@@ -406,12 +443,21 @@ export class ModelGateway {
       let url = '';
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       let body: Record<string, unknown> = {};
+      const chatMessages = systemPrompt
+        ? [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: prompt },
+          ]
+        : [{ role: 'user', content: prompt }];
 
       if (providerId === 'gemini_free') {
         const model = this.config.geminiModel || DEFAULT_PROVIDER_MODELS.gemini_free;
         url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
         headers['x-goog-api-key'] = this.config.geminiApiKey ?? '';
         body = {
+          ...(systemPrompt
+            ? { systemInstruction: { parts: [{ text: systemPrompt }] } }
+            : {}),
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
           generationConfig: { maxOutputTokens: maxTokens, temperature: 0.2 },
         };
@@ -420,7 +466,7 @@ export class ModelGateway {
         headers.Authorization = `Bearer ${this.config.groqApiKey ?? ''}`;
         body = {
           model: this.config.groqModel || DEFAULT_PROVIDER_MODELS.groq_free,
-          messages: [{ role: 'user', content: prompt }],
+          messages: chatMessages,
           max_tokens: maxTokens,
           temperature: 0.2,
         };
@@ -430,18 +476,18 @@ export class ModelGateway {
         url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(this.config.cloudflareAccountId ?? '')}/ai/run/${model}`;
         headers.Authorization = `Bearer ${this.config.cloudflareApiToken ?? ''}`;
         body = {
-          messages: [{ role: 'user', content: prompt }],
+          messages: chatMessages,
           max_tokens: maxTokens,
         };
       } else if (providerId === 'openrouter_free') {
         url = 'https://openrouter.ai/api/v1/chat/completions';
         headers.Authorization = `Bearer ${this.config.openrouterApiKey ?? ''}`;
         headers['HTTP-Referer'] = 'https://praduman-supanekar.github.io';
-        headers['X-Title'] = 'CorpOS v3.0.0';
+        headers['X-Title'] = 'CorpOS v4.6.0';
         body = {
           model:
             this.config.openrouterModel || DEFAULT_PROVIDER_MODELS.openrouter_free,
-          messages: [{ role: 'user', content: prompt }],
+          messages: chatMessages,
           max_tokens: maxTokens,
         };
       } else if (providerId === 'local_llamacpp') {
@@ -453,7 +499,7 @@ export class ModelGateway {
         body = {
           model:
             this.config.localLlamaModel || DEFAULT_PROVIDER_MODELS.local_llamacpp,
-          messages: [{ role: 'user', content: prompt }],
+          messages: chatMessages,
           max_tokens: maxTokens,
           temperature: 0.2,
         };
@@ -607,8 +653,15 @@ export class ModelGateway {
    */
   async complete(req: GatewayRequest): Promise<GatewayResponse> {
     const started = Date.now();
+    const effectiveSystemPrompt = this.resolveSystemPromptForActor(
+      req.actorId,
+      req.systemPrompt,
+    );
     // 1. Mandatory Pre-Model Secret Scanner (ASI01 / ASI06)
-    const dlp = scanForSecrets(req.prompt);
+    const dlpInput = effectiveSystemPrompt
+      ? `${effectiveSystemPrompt}\n\n${req.prompt}`
+      : req.prompt;
+    const dlp = scanForSecrets(dlpInput);
     if (!dlp.clean) {
       const summary = dlp.findings.map((f) => `${f.ruleId}(${f.maskedSample})`).join(', ');
       await this.appendAudit(
@@ -733,6 +786,7 @@ export class ModelGateway {
         req.prompt,
         maxTokens,
         timeoutMs,
+        effectiveSystemPrompt,
       );
 
       if (remoteResult.status === 200 && remoteResult.text) {

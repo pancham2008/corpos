@@ -72,6 +72,16 @@ export interface PromptVersion {
   promptSha256: string;
 }
 
+export interface AgentSopContract {
+  version: string;
+  mission: string;
+  inputContract: string[];
+  stepByStepSop: string[];
+  hardConstraints: string[];
+  outputContract: string;
+  selfCheckRubric: string[];
+}
+
 export interface Agent {
   id: string;
   name: string;
@@ -84,6 +94,7 @@ export interface Agent {
   activePromptVersion: number;
   manifest: CapabilityManifest;
   agentCard: AgentCard;
+  sopContract?: AgentSopContract;
   createdAt: string;
   updatedAt: string;
 }

@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { findAgentSopContract } from '../core/agentSops.ts';
 import { createDefaultCompanyBrain } from '../core/companyBrain.ts';
 import { createDefaultRegistry } from '../core/registry.ts';
 import { createDefaultMcpTools } from '../core/security.ts';
@@ -884,6 +885,7 @@ export class SqliteStorageAdapter {
         activePromptVersion: r.active_prompt_version,
         manifest: JSON.parse(r.manifest_json),
         agentCard: JSON.parse(r.agent_card_json),
+        sopContract: findAgentSopContract(r.id),
         createdAt: r.created_at,
         updatedAt: r.updated_at,
       }));

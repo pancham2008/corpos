@@ -3,6 +3,7 @@
  * with unique human-style names, SHA-256 signed Capability Manifests, A2A v1.0 AgentCards, and versioned prompts.
  */
 
+import { formatAgentSystemPrompt, getAgentSopContract } from './agentSops.ts';
 import { sha256Canonical, sha256Hex, nowIso } from './crypto.ts';
 import type {
   Agent,
@@ -1676,7 +1677,8 @@ export async function createDefaultRegistry(timestamp = nowIso()): Promise<{
       manifestSha256: manifest.signatureSha256,
     };
 
-    agents.push({
+    const sopContract = getAgentSopContract(seed.id);
+    const agent: Agent = {
       id: seed.id,
       name: seed.name,
       title: seed.title,
@@ -1688,12 +1690,17 @@ export async function createDefaultRegistry(timestamp = nowIso()): Promise<{
       activePromptVersion: 2,
       manifest,
       agentCard,
+      sopContract,
       createdAt: timestamp,
       updatedAt: timestamp,
-    });
+    };
 
-    const v1Hash = await sha256Hex(`${seed.id}:v1:${seed.v1Prompt}`);
-    const v2Hash = await sha256Hex(`${seed.id}:v2:${seed.v2Prompt}`);
+    agents.push(agent);
+
+    const v1PromptWithRef = `${seed.v1Prompt}\n\n[SOP Reference: ${sopContract.version} — ${sopContract.mission}]`;
+    const v2SopPrompt = formatAgentSystemPrompt(agent);
+    const v1Hash = await sha256Hex(`${seed.id}:v1:${v1PromptWithRef}`);
+    const v2Hash = await sha256Hex(`${seed.id}:v2:${v2SopPrompt}`);
 
     promptVersions.push(
       {
@@ -1701,7 +1708,7 @@ export async function createDefaultRegistry(timestamp = nowIso()): Promise<{
         agentId: seed.id,
         version: 1,
         label: 'v1.0 Baseline Charter',
-        systemPrompt: seed.v1Prompt,
+        systemPrompt: v1PromptWithRef,
         authoredBy: 'hr-manager',
         createdAt: timestamp,
         promptSha256: v1Hash,
@@ -1710,8 +1717,8 @@ export async function createDefaultRegistry(timestamp = nowIso()): Promise<{
         id: `pv-${seed.id}-2`,
         agentId: seed.id,
         version: 2,
-        label: 'v3.0 OWASP ASI Hardened',
-        systemPrompt: seed.v2Prompt,
+        label: 'v4.6 Strict SOP Contract (OWASP ASI Hardened)',
+        systemPrompt: v2SopPrompt,
         authoredBy: 'sec-ciso',
         createdAt: timestamp,
         promptSha256: v2Hash,

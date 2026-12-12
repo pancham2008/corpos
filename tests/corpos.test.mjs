@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.6.0 Automated Security & Architecture Test Suite (110 Tests)
+ * CorpOS v4.6.0 Automated Security & Architecture Test Suite (114 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -59,11 +59,22 @@ import {
   DEFAULT_PROVIDER_MODELS,
   GEMINI_FALLBACK_MODEL,
   ModelGateway,
+  assembleAgentPromptPayload,
   readEnvGatewayConfig,
 } from '../src/core/gateway.ts';
+import {
+  AGENT_SOP_CONTRACTS,
+  auditAllAgentSops,
+  formatAgentSystemPrompt,
+  getAgentSopContract,
+} from '../src/core/agentSops.ts';
 import { MemoryAccessError } from '../src/core/memory.ts';
 import { LEGAL_DISCLAIMER_STAMP } from '../src/core/analytics.ts';
-import { CORE_DEPARTMENTS, verifyCapabilityManifest } from '../src/core/registry.ts';
+import {
+  CORE_DEPARTMENTS,
+  createDefaultRegistry,
+  verifyCapabilityManifest,
+} from '../src/core/registry.ts';
 import { runAutonomousTick, setScheduledJobEnabled } from '../src/core/scheduler.ts';
 import { delegateToExternalA2AWorker } from '../src/core/a2aBridge.ts';
 import { scanForSecrets, verifyAuditChain } from '../src/core/security.ts';
@@ -10754,6 +10765,263 @@ test('110. Boutique 2026 Final Production Build strips all preview banners/water
   assert.ok(html.includes('prefers-reduced-motion'));
   assert.ok(html.includes('https://wa.me/919899001122'));
 });
+
+test('111. 38-Agent SOP Contract Catalog passes auditAllAgentSops (38/38) with unique missions, strict rules, prompt versions, and SQLite hydration', async () => {
+  const { agents, promptVersions } = await createDefaultRegistry();
+  assert.equal(agents.length, 38);
+  assert.equal(Object.keys(AGENT_SOP_CONTRACTS).length, 38);
+
+  const audit = auditAllAgentSops(agents);
+  assert.equal(audit.total, 38);
+  assert.equal(audit.passed, 38, `Unexpected SOP audit failures: ${JSON.stringify(audit.failures)}`);
+  assert.equal(audit.failures.length, 0);
+
+  const uniqueMissions = new Set();
+  for (const agent of agents) {
+    assert.ok(agent.sopContract, `Missing sopContract on agent ${agent.id}`);
+    assert.ok(agent.sopContract.stepByStepSop.length >= 4, `${agent.id} needs >= 4 SOP steps`);
+    assert.ok(agent.sopContract.hardConstraints.length >= 4, `${agent.id} needs >= 4 hard constraints`);
+    assert.ok(agent.sopContract.selfCheckRubric.length >= 3, `${agent.id} needs >= 3 self-check items`);
+    uniqueMissions.add(agent.sopContract.mission.trim().toLowerCase());
+
+    const formatted = formatAgentSystemPrompt(agent);
+    assert.ok(formatted.length >= 450, `${agent.id} formatted prompt too short (${formatted.length})`);
+    assert.ok(formatted.includes('## HARD CONSTRAINTS (NEVER DO)'));
+    assert.ok(formatted.includes('## PRE-HANDOFF SELF-CHECK RUBRIC'));
+
+    // Verify active v2 PromptVersion carries the strict SOP contract while manifest signature stays valid
+    const v2 = promptVersions.find((pv) => pv.agentId === agent.id && pv.version === 2);
+    assert.ok(v2, `Missing v2 promptVersion for ${agent.id}`);
+    assert.equal(v2.systemPrompt, formatted);
+    assert.equal(await verifyCapabilityManifest(agent.manifest), true);
+  }
+  assert.equal(uniqueMissions.size, 38, 'Every agent must have a unique mission');
+
+  // Verify SQLite adapter hydrates sopContract across all 38 persisted agents
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-sop-111-'));
+  const dbPath = path.join(tmpDir, 'corpos.sqlite');
+  const storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+    const persistedAgents = storage.getState().agents;
+    assert.equal(persistedAgents.length, 38);
+    const dbAudit = auditAllAgentSops(persistedAgents);
+    assert.equal(dbAudit.passed, 38);
+    assert.equal(dbAudit.failures.length, 0);
+  } finally {
+    storage.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Negative check: auditAllAgentSops flags duplicate missions & insufficient steps/constraints
+  const brokenAgents = [
+    {
+      ...agents[0],
+      sopContract: {
+        ...agents[0].sopContract,
+        stepByStepSop: ['Only one step'],
+        hardConstraints: ['Only one rule'],
+        selfCheckRubric: ['Only one check'],
+      },
+    },
+    {
+      ...agents[1],
+      sopContract: {
+        ...agents[1].sopContract,
+        mission: agents[0].sopContract.mission,
+      },
+    },
+  ];
+  const brokenAudit = auditAllAgentSops(brokenAgents);
+  assert.equal(brokenAudit.passed, 0);
+  assert.equal(brokenAudit.failures.length, 2);
+  assert.ok(brokenAudit.failures[0].issues.some((i) => i.startsWith('INSUFFICIENT_SOP_STEPS')));
+  assert.ok(brokenAudit.failures[1].issues.some((i) => i.startsWith('DUPLICATE_MISSION_WITH_')));
+});
+
+test('112. Domain-specific hard constraints verified on core revenue, engineering, security, finance, legal & ops specialists', () => {
+  const joined = (agentId) => {
+    const c = getAgentSopContract(agentId);
+    return [c.mission, ...c.inputContract, ...c.stepByStepSop, ...c.hardConstraints, c.outputContract, ...c.selfCheckRubric].join('\n');
+  };
+
+  // Priya (sales-support): Marathi/Hindi/Indian place guard + 4-stage revision loop + HARD_OPT_OUT
+  const priya = joined('sales-support');
+  assert.match(priya, /Marathi|Hindi/i);
+  assert.match(priya, /place|village|road/i);
+  assert.match(priya, /4-Stage|Revision Loop/i);
+  assert.match(priya, /HARD_OPT_OUT/);
+
+  // Aditi (prod-ux): Editorial typography, Bento, WCAG AA >= 4.5:1, dynamic color overrides
+  const aditi = joined('prod-ux');
+  assert.match(aditi, /Fraunces|Playfair Display/i);
+  assert.match(aditi, /WCAG AA/i);
+  assert.match(aditi, /4\.5:1/);
+  assert.match(aditi, /Bento/i);
+
+  // Meera (sales-copywriter): 75-125 words, primary_hook, zero hype, zero fake doctors
+  const meera = joined('sales-copywriter');
+  assert.match(meera, /75.?125/);
+  assert.match(meera, /primary_hook/);
+  assert.match(meera, /NEVER fabricate doctor names/i);
+
+  // Devansh (eng-frontend): mobile-sticky-bar, prefers-reduced-motion, zero wa.me/?
+  const devansh = joined('eng-frontend');
+  assert.match(devansh, /mobile-sticky-bar/);
+  assert.match(devansh, /prefers-reduced-motion/);
+  assert.match(devansh, /wa\.me\/\?/);
+
+  // Zoya (qa-design-critic): new Function, label leaks, CLI flags, Preview vs Final watermark
+  const zoya = joined('qa-design-critic');
+  assert.match(zoya, /new Function/);
+  assert.match(zoya, /Address:/);
+  assert.match(zoya, /--name/);
+  assert.match(zoya, /ownerName/);
+
+  // Vikrant (ops-telegram-router): <500ms answerCallbackQuery, CORPOS_TELEGRAM_CHAT_ID, anti-double-click
+  const vikrant = joined('ops-telegram-router');
+  assert.match(vikrant, /500ms/);
+  assert.match(vikrant, /CORPOS_TELEGRAM_CHAT_ID/);
+  assert.match(vikrant, /editMessageReplyMarkup/);
+
+  // Aryan (ops-auth-keeper): CORPOS_GMAIL_REFRESH_TOKEN, 1-shot 401 retry, zero token persistence
+  const aryan = joined('ops-auth-keeper');
+  assert.match(aryan, /CORPOS_GMAIL_REFRESH_TOKEN/);
+  assert.match(aryan, /401/);
+  assert.match(aryan, /NEVER persist OAuth access tokens/i);
+
+  // Raghav, Kavya, Kabir, Ananya, Rajesh
+  assert.match(joined('sales-prospector'), /OpenStreetMap.*HARD_OPT_OUT/s);
+  assert.match(joined('sales-auditor'), /SSRF.*50 KB.*primary_hook/s);
+  assert.match(joined('sales-followup'), /max_followups = 2.*gmailThreadId/s);
+  assert.match(joined('sales-portfolio'), /OBJECTION_PRICE.*snooze_until.*sample_project/s);
+  assert.match(joined('sales-director'), /pipeline analytics.*\/stats.*NEVER estimate/s);
+
+  // Nikhil (FINANCIAL_TX ₹0), Meenakshi (legal disclaimer), Isha (ASI03 independent verification)
+  assert.match(joined('fin-cfo'), /FINANCIAL_TX.*₹0/s);
+  assert.match(joined('legal-manager'), /PRELIMINARY AI ASSESSMENT — NOT LEGAL ADVICE/);
+  assert.match(joined('eng-qa'), /ASI03.*NEVER self-verify/s);
+});
+
+test('113. ModelGateway & CorpOSOrchestrator inject strict agent SOP contracts (HARD CONSTRAINTS + SELF-CHECK RUBRIC) into live LLM payloads', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-sop-113-'));
+  const dbPath = path.join(tmpDir, 'corpos.sqlite');
+  const storage = new SqliteStorageAdapter(dbPath);
+  try {
+    await storage.init();
+
+    // 1. Pure helper verification
+    const priya = storage.getState().agents.find((a) => a.id === 'sales-support');
+    assert.ok(priya);
+    const assembled = assembleAgentPromptPayload(priya, 'Parse clinic onboarding reply');
+    assert.ok(assembled.systemPrompt.includes('## HARD CONSTRAINTS (NEVER DO)'));
+    assert.ok(assembled.systemPrompt.includes('## PRE-HANDOFF SELF-CHECK RUBRIC'));
+    assert.equal(assembled.userPrompt, 'Parse clinic onboarding reply');
+
+    // 2. Verify Gemini gateway payload injects systemInstruction with SOP contract
+    const capturedBodies = [];
+    const mockGeminiFetch = async (_url, init) => {
+      capturedBodies.push(JSON.parse(String(init?.body || '{}')));
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'SOP-compliant Gemini response.' }] } }],
+          usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 18 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const geminiGateway = new ModelGateway(
+      storage,
+      { geminiApiKey: 'test-hermetic-gemini-key', preferredOrder: ['gemini_free', 'deterministic_offline'] },
+      mockGeminiFetch,
+    );
+    const gRes = await geminiGateway.complete({
+      actorId: 'sales-support',
+      department: 'sales',
+      purpose: 'sop_test_gemini',
+      prompt: 'Draft onboarding reply for dental clinic.',
+    });
+    assert.equal(gRes.ok, true);
+    assert.equal(gRes.providerUsed, 'gemini_free');
+    assert.equal(capturedBodies.length, 1);
+    const geminiSysText = capturedBodies[0]?.systemInstruction?.parts?.[0]?.text || '';
+    assert.ok(geminiSysText.includes('Agent ID: sales-support'));
+    assert.ok(geminiSysText.includes('## HARD CONSTRAINTS (NEVER DO)'));
+    assert.ok(geminiSysText.includes('## PRE-HANDOFF SELF-CHECK RUBRIC'));
+
+    // 3. Verify Groq/OpenAI-compatible payload prepends role:"system" message during orchestrator execution
+    const groqBodies = [];
+    const mockGroqFetch = async (_url, init) => {
+      groqBodies.push(JSON.parse(String(init?.body || '{}')));
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Reviewed compliance cleanly under SOP.' } }],
+          usage: { prompt_tokens: 150, completion_tokens: 20 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+    const groqGateway = new ModelGateway(
+      storage,
+      { groqApiKey: 'test-hermetic-groq-key', preferredOrder: ['groq_free', 'deterministic_offline'] },
+      mockGroqFetch,
+    );
+    const orch = new CorpOSOrchestrator(storage, groqGateway);
+    const legalRes = await orch.runLegalAssessment({
+      agentId: 'legal-manager',
+      topic: 'MIT SPDX check',
+      findingsSummary: 'All dependencies MIT licensed.',
+    });
+    assert.ok(legalRes.assessment.includes(LEGAL_DISCLAIMER_STAMP));
+    assert.equal(groqBodies.length, 1);
+    assert.equal(groqBodies[0]?.messages?.[0]?.role, 'system');
+    assert.ok(String(groqBodies[0]?.messages?.[0]?.content || '').includes('Agent ID: legal-manager'));
+    assert.ok(String(groqBodies[0]?.messages?.[0]?.content || '').includes('## HARD CONSTRAINTS (NEVER DO)'));
+    assert.ok(String(groqBodies[0]?.messages?.[0]?.content || '').includes('## PRE-HANDOFF SELF-CHECK RUBRIC'));
+  } finally {
+    storage.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('114. CLI `node cli.mjs agent sop sales-support` and `node cli.mjs agent audit-sops` succeed cleanly with exit code 0', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-sop-cli-114-'));
+  const dbPath = path.join(tmpDir, 'corpos.sqlite');
+  const cliEnv = { ...process.env, CORPOS_DB_PATH: dbPath };
+
+  try {
+    const sopRun = spawnSync(process.execPath, ['cli.mjs', 'agent', 'sop', 'sales-support'], {
+      cwd: process.cwd(),
+      env: cliEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(sopRun.status, 0, `agent sop failed: ${sopRun.stderr}`);
+    assert.ok(sopRun.stdout.includes('# AGENT IDENTITY'));
+    assert.ok(sopRun.stdout.includes('Agent ID: sales-support'));
+    assert.ok(sopRun.stdout.includes('## HARD CONSTRAINTS (NEVER DO)'));
+    assert.ok(sopRun.stdout.includes('## PRE-HANDOFF SELF-CHECK RUBRIC'));
+
+    const auditRun = spawnSync(process.execPath, ['cli.mjs', 'agent', 'audit-sops'], {
+      cwd: process.cwd(),
+      env: cliEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(auditRun.status, 0, `agent audit-sops failed: ${auditRun.stderr}`);
+    assert.ok(auditRun.stdout.includes('38/38 PASSED'), `Unexpected stdout: ${auditRun.stdout}`);
+
+    const unknownRun = spawnSync(process.execPath, ['cli.mjs', 'agent', 'sop', 'nonexistent-agent'], {
+      cwd: process.cwd(),
+      env: cliEnv,
+      encoding: 'utf8',
+    });
+    assert.notEqual(unknownRun.status, 0);
+    assert.match(unknownRun.stderr, /Unknown agent "nonexistent-agent"/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

@@ -8,6 +8,7 @@
  * - Emergency Kill Switch: immediate halt + OWNER_OVERRIDE audit entry
  */
 
+import { formatAgentSystemPrompt } from './agentSops.ts';
 import {
   computeOperationalBiReport,
   runDataQualityAudit,
@@ -520,10 +521,14 @@ export class CorpOSOrchestrator {
       throw new Error(`Legal assessment denied: ${guard.reason}`);
     }
 
+    const legalAgent = this.storage
+      .getState()
+      .agents.find((a) => a.id === params.agentId);
     const resp = await this.gateway.complete({
       actorId: params.agentId,
       department: 'legal_compliance',
       purpose: `legal_assessment:${params.topic}`,
+      systemPrompt: legalAgent ? formatAgentSystemPrompt(legalAgent) : undefined,
       prompt: `Review "${params.topic}": ${params.findingsSummary}`,
       deterministicFallback: () =>
         `Assessment by ${params.agentId} for "${params.topic}": ${params.findingsSummary}`,
@@ -1638,10 +1643,12 @@ export class CorpOSOrchestrator {
       `Match tasks strictly to the objective topic. Never invent unrelated products.`,
     ].join('\n');
 
+    const ceoAgent = state.agents.find((a) => a.id === 'exec-ceo');
     const ceoCompletion = await this.gateway.complete({
       actorId: 'exec-ceo',
       department: 'executive',
       purpose: `decompose:${objective.id}`,
+      systemPrompt: ceoAgent ? formatAgentSystemPrompt(ceoAgent) : undefined,
       prompt: ceoPrompt,
       maxTokens: 900,
       deterministicFallback: () =>
@@ -1768,6 +1775,7 @@ export class CorpOSOrchestrator {
         actorId: task.assignedAgentId,
         department: task.department,
         purpose: `task:${task.id}`,
+        systemPrompt: formatAgentSystemPrompt(assignee),
         prompt: agentPrompt,
         maxTokens: 700,
         deterministicFallback: () => {
