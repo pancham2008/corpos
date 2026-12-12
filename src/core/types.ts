@@ -1236,6 +1236,7 @@ export interface ClientBrief {
   brochure_pdf_url?: string | null;
   map_url?: string | null;
   selected_addons?: string[];
+  custom_requirements?: string[];
   special_requests: string[];
   missing_fields: string[];
   brief_complete: boolean;

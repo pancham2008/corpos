@@ -36,6 +36,10 @@ import {
   classifyAndExtractPhoto,
   type ClassifyAndExtractPhotoOptions,
 } from './visionExtractor.ts';
+import {
+  getServiceSpecificQuestions,
+  type ServiceQuestionnaire,
+} from './smartClientBrain.ts';
 
 const INJECTION_PATTERNS: readonly RegExp[] = [
   /ignore\s+(?:all\s+)?(?:prior|previous)\s+instructions?/gi,
@@ -408,6 +412,7 @@ export function createEmptyClientBrief(defaults?: {
     brochure_pdf_url: null,
     map_url: null,
     selected_addons: [],
+    custom_requirements: [],
     special_requests: [],
     missing_fields: ['whatsapp_number', 'services', 'business_timings', 'address', 'brand_colors'],
     brief_complete: false,
@@ -603,6 +608,9 @@ export function extractClientBrief(
     map_url: sanitizeMediaUrl(existingBrief?.map_url || existingBrief?.google_maps_url) ?? null,
     selected_addons: Array.isArray(existingBrief?.selected_addons)
       ? dedupeStrings(existingBrief.selected_addons)
+      : [],
+    custom_requirements: Array.isArray(existingBrief?.custom_requirements)
+      ? dedupeStrings(existingBrief.custom_requirements)
       : [],
     special_requests: Array.isArray(existingBrief?.special_requests)
       ? [...existingBrief.special_requests]
@@ -958,6 +966,25 @@ export function extractClientBrief(
       if (addedAddons.length > 0) {
         extractedFields.push('selected_addons');
         parsedChanges.push(`Selected add-ons: ${addedAddons.join(', ')}`);
+      }
+    }
+
+    // 10d. Universal custom requirements ("Extra / Custom / Khas section / Note:")
+    const customReqMatch = text.match(
+      /(?:^|\n)\s*(?:extra|custom(?:\s+requirements?)?|khas\s+(?:section|offer|mahiti)|special\s+note|anything\s+extra)\s*[:=-]\s*([^\n]{3,240})/iu,
+    );
+    if (customReqMatch && customReqMatch[1]) {
+      const cleanedCustom = customReqMatch[1].replace(/\s+/g, ' ').trim();
+      if (cleanedCustom.length >= 3) {
+        const beforeCustom = (merged.custom_requirements ?? []).length;
+        merged.custom_requirements = dedupeStrings([
+          ...(merged.custom_requirements ?? []),
+          cleanedCustom,
+        ]);
+        if (merged.custom_requirements.length > beforeCustom) {
+          extractedFields.push('custom_requirements');
+          parsedChanges.push(`Saved custom requirement: ${cleanedCustom}`);
+        }
       }
     }
 
@@ -1512,6 +1539,9 @@ export async function ingestClientPhotoAsset(
     selected_addons: Array.isArray(baseSource.selected_addons)
       ? [...baseSource.selected_addons]
       : [],
+    custom_requirements: Array.isArray(baseSource.custom_requirements)
+      ? [...baseSource.custom_requirements]
+      : [],
     extracted_menu_items: Array.isArray(baseSource.extracted_menu_items)
       ? [...baseSource.extracted_menu_items]
       : [],
@@ -1702,4 +1732,50 @@ export async function ingestClientPhotoAsset(
     eventLogged,
   };
 }
+
+/**
+ * Part 10A Service-First Onboarding Message builder for Priya (`sales-support`).
+ * Uses `getServiceSpecificQuestions(serviceId)` so Priya sends ONLY the 4-5 tailored
+ * questions for the requested service + the universal custom-extra question (or a
+ * friendly service picker when `serviceId` is unclear).
+ */
+export function buildServiceOnboardingMessage(
+  serviceId: string | null | undefined,
+  options?: {
+    contactName?: string;
+    clientName?: string;
+  },
+): {
+  serviceId: string;
+  needsServicePicker: boolean;
+  questionnaire: ServiceQuestionnaire;
+  message: string;
+} {
+  const questionnaire = getServiceSpecificQuestions(serviceId);
+  const greetingName = options?.contactName?.trim();
+  const businessNote = options?.clientName?.trim();
+  const header = greetingName
+    ? `Namaste ${greetingName}${businessNote ? ` (${businessNote})` : ''}!`
+    : businessNote
+      ? `Namaste ${businessNote} team!`
+      : 'Namaste!';
+
+  const lines = [
+    header,
+    '',
+    questionnaire.introMessage,
+    '',
+    ...questionnaire.questions,
+    '',
+    `Extra: ${questionnaire.customExtraQuestion}`,
+  ];
+
+  return {
+    serviceId: questionnaire.serviceId,
+    needsServicePicker: questionnaire.needsServicePicker,
+    questionnaire,
+    message: lines.join('\n'),
+  };
+}
+
 

@@ -42,6 +42,12 @@ import {
   auditProspectWebsite,
   buildStructuredAuditJson,
 } from '../agency/websiteAuditor.ts';
+export {
+  answerClientMessage,
+  detectRequestedService,
+  formatUnexpectedQuestionTelegramCard,
+  getServiceSpecificQuestions,
+} from '../agency/smartClientBrain.ts';
 import { buildCompanyBrainContext } from '../core/companyBrain.ts';
 import { generateId, nowIso, sha256Hex } from '../core/crypto.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';

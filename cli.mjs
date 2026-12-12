@@ -112,6 +112,10 @@ import {
 } from './src/agency/web-studio.mjs';
 import { classifyAndExtractPhoto } from './src/agency/visionExtractor.ts';
 import { ingestClientPhotoAsset } from './src/agency/clientOnboarding.ts';
+import {
+  answerClientMessage,
+  formatUnexpectedQuestionTelegramCard,
+} from './src/agency/smartClientBrain.ts';
 import { deployDirectoryToCloudflarePages } from './src/integrations/cloudflarePages.ts';
 import {
   approveSopUpgrade,
@@ -214,6 +218,7 @@ Usage:
   node cli.mjs pipeline analytics
   node cli.mjs pipeline action <deal_id> <lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|followup_due|followup_approve|objection_send|revision_feedback_send|revision_approve>
   node cli.mjs vision scan --file <path> [--deal <deal_id>] [--source-url <url>] [--mock-category <category>] [--json]
+  node cli.mjs client reply-brain --message "<text>" [--service <service_id>] [--deal <deal_id>] [--json]
   node cli.mjs samples list
   node cli.mjs samples add "<title>" "<niche>" "<demo_url>" [--summary "<text>"] [--outcomes "<text>"]
   node cli.mjs media plan "<topic>"
@@ -2233,6 +2238,91 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         console.log(
           `Deal Update:          ${ingestion.dealId} (persisted=${ingestion.persisted}, event=${ingestion.eventType ?? 'NONE'})`,
         );
+      }
+      return;
+    }
+
+    if (cmd === 'client') {
+      const sub = (positionalArgs[0] || '').toLowerCase();
+      if (sub !== 'reply-brain') {
+        throw new Error(
+          'Usage: node cli.mjs client reply-brain --message "<text>" [--service <service_id>] [--deal <deal_id>] [--json]',
+        );
+      }
+
+      let rest = positionalArgs.slice(1);
+      const jsonMode = rest.includes('--json');
+      rest = rest.filter((token) => token !== '--json');
+
+      const takeFlag = (flag) => {
+        const parsed = extractFlagValue(rest, flag);
+        rest = parsed.remaining;
+        return parsed.value;
+      };
+
+      const message = (takeFlag('--message') || rest.join(' ') || '').trim();
+      const serviceId = (takeFlag('--service') || '').trim() || undefined;
+      const dealId = (takeFlag('--deal') || '').trim() || undefined;
+
+      if (!message) {
+        throw new Error(
+          'Usage: node cli.mjs client reply-brain --message "<text>" [--service <service_id>] [--deal <deal_id>] [--json]',
+        );
+      }
+
+      const brainRes = await answerClientMessage({
+        message,
+        serviceId,
+        dealId,
+        storage,
+        orchestrator,
+        ...(runtimeDeps.fetchImpl ? { fetchImpl: runtimeDeps.fetchImpl } : {}),
+        ...(runtimeDeps.llmAnswerer ? { llmAnswerer: runtimeDeps.llmAnswerer } : {}),
+      });
+
+      const telegramCard = brainRes.needsOwnerApproval
+        ? formatUnexpectedQuestionTelegramCard(dealId || 'cli-inquiry', message, brainRes)
+        : null;
+
+      if (jsonMode) {
+        console.log(
+          JSON.stringify(
+            {
+              ...brainRes,
+              ...(telegramCard ? { telegramCard } : {}),
+            },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+
+      console.log('=== CorpOS Smart Client Conversation Brain ===');
+      console.log(`Layer:                ${brainRes.layer}`);
+      console.log(`Hard Opt-Out Blocked: ${brainRes.blockedHardOptOut}`);
+      console.log(`Detected Service:     ${brainRes.detectedServiceId || 'Not yet selected'}`);
+      if (brainRes.faqKey) {
+        console.log(`Matched FAQ:          ${brainRes.faqKey}`);
+      }
+      console.log(`Owner Approval Gate:  ${brainRes.needsOwnerApproval}`);
+      if (brainRes.escalationReason) {
+        console.log(`Escalation Reason:    ${brainRes.escalationReason}`);
+      }
+      console.log('');
+      console.log('Drafted Reply:');
+      console.log(brainRes.replyDraft || '(Suppressed due to HARD_OPT_OUT)');
+      if (brainRes.followUpQuestions.length > 0) {
+        console.log('');
+        console.log('Tailored Follow-Up Questions:');
+        for (const q of brainRes.followUpQuestions) {
+          console.log(`  ${q}`);
+        }
+      }
+      if (telegramCard) {
+        console.log('');
+        console.log('Telegram Escalation Card Preview:');
+        console.log(telegramCard.text);
       }
       return;
     }
