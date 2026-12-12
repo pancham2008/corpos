@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.15.0 Automated Security & Architecture Test Suite (146 Tests)
+ * CorpOS v4.16.0 Automated Security & Architecture Test Suite (148 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -170,6 +170,7 @@ import {
 } from '../src/core/pricingCatalog.ts';
 import {
   buildOtherServicesCatalogReply,
+  buildTargetedAgencyShowcaseUrl,
   prepareOmnichannelOutreach,
   prepareOutreachForLeadOrDeal,
 } from '../src/agency/omnichannelOutreach.ts';
@@ -15234,14 +15235,15 @@ test('144. Part 10B Public Agency Showcase Safe Contact (Janeb+Gobo Hybrid) & Ep
   assert.match(decoded, /id="pune-ist-clock"/);
   assert.match(decoded, /Pune, India/);
   assert.match(decoded, /Asia\/Kolkata/);
-  assert.match(decoded, /hello@corpos\.studio/);
+  assert.match(decoded, /praduman\.studio@gmail\.com/);
+  assert.equal(/hello@corpos\.studio/i.test(decoded), false, 'Part 12 replaces hello@corpos.studio with praduman.studio@gmail.com');
   assert.match(decoded, /navigator\.deviceMemory/);
-  assert.match(decoded, /01 Hotel QR Menu/);
-  assert.match(decoded, /02 Clinic Token Pass/);
-  assert.match(decoded, /03 Salon & Gym Booking/);
-  assert.match(decoded, /04 Coaching Admission/);
-  assert.match(decoded, /05 MIDC Digital Catalog/);
-  assert.match(decoded, /06 Real Estate Showcase/);
+  assert.match(decoded, /<span class="demo-num">01<\/span>[\s\S]*?<h3>Hotel QR Menu<\/h3>/);
+  assert.match(decoded, /<span class="demo-num">02<\/span>[\s\S]*?<h3>Clinic Token Pass<\/h3>/);
+  assert.match(decoded, /<span class="demo-num">03<\/span>[\s\S]*?<h3>Salon & Gym Booking<\/h3>/);
+  assert.match(decoded, /<span class="demo-num">04<\/span>[\s\S]*?<h3>Coaching Admission<\/h3>/);
+  assert.match(decoded, /<span class="demo-num">05<\/span>[\s\S]*?<h3>MIDC Digital Catalog<\/h3>/);
+  assert.match(decoded, /<span class="demo-num">06<\/span>[\s\S]*?<h3>Real Estate Showcase<\/h3>/);
 
   // Zoya 100/100 QA + secret scan
   const qa = runExecutableHtmlQa(html, { mode: 'final' });
@@ -15789,6 +15791,266 @@ test('146. Part 11 Nightly Tomorrow-Schedule Check-In, Telegram Callbacks & CLI:
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// Part 12 (v4.16.0) Tests 147–148: Live Interactive 3D Demo Gallery & Targeted Niche Deep-Links
+// ============================================================================
+
+test('147. Part 12 Live Interactive 3D Demo Gallery (6 public/demos/*.html) & Mobile-First agency.html Polish: verifies all 6 standalone demos exist, include niche interactive widgets + back/inquiry deep-links + zero personal phone numbers + zero hello@corpos.studio + zero secrets + pass Zoya 100/100 QA, and verifies public/agency.html uses praduman.studio@gmail.com, Quick Business Picker, ?niche= deep-link handler, IntersectionObserver dock scroll-spy, and clean ./demos/*.html preview buttons', () => {
+  const demoSpecs = [
+    {
+      file: 'hotel-qr-menu.html',
+      niche: 'hotel',
+      expectedMarkers: [/Spice Courtyard/i, /Table T05/i, /Signed/i, /Non-Veg/i, /KOT/i],
+    },
+    {
+      file: 'clinic-qr-token.html',
+      niche: 'clinic',
+      expectedMarkers: [/Althea Dental/i, /OPD/i, /Token/i, /From ₹|From &#8377;/i],
+    },
+    {
+      file: 'salon-gym-booking.html',
+      niche: 'salon',
+      expectedMarkers: [/IronPulse/i, /Gym/i, /Salon/i, /Slot|Batch/i],
+    },
+    {
+      file: 'coaching-admission.html',
+      niche: 'coaching',
+      expectedMarkers: [/Apex Science Academy/i, /Module/i, /Topper/i, /Free Demo/i],
+    },
+    {
+      file: 'midc-catalog.html',
+      niche: 'midc',
+      expectedMarkers: [/Bhosari Precision/i, /MIDC/i, /MOQ/i, /RFQ|Bulk Quote/i],
+    },
+    {
+      file: 'realestate-showcase.html',
+      niche: 'realestate',
+      expectedMarkers: [/Skyline Greens/i, /2 BHK/i, /3 BHK/i, /EMI/i, /type="range"/i],
+    },
+  ];
+
+  for (const spec of demoSpecs) {
+    const filePath = path.resolve(process.cwd(), 'public/demos', spec.file);
+    assert.equal(fs.existsSync(filePath), true, `Missing live demo file: public/demos/${spec.file}`);
+    const html = fs.readFileSync(filePath, 'utf8');
+    const decoded = html.replace(/&#8377;/g, '₹').replace(/&ndash;/g, '–').replace(/&amp;/g, '&');
+
+    // Zero personal phone numbers, zero legacy email, zero secrets
+    assert.equal(/\btel:/i.test(html), false, `${spec.file} must NEVER expose tel: links`);
+    assert.equal(/wa\.me\//i.test(html), false, `${spec.file} must NEVER expose wa.me/ links`);
+    assert.equal(/\+91[\s-]?\d{5,}/i.test(html), false, `${spec.file} must NEVER expose +91 phone numbers`);
+    assert.equal(/(?<!\d)[6-9]\d{9}(?!\d)/.test(html), false, `${spec.file} must NEVER expose raw 10-digit mobile numbers`);
+    assert.equal(/hello@corpos\.studio/i.test(html), false, `${spec.file} must NEVER contain hello@corpos.studio`);
+    assert.equal(scanForSecrets(html).clean, true, `${spec.file} failed secret scan`);
+
+    // Back-link to agency.html & deep-linked inquiry CTA
+    assert.match(html, /href="\.\.\/agency\.html"/, `${spec.file} must link back to ../agency.html`);
+    assert.match(
+      html,
+      new RegExp(`href="\\.\\.\\/agency\\.html\\?niche=${spec.niche}#inquiry"`),
+      `${spec.file} must include Get This For Your Business CTA pointing to ../agency.html?niche=${spec.niche}#inquiry`,
+    );
+
+    // Niche interactive widget markers
+    for (const marker of spec.expectedMarkers) {
+      assert.match(decoded, marker, `${spec.file} missing expected interactive widget marker ${marker}`);
+    }
+
+    // Zoya 100/100 executable HTML/JS/Mobile QA
+    const qa = runExecutableHtmlQa(html, { mode: 'final' });
+    assert.equal(
+      qa.passed,
+      true,
+      `public/demos/${spec.file} failed Zoya QA (${qa.score}/100): ${qa.defects.join('; ')}`,
+    );
+    assert.equal(
+      qa.score,
+      100,
+      `public/demos/${spec.file} expected 100/100 Zoya QA, got ${qa.score}/100: ${qa.defects.join('; ')}`,
+    );
+  }
+
+  // Verify upgraded public/agency.html
+  const agencyHtml = fs.readFileSync(path.resolve(process.cwd(), 'public/agency.html'), 'utf8');
+  assert.equal(/hello@corpos\.studio/i.test(agencyHtml), false, 'public/agency.html must have ZERO hello@corpos.studio');
+  const emailMatches = agencyHtml.match(/praduman\.studio@gmail\.com/g) || [];
+  assert.ok(emailMatches.length >= 4, `Expected >=4 praduman.studio@gmail.com occurrences, got ${emailMatches.length}`);
+
+  // Quick Business Picker + all 7 thumb-friendly chips
+  assert.match(agencyHtml, /id="quick-niche-picker"/);
+  for (const slug of ['hotel', 'clinic', 'salon', 'coaching', 'midc', 'realestate', 'website']) {
+    assert.match(agencyHtml, new RegExp(`data-niche-chip="${slug}"`));
+  }
+
+  // Smart URL ?niche= deep-link handler + IntersectionObserver scroll-spy
+  assert.match(agencyHtml, /new URLSearchParams\(window\.location\.search\)/);
+  assert.match(agencyHtml, /urlParams\.get\('niche'\)/);
+  assert.match(agencyHtml, /id="niche-deeplink-banner"/);
+  assert.match(agencyHtml, /IntersectionObserver/);
+
+  // Clean Demo Card titles (zero duplicate 01..06 heading prefix) + links to all 6 live demos
+  assert.equal(/<h3>0[1-6]\s+/.test(agencyHtml), false, 'Demo card <h3> headings must not repeat 01..06 prefix');
+  for (const spec of demoSpecs) {
+    assert.match(
+      agencyHtml,
+      new RegExp(`href="\\.\\/demos\\/${spec.file.replace('.', '\\.')}"`),
+      `public/agency.html must link directly to ./demos/${spec.file}`,
+    );
+  }
+
+  // Verify dist/demos/*.html copied by Vite build if dist exists
+  const distDemosDir = path.resolve(process.cwd(), 'dist/demos');
+  if (fs.existsSync(distDemosDir)) {
+    for (const spec of demoSpecs) {
+      assert.equal(
+        fs.existsSync(path.join(distDemosDir, spec.file)),
+        true,
+        `dist/demos/${spec.file} missing after build`,
+      );
+    }
+  }
+
+  const agencyQa = runExecutableHtmlQa(agencyHtml, { mode: 'final' });
+  assert.equal(agencyQa.passed, true, `public/agency.html failed Zoya QA (${agencyQa.score}/100): ${agencyQa.defects.join('; ')}`);
+  assert.equal(agencyQa.score, 100);
+  assert.equal(scanForSecrets(agencyHtml).clean, true);
+});
+
+test('148. Part 12 Targeted Niche Deep-Links in WhatsApp & Email Outreach: verifies buildTargetedAgencyShowcaseUrl() maps all 6 niches & serviceIds cleanly to ?niche= deep-links (with default fallback) and automatically embeds them in prepareOmnichannelOutreach() (WhatsApp wa.me, 30-sec call script, Email, Social DM) and Meera draftHumanToneOutreach() with zero secret leakage', () => {
+  // 1. Direct niche & serviceId mapping table
+  const cases = [
+    ['hotel', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=hotel`],
+    ['Spice Courtyard Restaurant & Cafe', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=hotel`],
+    ['Punjabi Dhaba', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=hotel`],
+    ['hotel_qr_menu', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=hotel`],
+    ['dental clinic', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=clinic`],
+    ['pathology lab & doctor', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=clinic`],
+    ['clinic_qr_token', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=clinic`],
+    ['unisex salon & spa', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=salon`],
+    ['fitness gym & turf', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=salon`],
+    ['salon_gym_qr_booking', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=salon`],
+    ['JEE coaching class academy', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=coaching`],
+    ['coaching_qr_admission', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=coaching`],
+    ['Bhosari MIDC CNC manufacturing factory', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=midc`],
+    ['hardware retail shop', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=midc`],
+    ['midc_qr_catalog', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=midc`],
+    ['real estate builder & flats', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=realestate`],
+    ['property developer', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=realestate`],
+    ['realestate_qr_showcase', `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=realestate`],
+    ['', PUBLIC_AGENCY_SHOWCASE_URL],
+    [null, PUBLIC_AGENCY_SHOWCASE_URL],
+    ['chartered accountant consultancy', PUBLIC_AGENCY_SHOWCASE_URL],
+  ];
+
+  for (const [input, expected] of cases) {
+    assert.equal(
+      buildTargetedAgencyShowcaseUrl(input),
+      expected,
+      `buildTargetedAgencyShowcaseUrl(${JSON.stringify(input)}) mismatch`,
+    );
+  }
+
+  // 2. Omnichannel PHONE_WHATSAPP_DUAL (Hotel -> ?niche=hotel in WhatsApp pitch, wa.me URL, call_script, and Telegram card)
+  const hotelWaPlan = prepareOmnichannelOutreach(
+    {
+      clientName: 'Spice Courtyard',
+      contactName: 'Rohan',
+      niche: 'family restaurant',
+      phone: '9822044556',
+    },
+    { serviceId: 'hotel_qr_menu', language: 'hinglish' },
+  );
+  assert.equal(hotelWaPlan.ok, true);
+  assert.equal(hotelWaPlan.primary_channel, 'PHONE_WHATSAPP_DUAL');
+  assert.equal(hotelWaPlan.public_showcase_url, PUBLIC_AGENCY_SHOWCASE_URL);
+  assert.equal(hotelWaPlan.targeted_showcase_url, `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=hotel`);
+  assert.ok(hotelWaPlan.whatsapp_message?.includes(`${PUBLIC_AGENCY_SHOWCASE_URL}?niche=hotel`));
+  assert.ok(
+    hotelWaPlan.wa_me_url?.includes(encodeURIComponent(`${PUBLIC_AGENCY_SHOWCASE_URL}?niche=hotel`)),
+    'wa.me URL must URL-encode the targeted ?niche=hotel deep-link',
+  );
+  assert.ok(hotelWaPlan.call_script?.includes(`${PUBLIC_AGENCY_SHOWCASE_URL}?niche=hotel`));
+  assert.equal(scanForSecrets(hotelWaPlan.telegramCardText).clean, true);
+
+  // 3. Omnichannel EMAIL (Clinic -> ?niche=clinic in email_body)
+  const clinicEmailPlan = prepareOmnichannelOutreach(
+    {
+      clientName: 'Althea Dental Care',
+      contactName: 'Dr. Kulkarni',
+      niche: 'dental clinic',
+      email: 'dr.kulkarni@altheacare.in',
+    },
+    { serviceId: 'clinic_qr_token' },
+  );
+  assert.equal(clinicEmailPlan.ok, true);
+  assert.equal(clinicEmailPlan.primary_channel, 'EMAIL');
+  assert.equal(clinicEmailPlan.public_showcase_url, PUBLIC_AGENCY_SHOWCASE_URL);
+  assert.equal(clinicEmailPlan.targeted_showcase_url, `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=clinic`);
+  assert.ok(clinicEmailPlan.email_body?.includes(`${PUBLIC_AGENCY_SHOWCASE_URL}?niche=clinic`));
+  assert.equal(scanForSecrets(clinicEmailPlan.email_body || '').clean, true);
+
+  // 4. Omnichannel SOCIAL_DM_HANDOFF (Salon/Gym -> ?niche=salon in dm_text)
+  const salonDmPlan = prepareOmnichannelOutreach(
+    {
+      clientName: 'IronPulse Studio',
+      contactName: 'Karan',
+      niche: 'fitness gym',
+      instagram: '@ironpulse_wakad',
+    },
+    { serviceId: 'salon_gym_qr_booking' },
+  );
+  assert.equal(salonDmPlan.ok, true);
+  assert.equal(salonDmPlan.primary_channel, 'SOCIAL_DM_HANDOFF');
+  assert.equal(salonDmPlan.targeted_showcase_url, `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=salon`);
+  assert.ok(salonDmPlan.dm_text?.includes(`${PUBLIC_AGENCY_SHOWCASE_URL}?niche=salon`));
+
+  // 5. Meera draftHumanToneOutreach() embeds targeted ?niche= deep-link in WhatsApp wa.me + Email body while passing validation
+  const meeraCoaching = draftHumanToneOutreach({
+    clientName: 'Apex Science Academy',
+    contactName: 'Prof. Deshmukh',
+    niche: 'JEE coaching academy',
+    contactPhone: '9822044556',
+  });
+  assert.equal(
+    meeraCoaching.validation.valid,
+    true,
+    `Meera coaching outreach failed human-tone validation: ${meeraCoaching.validation.errors.join('; ')}`,
+  );
+  assert.ok(
+    meeraCoaching.whatsappMessage.includes(`${PUBLIC_AGENCY_SHOWCASE_URL}?niche=coaching`),
+    'Meera WhatsApp message must embed ?niche=coaching deep-link',
+  );
+  assert.ok(
+    meeraCoaching.waMeLink?.includes(encodeURIComponent(`${PUBLIC_AGENCY_SHOWCASE_URL}?niche=coaching`)),
+    'Meera wa.me link must encode ?niche=coaching deep-link',
+  );
+  assert.ok(
+    meeraCoaching.body.includes(`${PUBLIC_AGENCY_SHOWCASE_URL}?niche=coaching`),
+    'Meera cold email body must embed ?niche=coaching deep-link',
+  );
+  assert.equal(scanForSecrets(meeraCoaching.body).clean, true);
+  assert.equal(scanForSecrets(meeraCoaching.whatsappMessage).clean, true);
+
+  const meeraRealEstateFollowUp = draftHumanToneOutreach({
+    clientName: 'Skyline Greens',
+    contactName: 'Vikram',
+    niche: 'real estate developer',
+    contactPhone: '9822044556',
+    isFollowUp: true,
+    followupNumber: 1,
+  });
+  assert.equal(
+    meeraRealEstateFollowUp.validation.valid,
+    true,
+    `Follow-up outreach failed validation: ${meeraRealEstateFollowUp.validation.errors.join('; ')}`,
+  );
+  assert.ok(
+    meeraRealEstateFollowUp.body.includes(`${PUBLIC_AGENCY_SHOWCASE_URL}?niche=realestate`),
+    'Follow-up email body must embed ?niche=realestate deep-link',
+  );
+});
+
 
 
 

@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="en" data-design-dna="OBSIIDIAN_FINE_DINE">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spice Courtyard, Pune — Signed QR Table Menu Demo | CorpOS Digital Studio</title>
+  <meta name="description" content="Interactive dark-luxury Hotel QR Table Menu demo for Spice Courtyard, Pune with signed Table T05 anti-tamper badge, Veg/Non-Veg filters, and live INR order cart." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+  <style>
+    :root {
+      --bg: #0B0A09;
+      --surface: #141210;
+      --surface-elevated: #1D1A17;
+      --ink: #F8F5F0;
+      --muted: #B6ADA2;
+      --border: rgba(212, 175, 55, 0.22);
+      --gold: #D4AF37;
+      --gold-soft: rgba(212, 175, 55, 0.14);
+      --veg: #22C55E;
+      --nonveg: #EF4444;
+      --font-heading: "Playfair Display", Georgia, serif;
+      --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      --radius-sm: 12px;
+      --radius-md: 18px;
+      --radius-lg: 24px;
+      --radius-pill: 999px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; overflow-x: clip; }
+    body {
+      font-family: var(--font-body);
+      background:
+        radial-gradient(640px 360px at 85% 0%, rgba(212, 175, 55, 0.14), transparent 65%),
+        var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      padding-bottom: 88px;
+      overflow-x: clip;
+    }
+    a { color: inherit; }
+    button, input, select { font: inherit; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+
+    /* Top Slim Studio Demo Banner */
+    .studio-demo-bar {
+      background: #050505;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      position: sticky;
+      top: 0;
+      z-index: 60;
+    }
+    .studio-demo-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 46px;
+      font-size: 13px;
+    }
+    .studio-back-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 44px;
+      text-decoration: none;
+      color: #E5E7EB;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .studio-back-link:hover { color: var(--gold); }
+    .studio-cta-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 6px 14px;
+      border-radius: var(--radius-pill);
+      background: #10B981;
+      color: #052E16;
+      font-weight: 700;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .studio-cta-link:hover { background: #059669; color: #FFFFFF; }
+
+    /* Brand Header */
+    .topbar {
+      background: rgba(11, 10, 9, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 64px;
+    }
+    .brand-title {
+      font-family: var(--font-heading);
+      font-size: 21px;
+      font-weight: 700;
+      color: var(--ink);
+      text-decoration: none;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+    .nav-links a {
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .nav-links a:hover { color: var(--gold); }
+    .nav-toggle {
+      display: none;
+      min-width: 44px;
+      min-height: 44px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 18px;
+      cursor: pointer;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 10px 20px;
+      border-radius: var(--radius-pill);
+      border: 1px solid transparent;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      transition: transform 160ms ease, background-color 160ms ease, border-color 160ms ease;
+      white-space: nowrap;
+    }
+    .btn:active { transform: translateY(1px); }
+    .btn-gold { background: var(--gold); color: #171206; }
+    .btn-gold:hover { background: #E5C250; }
+    .btn-outline { background: transparent; color: var(--ink); border-color: var(--border); }
+    .btn-outline:hover { border-color: var(--gold); color: var(--gold); }
+
+    /* Hero + 3D Table Plaque */
+    .hero {
+      padding: 44px 0 40px;
+      border-bottom: 1px solid var(--border);
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.85fr);
+      gap: 32px;
+      align-items: center;
+    }
+    .kicker {
+      font-size: 12.5px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--gold);
+      margin-bottom: 10px;
+    }
+    .hero h1 {
+      font-family: var(--font-heading);
+      font-size: clamp(32px, 5vw, 52px);
+      line-height: 1.08;
+      margin-bottom: 14px;
+      text-wrap: balance;
+    }
+    .hero-sub {
+      color: var(--muted);
+      font-size: 15.5px;
+      max-width: 54ch;
+      margin-bottom: 22px;
+    }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+    /* Anti-Tamper Signed Table Card with Subtle 3D Perspective */
+    .table-plaque-stage {
+      perspective: 900px;
+    }
+    .table-plaque {
+      background: linear-gradient(145deg, #1E1A15 0%, #110F0D 100%);
+      border: 1px solid rgba(212, 175, 55, 0.45);
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      display: grid;
+      gap: 14px;
+      transform: rotateY(-5deg) rotateX(3deg);
+      transition: transform 220ms ease;
+      box-shadow: 0 24px 48px -28px rgba(0, 0, 0, 0.85);
+    }
+    .table-plaque:hover { transform: rotateY(0deg) rotateX(0deg); }
+    .signed-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+    }
+    .signed-badge {
+      font-size: 13px;
+      font-weight: 700;
+      color: #86EFAC;
+      letter-spacing: 0.02em;
+    }
+    .signed-meta {
+      font-size: 12.5px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .plaque-stats {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .plaque-stat {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: var(--radius-sm);
+      padding: 12px;
+    }
+    .plaque-stat span { display: block; font-size: 12px; color: var(--muted); }
+    .plaque-stat strong { font-size: 16px; color: var(--gold); font-variant-numeric: tabular-nums; }
+
+    /* Sticky Menu Filter Bar */
+    .section { padding: 48px 0; border-bottom: 1px solid var(--border); }
+    .section-head { margin-bottom: 22px; }
+    .section-head h2 {
+      font-family: var(--font-heading);
+      font-size: clamp(24px, 3vw, 34px);
+      line-height: 1.18;
+      margin-bottom: 6px;
+    }
+    .section-head p { color: var(--muted); font-size: 14.5px; }
+
+    .filter-strip {
+      position: sticky;
+      top: 46px;
+      z-index: 30;
+      background: rgba(11, 10, 9, 0.94);
+      backdrop-filter: blur(10px);
+      padding: 12px 0;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .filter-btn {
+      min-height: 44px;
+      padding: 8px 16px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+    }
+    .filter-btn[aria-pressed="true"],
+    .filter-btn:hover {
+      background: var(--gold);
+      border-color: var(--gold);
+      color: #171206;
+    }
+
+    /* Bento Menu Grid */
+    .menu-grid {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .service-card {
+      grid-column: span 4;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+      transition: transform 180ms ease, border-color 180ms ease;
+    }
+    .service-card:hover { transform: translateY(-2px); border-color: var(--gold); }
+    .service-card--featured {
+      grid-column: span 8;
+      background: linear-gradient(135deg, #1E1A14 0%, #141210 100%);
+      border-color: rgba(212, 175, 55, 0.55);
+    }
+    .service-card[hidden] { display: none; }
+    .diet-line {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .diet-mark {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      border: 1.5px solid var(--veg);
+      display: inline-grid;
+      place-items: center;
+    }
+    .diet-mark::after {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--veg);
+    }
+    .diet-mark--nonveg { border-color: var(--nonveg); }
+    .diet-mark--nonveg::after { background: var(--nonveg); }
+    .service-card h3 {
+      font-family: var(--font-heading);
+      font-size: 19px;
+      margin-bottom: 6px;
+    }
+    .service-card p { font-size: 13.5px; color: var(--muted); }
+    .dish-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .dish-price {
+      font-size: 19px;
+      font-weight: 700;
+      color: var(--gold);
+      font-variant-numeric: tabular-nums;
+    }
+    .qty-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .qty-btn {
+      min-width: 44px;
+      min-height: 44px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      color: var(--ink);
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .qty-btn:hover { border-color: var(--gold); color: var(--gold); }
+    .qty-val {
+      min-width: 22px;
+      text-align: center;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Cart & Order Form */
+    .cart-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      gap: 24px;
+    }
+    .cart-list {
+      list-style: none;
+      display: grid;
+      gap: 10px;
+      margin: 14px 0;
+    }
+    .cart-list li {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 14px;
+    }
+    .cart-total-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--gold);
+      font-variant-numeric: tabular-nums;
+      padding-top: 8px;
+    }
+    .order-form { display: grid; gap: 12px; }
+    .field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
+    .field input {
+      min-height: 44px;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+    }
+    .order-confirm {
+      padding: 14px;
+      border-radius: var(--radius-sm);
+      background: rgba(34, 197, 94, 0.12);
+      border: 1px solid rgba(34, 197, 94, 0.4);
+      color: #DCFCE7;
+      font-size: 13.5px;
+    }
+    .order-confirm[hidden] { display: none; }
+
+    /* Leader & Journey & FAQ */
+    .leader-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 26px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+      gap: 22px;
+    }
+    .leader-box h3 { font-family: var(--font-heading); font-size: 24px; margin-bottom: 8px; }
+    .leader-box p { color: var(--muted); font-size: 14.5px; }
+    .metrics-col { display: grid; gap: 10px; align-content: center; }
+    .metric-row { display: flex; justify-content: space-between; font-size: 14px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 8px; }
+    .metric-row span { color: var(--muted); }
+    .metric-row strong { color: var(--gold); font-variant-numeric: tabular-nums; }
+
+    .journey-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .journey-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 20px; }
+    .journey-num { font-family: var(--font-heading); font-size: 24px; color: var(--gold); margin-bottom: 6px; }
+    .journey-card h3 { font-size: 16px; margin-bottom: 4px; }
+    .journey-card p { font-size: 13.5px; color: var(--muted); }
+
+    .faq-list { display: grid; gap: 10px; max-width: 780px; }
+    .faq-item { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+    .faq-trigger {
+      width: 100%;
+      min-height: 48px;
+      padding: 14px 18px;
+      background: transparent;
+      border: none;
+      color: var(--ink);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      text-align: left;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .faq-panel { padding: 0 18px 14px; font-size: 14px; color: var(--muted); }
+
+    footer {
+      padding: 32px 0;
+      color: var(--muted);
+      font-size: 13.5px;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    /* Mobile Sticky Order Bar */
+    .mobile-sticky-bar {
+      position: fixed;
+      left: 50%;
+      bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%);
+      z-index: 50;
+      width: min(520px, calc(100vw - 24px));
+      background: rgba(20, 18, 16, 0.96);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(212, 175, 55, 0.5);
+      border-radius: var(--radius-pill);
+      padding: 8px 10px 8px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: 0 18px 36px -14px rgba(0, 0, 0, 0.8);
+    }
+    .sticky-cart-info { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+    .sticky-cart-info strong { color: var(--gold); }
+
+    @media (max-width: 860px) {
+      .hero-grid, .cart-panel, .leader-box, .journey-grid { grid-template-columns: 1fr; }
+      .service-card, .service-card--featured { grid-column: span 12; }
+      .table-plaque { transform: none; }
+      .nav-toggle { display: inline-flex; align-items: center; justify-content: center; }
+      .nav-links {
+        display: none;
+        position: absolute;
+        left: 0; right: 0; top: 110px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        flex-direction: column;
+        align-items: flex-start;
+        padding: 12px 20px;
+        gap: 10px;
+        z-index: 45;
+      }
+      .nav-links.is-open { display: flex; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+      .table-plaque { transform: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="studio-demo-bar" role="region" aria-label="Studio live demo navigation">
+    <div class="container studio-demo-inner">
+      <a class="studio-back-link" href="../agency.html">&larr; Back to Studio</a>
+      <a class="studio-cta-link" href="../agency.html?niche=hotel#inquiry">Get This For Your Business &rarr;</a>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand-title" href="#top">Spice Courtyard</a>
+      <nav id="nav-links" class="nav-links" aria-label="Restaurant sections">
+        <a href="#menu">Menu</a>
+        <a href="#cart">Table Order</a>
+        <a href="#leader">Kitchen</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <button type="button" id="nav-toggle" class="nav-toggle" aria-label="Toggle menu" aria-expanded="false">&#9776;</button>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <p class="kicker">OBSIIDIAN Fine-Dine QR Demo &middot; Baner, Pune</p>
+          <h1>Scan, Filter &amp; Order Straight From Your Table.</h1>
+          <p class="hero-sub">
+            Zero app downloads and zero paper menu reprints. Guests browse live Veg &amp; Non-Veg dishes with instant INR totals tied to their signed table QR.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-gold" href="#menu">Browse Live Menu</a>
+            <a class="btn btn-outline" href="#cart">View Table Cart</a>
+          </div>
+        </div>
+
+        <div class="table-plaque-stage">
+          <aside class="table-plaque" aria-label="Signed table verification">
+            <div class="signed-row">
+              <span class="signed-badge" id="table-signed-badge">Table T05 &middot; Signed</span>
+              <span class="signed-meta">HMAC Verified</span>
+            </div>
+            <p style="font-size:13.5px; color:#B6ADA2;">
+              Anti-tamper lock active: editing the table number in the URL bar automatically freezes ordering to prevent prank orders.
+            </p>
+            <div class="plaque-stats">
+              <div class="plaque-stat">
+                <span>Kitchen Prep Avg</span>
+                <strong>14 mins</strong>
+              </div>
+              <div class="plaque-stat">
+                <span>Ordering Mode</span>
+                <strong>Dine-In KOT</strong>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="menu">
+      <div class="container">
+        <div class="section-head">
+          <h2>Signature Dining Menu</h2>
+          <p>Tap any category chip below and add dishes directly into your live Table T05 order cart.</p>
+        </div>
+
+        <div class="filter-strip" role="group" aria-label="Dietary and course filters">
+          <button type="button" class="filter-btn" data-menu-filter="all" aria-pressed="true">All Dishes (6)</button>
+          <button type="button" class="filter-btn" data-menu-filter="veg" aria-pressed="false">Pure Veg</button>
+          <button type="button" class="filter-btn" data-menu-filter="nonveg" aria-pressed="false">Non-Veg</button>
+          <button type="button" class="filter-btn" data-menu-filter="breads" aria-pressed="false">Breads &amp; Rice</button>
+          <button type="button" class="filter-btn" data-menu-filter="desserts" aria-pressed="false">Desserts</button>
+        </div>
+
+        <div class="menu-grid" id="menu-grid">
+          <article class="service-card service-card--featured" data-dish-id="paneer-angara" data-dish-name="Smoked Paneer Angara Tikka" data-dish-price="320" data-dish-cat="veg">
+            <div>
+              <div class="diet-line"><span class="diet-mark" aria-hidden="true"></span><span>Pure Veg &middot; Chef Signature</span></div>
+              <h3>Smoked Paneer Angara Tikka</h3>
+              <p>Charcoal-kissed malai paneer roasted in Kashmiri chilli marinade, served with mint emulsion and pickled shallots.</p>
+            </div>
+            <div class="dish-foot">
+              <span class="dish-price">&#8377;320</span>
+              <div class="qty-controls">
+                <button type="button" class="qty-btn" data-qty-delta="-1" data-target="paneer-angara" aria-label="Decrease Smoked Paneer Angara Tikka">&minus;</button>
+                <span class="qty-val" data-qty-display="paneer-angara">1</span>
+                <button type="button" class="qty-btn" data-qty-delta="1" data-target="paneer-angara" aria-label="Increase Smoked Paneer Angara Tikka">+</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="service-card" data-dish-id="kolhapuri-tambda" data-dish-name="Royal Kolhapuri Chicken Handi" data-dish-price="420" data-dish-cat="nonveg">
+            <div>
+              <div class="diet-line"><span class="diet-mark diet-mark--nonveg" aria-hidden="true"></span><span>Non-Veg &middot; House Special</span></div>
+              <h3>Royal Kolhapuri Chicken Handi</h3>
+              <p>Slow-simmered roasted coconut and Byadgi spice gravy cooked in clay handi for 2 guests.</p>
+            </div>
+            <div class="dish-foot">
+              <span class="dish-price">&#8377;420</span>
+              <div class="qty-controls">
+                <button type="button" class="qty-btn" data-qty-delta="-1" data-target="kolhapuri-tambda" aria-label="Decrease Royal Kolhapuri Chicken Handi">&minus;</button>
+                <span class="qty-val" data-qty-display="kolhapuri-tambda">0</span>
+                <button type="button" class="qty-btn" data-qty-delta="1" data-target="kolhapuri-tambda" aria-label="Increase Royal Kolhapuri Chicken Handi">+</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="service-card" data-dish-id="dal-bukhara" data-dish-name="24-Hour Black Dal Courtyard" data-dish-price="280" data-dish-cat="veg">
+            <div>
+              <div class="diet-line"><span class="diet-mark" aria-hidden="true"></span><span>Pure Veg &middot; Slow Cooked</span></div>
+              <h3>24-Hour Black Dal Courtyard</h3>
+              <p>Whole urad lentils simmered overnight over embers, finished with white butter and roasted garlic.</p>
+            </div>
+            <div class="dish-foot">
+              <span class="dish-price">&#8377;280</span>
+              <div class="qty-controls">
+                <button type="button" class="qty-btn" data-qty-delta="-1" data-target="dal-bukhara" aria-label="Decrease 24-Hour Black Dal Courtyard">&minus;</button>
+                <span class="qty-val" data-qty-display="dal-bukhara">0</span>
+                <button type="button" class="qty-btn" data-qty-delta="1" data-target="dal-bukhara" aria-label="Increase 24-Hour Black Dal Courtyard">+</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="service-card" data-dish-id="mutton-biryani" data-dish-name="Awadhi Dum Gosht Biryani" data-dish-price="460" data-dish-cat="nonveg">
+            <div>
+              <div class="diet-line"><span class="diet-mark diet-mark--nonveg" aria-hidden="true"></span><span>Non-Veg &middot; Sealed Handi</span></div>
+              <h3>Awadhi Dum Gosht Biryani</h3>
+              <p>Saffron-infused aged basmati rice layered with tender spiced mutton and burhani raita.</p>
+            </div>
+            <div class="dish-foot">
+              <span class="dish-price">&#8377;460</span>
+              <div class="qty-controls">
+                <button type="button" class="qty-btn" data-qty-delta="-1" data-target="mutton-biryani" aria-label="Decrease Awadhi Dum Gosht Biryani">&minus;</button>
+                <span class="qty-val" data-qty-display="mutton-biryani">0</span>
+                <button type="button" class="qty-btn" data-qty-delta="1" data-target="mutton-biryani" aria-label="Increase Awadhi Dum Gosht Biryani">+</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="service-card" data-dish-id="garlic-naan" data-dish-name="Truffle Garlic Butter Naan" data-dish-price="95" data-dish-cat="breads">
+            <div>
+              <div class="diet-line"><span class="diet-mark" aria-hidden="true"></span><span>Pure Veg &middot; Tandoor Bread</span></div>
+              <h3>Truffle Garlic Butter Naan</h3>
+              <p>Crisp clay-oven flatbread brushed with roasted garlic butter and toasted sesame.</p>
+            </div>
+            <div class="dish-foot">
+              <span class="dish-price">&#8377;95</span>
+              <div class="qty-controls">
+                <button type="button" class="qty-btn" data-qty-delta="-1" data-target="garlic-naan" aria-label="Decrease Truffle Garlic Butter Naan">&minus;</button>
+                <span class="qty-val" data-qty-display="garlic-naan">1</span>
+                <button type="button" class="qty-btn" data-qty-delta="1" data-target="garlic-naan" aria-label="Increase Truffle Garlic Butter Naan">+</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="service-card" data-dish-id="saffron-rabdi" data-dish-name="Kesar Pista Matka Rabdi" data-dish-price="180" data-dish-cat="desserts">
+            <div>
+              <div class="diet-line"><span class="diet-mark" aria-hidden="true"></span><span>Pure Veg &middot; Dessert</span></div>
+              <h3>Kesar Pista Matka Rabdi</h3>
+              <p>Chilled saffron-reduced milk topped with roasted pistachio slivers in an earthen pot.</p>
+            </div>
+            <div class="dish-foot">
+              <span class="dish-price">&#8377;180</span>
+              <div class="qty-controls">
+                <button type="button" class="qty-btn" data-qty-delta="-1" data-target="saffron-rabdi" aria-label="Decrease Kesar Pista Matka Rabdi">&minus;</button>
+                <span class="qty-val" data-qty-display="saffron-rabdi">0</span>
+                <button type="button" class="qty-btn" data-qty-delta="1" data-target="saffron-rabdi" aria-label="Increase Kesar Pista Matka Rabdi">+</button>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="cart">
+      <div class="container">
+        <div class="section-head">
+          <h2>Live Table T05 Order Cart</h2>
+          <p>Review selected dishes, add spice preferences, and send an instant Kitchen Order Ticket (demo simulation).</p>
+        </div>
+        <div class="cart-panel">
+          <div>
+            <h3 style="font-family:var(--font-heading); font-size:21px;">Selected Dishes</h3>
+            <ul id="cart-items-list" class="cart-list"></ul>
+            <div class="cart-total-row">
+              <span>Live Subtotal (excl. GST)</span>
+              <span id="cart-total-inr">&#8377;415</span>
+            </div>
+          </div>
+          <form id="table-order-form" class="order-form" novalidate>
+            <label class="field">
+              <span>Guest Name</span>
+              <input type="text" id="guest-name" placeholder="e.g., Rohan Kulkarni" required />
+            </label>
+            <label class="field">
+              <span>Spice / Cooking Note (Optional)</span>
+              <input type="text" id="cooking-note" placeholder="e.g., Medium spicy, less oil, serve starters first" />
+            </label>
+            <button type="submit" class="btn btn-gold">Confirm Table T05 Order</button>
+            <div id="order-confirm-box" class="order-confirm" aria-live="polite" hidden></div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="leader">
+      <div class="container">
+        <div class="leader-box">
+          <div>
+            <p class="kicker">Culinary Direction</p>
+            <h3>Chef Vikram Deshmukh &amp; Team</h3>
+            <p>
+              Built for busy dinner rushes: Spice Courtyard replaced 180 laminated paper menus with per-table signed QR menus that update seasonal specials and sold-out dishes in under 60 seconds.
+            </p>
+          </div>
+          <div class="metrics-col">
+            <div class="metric-row"><span>Tables Protected</span><strong>24 Signed QRs</strong></div>
+            <div class="metric-row"><span>Menu Update Speed</span><strong>Under 1 min</strong></div>
+            <div class="metric-row"><span>Reprint Cost Saved</span><strong>&#8377;18,000 / yr</strong></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="journey">
+      <div class="container">
+        <div class="section-head">
+          <h2>How Signed Table QR Works</h2>
+        </div>
+        <div class="journey-grid">
+          <div class="journey-card">
+            <div class="journey-num">01</div>
+            <h3>Scan Table Standee</h3>
+            <p>Each table gets a cryptographically signed QR code printed cleanly on our acrylic-ready standee sheet.</p>
+          </div>
+          <div class="journey-card">
+            <div class="journey-num">02</div>
+            <h3>Filter &amp; Add Dishes</h3>
+            <p>Guests switch Veg/Non-Veg filters in 1 tap and see live INR subtotals before placing the order.</p>
+          </div>
+          <div class="journey-card">
+            <div class="journey-num">03</div>
+            <h3>Instant Kitchen Dispatch</h3>
+            <p>Verified table orders arrive cleanly with table number and special notes — zero commission fees.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="section-head">
+          <h2>Restaurant Owner FAQs</h2>
+        </div>
+        <div class="faq-list">
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false">
+              <span>Can we change dish prices or mark items sold out later?</span>
+              <span aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" hidden>Yes. On the Managed Live plan (&#8377;299/mo), send us a photo of your updated menu and we refresh prices and specials cleanly without reprinting any table QR codes.</div>
+          </div>
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false">
+              <span>Does this work on slow 4G mobile connections?</span>
+              <span aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" hidden>Yes. The entire menu is lightweight pure HTML/CSS/JS that loads in under 1 second on standard Indian mobile networks.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>Spice Courtyard Demo &middot; Crafted by CorpOS Digital Studio</span>
+      <a href="../agency.html?niche=hotel#inquiry" style="color:var(--gold); font-weight:600; text-decoration:none;">Get This QR Menu for Your Hotel (&rarr; &#8377;799 Setup)</a>
+    </div>
+  </footer>
+
+  <div class="mobile-sticky-bar" aria-label="Live table order summary">
+    <div class="sticky-cart-info">
+      <span id="sticky-item-count">2 items</span> &middot; <strong id="sticky-total-inr">&#8377;415</strong>
+    </div>
+    <a class="btn btn-gold" href="#cart" style="min-height:40px; padding:6px 16px;">Review Order</a>
+  </div>
+
+  <script>
+  (function () {
+    var navToggle = document.getElementById('nav-toggle');
+    var navLinks = document.getElementById('nav-links');
+    if (navToggle && navLinks) {
+      navToggle.addEventListener('click', function () {
+        var open = navToggle.getAttribute('aria-expanded') === 'true';
+        navToggle.setAttribute('aria-expanded', String(!open));
+        navLinks.classList.toggle('is-open', !open);
+      });
+    }
+
+    var dishes = {};
+    var quantities = {};
+    document.querySelectorAll('.service-card[data-dish-id]').forEach(function (card) {
+      var id = card.getAttribute('data-dish-id');
+      var name = card.getAttribute('data-dish-name');
+      var price = Number(card.getAttribute('data-dish-price') || 0);
+      var disp = card.querySelector('[data-qty-display]');
+      dishes[id] = { id: id, name: name, price: price };
+      quantities[id] = Number(disp ? disp.textContent : 0) || 0;
+    });
+
+    function formatInr(val) {
+      return '\u20B9' + Number(val || 0).toLocaleString('en-IN');
+    }
+
+    function renderCart() {
+      var listEl = document.getElementById('cart-items-list');
+      var totalEl = document.getElementById('cart-total-inr');
+      var stickyCountEl = document.getElementById('sticky-item-count');
+      var stickyTotalEl = document.getElementById('sticky-total-inr');
+      var total = 0;
+      var itemCount = 0;
+      var rows = [];
+
+      Object.keys(dishes).forEach(function (id) {
+        var qty = quantities[id] || 0;
+        var disp = document.querySelector('[data-qty-display="' + id + '"]');
+        if (disp) disp.textContent = String(qty);
+        if (qty > 0) {
+          var sub = qty * dishes[id].price;
+          total += sub;
+          itemCount += qty;
+          rows.push('<li><span>' + dishes[id].name + ' &times; ' + qty + '</span><strong>' + formatInr(sub) + '</strong></li>');
+        }
+      });
+
+      if (listEl) {
+        listEl.innerHTML = rows.length > 0
+          ? rows.join('')
+          : '<li style="color:#B6ADA2;">Your table cart is empty. Tap + on any dish above to add.</li>';
+      }
+      if (totalEl) totalEl.textContent = formatInr(total);
+      if (stickyCountEl) stickyCountEl.textContent = itemCount + (itemCount === 1 ? ' item' : ' items');
+      if (stickyTotalEl) stickyTotalEl.textContent = formatInr(total);
+    }
+
+    document.querySelectorAll('.qty-btn[data-target]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var id = btn.getAttribute('data-target');
+        var delta = Number(btn.getAttribute('data-qty-delta') || 0);
+        if (!dishes[id]) return;
+        quantities[id] = Math.max(0, (quantities[id] || 0) + delta);
+        renderCart();
+      });
+    });
+
+    var filterBtns = document.querySelectorAll('[data-menu-filter]');
+    var dishCards = document.querySelectorAll('.service-card[data-dish-cat]');
+    filterBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var cat = btn.getAttribute('data-menu-filter') || 'all';
+        filterBtns.forEach(function (b) { b.setAttribute('aria-pressed', String(b === btn)); });
+        dishCards.forEach(function (card) {
+          var c = card.getAttribute('data-dish-cat');
+          card.hidden = cat !== 'all' && c !== cat;
+        });
+      });
+    });
+
+    var orderForm = document.getElementById('table-order-form');
+    var confirmBox = document.getElementById('order-confirm-box');
+    if (orderForm && confirmBox) {
+      orderForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var guest = String((document.getElementById('guest-name') || {}).value || '').trim();
+        var note = String((document.getElementById('cooking-note') || {}).value || '').trim();
+        var total = 0;
+        var count = 0;
+        Object.keys(dishes).forEach(function (id) {
+          var q = quantities[id] || 0;
+          total += q * dishes[id].price;
+          count += q;
+        });
+        if (count === 0) {
+          confirmBox.textContent = 'Please add at least 1 dish before confirming your Table T05 order.';
+          confirmBox.hidden = false;
+          return;
+        }
+        var kotNum = 'KOT-' + String(Math.floor(100 + Math.random() * 899));
+        confirmBox.textContent = 'Confirmed ' + kotNum + ' for Table T05 (' + (guest || 'Guest') + ') — ' + count + ' item(s), Subtotal ' + formatInr(total) + (note ? ' · Note: ' + note : '') + '. Kitchen notified!';
+        confirmBox.hidden = false;
+      });
+    }
+
+    document.querySelectorAll('.faq-trigger').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var expanded = btn.getAttribute('aria-expanded') === 'true';
+        btn.setAttribute('aria-expanded', String(!expanded));
+        var panel = btn.nextElementSibling;
+        if (panel) panel.hidden = expanded;
+        var icon = btn.querySelector('span[aria-hidden="true"]');
+        if (icon) icon.textContent = expanded ? '+' : '\u2212';
+      });
+    });
+
+    renderCart();
+  })();
+  </script>
+</body>
+</html>

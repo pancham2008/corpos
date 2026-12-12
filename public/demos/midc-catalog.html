@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en" data-design-dna="DATUM_BLUEPRINT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bhosari Precision Components (MIDC) — Digital Catalog &amp; Bulk RFQ Cart | CorpOS Digital Studio</title>
+  <meta name="description" content="Interactive Datum Technical Blueprint MIDC Catalog demo for Bhosari Precision Components with CNC tolerance spec table and multi-product Bulk Quote Cart." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+  <style>
+    :root {
+      --bg: #F3F6FA;
+      --surface: #FFFFFF;
+      --ink: #0F172A;
+      --muted: #475569;
+      --border: #CBD5E1;
+      --steel: #0284C7;
+      --navy: #0F172A;
+      --mint: #10B981;
+      --font-heading: "Fraunces", Georgia, serif;
+      --font-mono: "JetBrains Mono", monospace;
+      --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      --radius-sm: 10px;
+      --radius-md: 16px;
+      --radius-lg: 22px;
+      --radius-pill: 999px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; overflow-x: clip; }
+    body {
+      font-family: var(--font-body);
+      background-color: var(--bg);
+      background-image:
+        linear-gradient(rgba(2, 132, 199, 0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(2, 132, 199, 0.06) 1px, transparent 1px);
+      background-size: 28px 28px;
+      color: var(--ink);
+      line-height: 1.6;
+      padding-bottom: 86px;
+      overflow-x: clip;
+    }
+    a { color: inherit; }
+    button, input, select { font: inherit; }
+    .container { max-width: 1140px; margin: 0 auto; padding: 0 20px; }
+
+    .studio-demo-bar { background: #0B1220; color: #E5E7EB; position: sticky; top: 0; z-index: 60; border-bottom: 1px solid rgba(255,255,255,0.12); }
+    .studio-demo-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; font-size: 13px; }
+    .studio-back-link { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 600; white-space: nowrap; }
+    .studio-cta-link { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 14px; border-radius: var(--radius-pill); background: var(--mint); color: #052E16; font-weight: 700; text-decoration: none; white-space: nowrap; }
+
+    .topbar { background: rgba(255,255,255,0.94); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+    .topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; }
+    .brand-title { font-family: var(--font-heading); font-size: 19px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+    .nav-links { display: flex; align-items: center; gap: 22px; }
+    .nav-links a { text-decoration: none; font-size: 14px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+    .nav-links a:hover { color: var(--steel); }
+    .nav-toggle { display: none; min-width: 44px; min-height: 44px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--ink); font-size: 18px; cursor: pointer; }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 44px; padding: 10px 18px; border-radius: var(--radius-pill);
+      border: 1px solid transparent; font-size: 14px; font-weight: 600;
+      text-decoration: none; cursor: pointer; white-space: nowrap;
+      transition: transform 150ms ease, background-color 150ms ease;
+    }
+    .btn-primary { background: var(--navy); color: #FFFFFF; }
+    .btn-primary:hover { background: var(--steel); }
+    .btn-outline { background: #FFFFFF; color: var(--ink); border-color: var(--border); }
+    .btn-outline:hover { border-color: var(--steel); color: var(--steel); }
+
+    .hero { padding: 48px 0 42px; border-bottom: 1px solid var(--border); }
+    .hero-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.9fr); gap: 32px; align-items: center; }
+    .kicker { font-family: var(--font-mono); font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--steel); margin-bottom: 10px; }
+    .hero h1 { font-family: var(--font-heading); font-size: clamp(30px, 4.6vw, 48px); line-height: 1.08; margin-bottom: 14px; text-wrap: balance; }
+    .hero-sub { font-size: 15.5px; color: var(--muted); max-width: 56ch; margin-bottom: 22px; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+    .blueprint-stage { perspective: 950px; }
+    .blueprint-card {
+      background: #0F172A; color: #F8FAFC; border: 1px solid #334155;
+      border-radius: var(--radius-lg); padding: 24px; display: grid; gap: 14px;
+      transform: rotateY(-5deg) rotateX(3deg); transition: transform 220ms ease;
+    }
+    .blueprint-card:hover { transform: none; }
+    .spec-grid-mini { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .spec-box { background: rgba(255,255,255,0.05); border: 1px solid rgba(148,163,184,0.22); border-radius: var(--radius-sm); padding: 10px 12px; }
+    .spec-box span { display: block; font-size: 11.5px; color: #94A3B8; }
+    .spec-box strong { font-family: var(--font-mono); font-size: 15px; color: #38BDF8; }
+
+    .section { padding: 46px 0; border-bottom: 1px solid var(--border); }
+    .section-head { margin-bottom: 20px; }
+    .section-head h2 { font-family: var(--font-heading); font-size: clamp(24px, 3vw, 34px); margin-bottom: 6px; }
+    .section-head p { font-size: 14.5px; color: var(--muted); }
+
+    /* Spec Table */
+    .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: 26px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { background: #F8FAFC; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    td.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+    /* SKU Catalog Grid */
+    .sku-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+    .service-card {
+      grid-column: span 4; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius-md); padding: 20px; display: flex; flex-direction: column;
+      justify-content: space-between; gap: 14px;
+    }
+    .service-card--featured {
+      grid-column: span 8; border-color: var(--steel);
+      background: linear-gradient(135deg, #FFFFFF 0%, #F0F9FF 100%);
+    }
+    .sku-code { font-family: var(--font-mono); font-size: 12px; color: var(--steel); font-weight: 600; margin-bottom: 4px; }
+    .service-card h3 { font-family: var(--font-heading); font-size: 19px; margin-bottom: 6px; }
+    .service-card p { font-size: 13.5px; color: var(--muted); }
+    .sku-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .sku-rate { font-family: var(--font-mono); font-size: 16px; font-weight: 600; color: var(--ink); }
+
+    /* Bulk Quote Cart */
+    .rfq-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr); gap: 24px; }
+    .rfq-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 24px; }
+    .rfq-list { list-style: none; display: grid; gap: 10px; margin: 14px 0; }
+    .rfq-list li { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+    .rfq-summary-total { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 17px; font-weight: 700; color: var(--steel); padding-top: 8px; }
+    .field { display: grid; gap: 6px; font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+    .field input { min-height: 44px; padding: 10px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--ink); }
+    .rfq-confirm { margin-top: 12px; padding: 14px; border-radius: var(--radius-sm); background: #ECFDF5; border: 1px solid #6EE7B7; color: #065F46; font-size: 13.5px; }
+    .rfq-confirm[hidden] { display: none; }
+
+    .leader-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 26px; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 22px; }
+    .leader-box h3 { font-family: var(--font-heading); font-size: 24px; margin-bottom: 8px; }
+    .leader-box p { font-size: 14.5px; color: var(--muted); }
+    .cert-list { list-style: none; display: grid; gap: 10px; font-size: 14px; align-content: center; }
+    .cert-list li { display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    .cert-list strong { font-family: var(--font-mono); color: var(--steel); }
+
+    .journey-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .journey-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 20px; }
+    .journey-num { font-family: var(--font-mono); font-size: 22px; color: var(--steel); font-weight: 600; margin-bottom: 6px; }
+    .journey-card h3 { font-size: 16px; margin-bottom: 4px; }
+    .journey-card p { font-size: 13.5px; color: var(--muted); }
+
+    .faq-list { display: grid; gap: 10px; max-width: 780px; }
+    .faq-item { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+    .faq-trigger { width: 100%; min-height: 48px; padding: 14px 18px; background: transparent; border: none; color: var(--ink); display: flex; justify-content: space-between; align-items: center; text-align: left; font-weight: 600; cursor: pointer; }
+    .faq-panel { padding: 0 18px 14px; font-size: 14px; color: var(--muted); }
+
+    footer { padding: 30px 0; font-size: 13.5px; color: var(--muted); }
+    .footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+
+    .mobile-sticky-bar {
+      position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%); z-index: 50; width: min(520px, calc(100vw - 24px));
+      background: rgba(15, 23, 42, 0.96); color: #FFFFFF; border-radius: var(--radius-pill);
+      padding: 8px 10px 8px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+
+    @media (max-width: 860px) {
+      .hero-grid, .rfq-layout, .leader-box, .journey-grid { grid-template-columns: 1fr; }
+      .service-card, .service-card--featured { grid-column: span 12; }
+      .blueprint-card { transform: none; }
+      .nav-toggle { display: inline-flex; align-items: center; justify-content: center; }
+      .nav-links {
+        display: none; position: absolute; left: 0; right: 0; top: 110px;
+        background: var(--surface); border-bottom: 1px solid var(--border);
+        flex-direction: column; align-items: flex-start; padding: 12px 20px; gap: 10px; z-index: 45;
+      }
+      .nav-links.is-open { display: flex; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+      .blueprint-card { transform: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="studio-demo-bar" role="region" aria-label="Studio live demo navigation">
+    <div class="container studio-demo-inner">
+      <a class="studio-back-link" href="../agency.html">&larr; Back to Studio</a>
+      <a class="studio-cta-link" href="../agency.html?niche=midc#inquiry">Get This For Your Business &rarr;</a>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand-title" href="#top">Bhosari Precision Components</a>
+      <nav id="nav-links" class="nav-links" aria-label="Catalog navigation">
+        <a href="#specs">Spec Table</a>
+        <a href="#catalog">SKUs</a>
+        <a href="#rfq">Bulk RFQ Cart</a>
+        <a href="#leader">Quality</a>
+      </nav>
+      <button type="button" id="nav-toggle" class="nav-toggle" aria-label="Toggle menu" aria-expanded="false">&#9776;</button>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <p class="kicker">Datum Technical Blueprint Demo &middot; Bhosari MIDC, Pune</p>
+          <h1>Precision CNC Catalog &amp; Multi-SKU Bulk Quote Cart.</h1>
+          <p class="hero-sub">
+            Replace bulky printed trade-fair catalogs with a QR-accessible industrial spec sheet where OEM buyers select MOQ lots and submit structured RFQs in seconds.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#catalog">Build Bulk Quote</a>
+            <a class="btn btn-outline" href="#specs">View Spec Matrix</a>
+          </div>
+        </div>
+        <div class="blueprint-stage">
+          <aside class="blueprint-card" aria-label="Industrial manufacturing standards">
+            <p class="kicker" style="color:#38BDF8; margin-bottom:0;">ISO 9001:2015 Workshop</p>
+            <strong style="font-size:18px;">CNC Turning &amp; VMC Batch Production</strong>
+            <div class="spec-grid-mini">
+              <div class="spec-box"><span>Tolerance Hold</span><strong>&plusmn;0.01 mm</strong></div>
+              <div class="spec-box"><span>Monthly Capacity</span><strong>45,000 pcs</strong></div>
+            </div>
+            <p style="font-size:13px; color:#94A3B8;">Export-ready packing for Automotive, Hydraulic &amp; Electrical OEMs across Pimpri-Chinchwad &amp; Chakan MIDC.</p>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="specs">
+      <div class="container">
+        <div class="section-head">
+          <h2>Technical Specification Matrix</h2>
+          <p>Standard tolerances, alloy grades, and minimum batch sizes ready for procurement teams.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>SKU Code</th>
+                <th>Component</th>
+                <th>Material Grade</th>
+                <th>Tolerance</th>
+                <th>MOQ Lot</th>
+                <th>Unit Rate</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono">BPC-CNC-101</td><td>SS304 Hydraulic Hex Adapter</td><td>SS 304 / EN19</td><td class="mono">&plusmn;0.01 mm</td><td class="mono">100 pcs</td><td class="mono">&#8377;85</td></tr>
+              <tr><td class="mono">BPC-BSH-204</td><td>Hardened Flanged Bush</td><td>EN353 Case Hardened</td><td class="mono">&plusmn;0.015 mm</td><td class="mono">200 pcs</td><td class="mono">&#8377;62</td></tr>
+              <tr><td class="mono">BPC-SHF-309</td><td>Precision Motor Drive Shaft</td><td>EN8D / C45</td><td class="mono">&plusmn;0.008 mm</td><td class="mono">50 pcs</td><td class="mono">&#8377;240</td></tr>
+              <tr><td class="mono">BPC-BRK-412</td><td>Laser-Cut Mounting Bracket</td><td>MS CRCA 3mm Powder</td><td class="mono">&plusmn;0.10 mm</td><td class="mono">250 pcs</td><td class="mono">&#8377;48</td></tr>
+              <tr><td class="mono">BPC-FST-518</td><td>Brass Knurled Insert Nut</td><td>CW614N Free-Cut Brass</td><td class="mono">&plusmn;0.02 mm</td><td class="mono">500 pcs</td><td class="mono">&#8377;19</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="section-head" id="catalog">
+          <h2>Add SKUs to Multi-Product Bulk Quote Cart</h2>
+          <p>Tap "+ Add MOQ Lot" on any component below to calculate live batch quantity and RFQ total.</p>
+        </div>
+
+        <div class="sku-grid">
+          <article class="service-card service-card--featured" data-sku="BPC-CNC-101" data-name="SS304 Hydraulic Hex Adapter" data-rate="85" data-moq="100">
+            <div>
+              <p class="sku-code">BPC-CNC-101 &middot; MOQ 100 pcs</p>
+              <h3>SS304 Hydraulic Hex Adapter</h3>
+              <p>High-pressure CNC-turned BSP/NPT adapter with precision thread gauge check and rust-free passivated finish.</p>
+            </div>
+            <div class="sku-foot">
+              <span class="sku-rate">&#8377;85 / pc</span>
+              <button type="button" class="btn btn-primary" data-add-sku="BPC-CNC-101">+ Add 100 pcs</button>
+            </div>
+          </article>
+
+          <article class="service-card" data-sku="BPC-BSH-204" data-name="Hardened Flanged Bush" data-rate="62" data-moq="200">
+            <div>
+              <p class="sku-code">BPC-BSH-204 &middot; MOQ 200 pcs</p>
+              <h3>Hardened Flanged Bush</h3>
+              <p>Case-hardened EN353 cylindrical bush with internal cylindrical grinding for heavy-duty linkages.</p>
+            </div>
+            <div class="sku-foot">
+              <span class="sku-rate">&#8377;62 / pc</span>
+              <button type="button" class="btn btn-outline" data-add-sku="BPC-BSH-204">+ Add 200 pcs</button>
+            </div>
+          </article>
+
+          <article class="service-card" data-sku="BPC-SHF-309" data-name="Precision Motor Drive Shaft" data-rate="240" data-moq="50">
+            <div>
+              <p class="sku-code">BPC-SHF-309 &middot; MOQ 50 pcs</p>
+              <h3>Precision Motor Drive Shaft</h3>
+              <p>Induction-hardened EN8D rotor shaft with CNC keyway milling and concentricity runout certification.</p>
+            </div>
+            <div class="sku-foot">
+              <span class="sku-rate">&#8377;240 / pc</span>
+              <button type="button" class="btn btn-outline" data-add-sku="BPC-SHF-309">+ Add 50 pcs</button>
+            </div>
+          </article>
+
+          <article class="service-card" data-sku="BPC-BRK-412" data-name="Laser-Cut Mounting Bracket" data-rate="48" data-moq="250">
+            <div>
+              <p class="sku-code">BPC-BRK-412 &middot; MOQ 250 pcs</p>
+              <h3>Laser-Cut Mounting Bracket</h3>
+              <p>Fiber-laser profiled 3mm CRCA sheet metal bracket with CNC press-brake bending and matte black powder coat.</p>
+            </div>
+            <div class="sku-foot">
+              <span class="sku-rate">&#8377;48 / pc</span>
+              <button type="button" class="btn btn-outline" data-add-sku="BPC-BRK-412">+ Add 250 pcs</button>
+            </div>
+          </article>
+
+          <article class="service-card" data-sku="BPC-FST-518" data-name="Brass Knurled Insert Nut" data-rate="19" data-moq="500">
+            <div>
+              <p class="sku-code">BPC-FST-518 &middot; MOQ 500 pcs</p>
+              <h3>Brass Knurled Insert Nut</h3>
+              <p>Diamond-knurled M4/M6 brass threaded inserts engineered for ultrasonic plastic molding assemblies.</p>
+            </div>
+            <div class="sku-foot">
+              <span class="sku-rate">&#8377;19 / pc</span>
+              <button type="button" class="btn btn-outline" data-add-sku="BPC-FST-518">+ Add 500 pcs</button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="rfq">
+      <div class="container">
+        <div class="section-head">
+          <h2>Live Multi-Product Bulk Quote Cart (RFQ)</h2>
+          <p>Review selected SKU lots and generate an instant formal RFQ reference for procurement approval.</p>
+        </div>
+        <div class="rfq-layout">
+          <div class="rfq-panel">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+              <h3 style="font-family:var(--font-heading); font-size:21px;">Selected RFQ Items</h3>
+              <button type="button" id="clear-rfq-btn" class="btn btn-outline" style="min-height:36px; padding:4px 12px; font-size:12.5px;">Clear Cart</button>
+            </div>
+            <ul id="rfq-items-list" class="rfq-list"></ul>
+            <div class="rfq-summary-total">
+              <span id="rfq-units-total">100 total pcs</span>
+              <span id="rfq-value-total">&#8377;8,500 est.</span>
+            </div>
+          </div>
+          <div class="rfq-panel">
+            <form id="rfq-form" novalidate>
+              <label class="field">
+                <span>Buyer Company / Plant Name</span>
+                <input type="text" id="buyer-company" placeholder="e.g., Kinetic Hydraulics Chakan" required />
+              </label>
+              <label class="field">
+                <span>Delivery City / MIDC Zone</span>
+                <input type="text" id="buyer-zone" placeholder="e.g., Bhosari / Chakan / Ranjangaon MIDC" />
+              </label>
+              <button type="submit" class="btn btn-primary" style="width:100%;">Generate Bulk Quote Reference</button>
+              <div id="rfq-confirm-box" class="rfq-confirm" aria-live="polite" hidden></div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="leader">
+      <div class="container">
+        <div class="leader-box">
+          <div>
+            <p class="kicker">Managing Partner &amp; QA Lead</p>
+            <h3>Suresh Jagtap (B.E. Mechanical)</h3>
+            <p>
+              20+ years supplying zero-defect turned &amp; fabricated parts to Tier-1 Pune OEMs. Every lot ships with CMM dimensional inspection reports and heat-lot material traceability.
+            </p>
+          </div>
+          <ul class="cert-list">
+            <li><span>Quality Standard</span><strong>ISO 9001:2015</strong></li>
+            <li><span>On-Time Dispatch</span><strong>98.6% OTD</strong></li>
+            <li><span>CNC / VMC Fleet</span><strong>14 Machines</strong></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="journey">
+      <div class="container">
+        <div class="section-head"><h2>How MIDC QR Catalog Works</h2></div>
+        <div class="journey-grid">
+          <div class="journey-card"><div class="journey-num">01</div><h3>Scan Exhibition or Card QR</h3><p>Procurement officers scan your visiting card QR to view all technical specs immediately.</p></div>
+          <div class="journey-card"><div class="journey-num">02</div><h3>Select MOQ Lots</h3><p>Buyers assemble multi-SKU quantities with transparent indicative unit rates.</p></div>
+          <div class="journey-card"><div class="journey-num">03</div><h3>Structured RFQ Handover</h3><p>You receive clean SKU codes, quantities, and delivery location — zero messy phone notes.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="section-head"><h2>Industrial Supplier FAQs</h2></div>
+        <div class="faq-list">
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false"><span>Can we hide unit rates and show "Request Bulk Price" instead?</span><span aria-hidden="true">+</span></button>
+            <div class="faq-panel" hidden>Yes. For custom OEM job-work parts, we display material grade &amp; MOQ while routing buyers directly into the Bulk Quote Cart.</div>
+          </div>
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false"><span>Does this work for hardware stores, wholesalers, and distributors too?</span><span aria-hidden="true">+</span></button>
+            <div class="faq-panel" hidden>Yes. Any B2B supplier, electrical distributor, or hardware shop can showcase 10 to 100+ SKUs cleanly with MOQ cart totals.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>Bhosari Precision Components Demo &middot; Crafted by CorpOS Digital Studio</span>
+      <a href="../agency.html?niche=midc#inquiry" style="color:var(--steel); font-weight:600; text-decoration:none;">Get This MIDC Catalog App (&rarr; &#8377;799 Setup)</a>
+    </div>
+  </footer>
+
+  <div class="mobile-sticky-bar">
+    <span style="font-size:13px; font-variant-numeric:tabular-nums;">RFQ: <strong id="sticky-rfq-summary" style="color:#38BDF8;">100 pcs &middot; &#8377;8,500</strong></span>
+    <a class="btn btn-primary" href="#rfq" style="min-height:40px; padding:6px 16px; background:var(--steel);">View RFQ</a>
+  </div>
+
+  <script>
+  (function () {
+    var navToggle = document.getElementById('nav-toggle');
+    var navLinks = document.getElementById('nav-links');
+    if (navToggle && navLinks) {
+      navToggle.addEventListener('click', function () {
+        var open = navToggle.getAttribute('aria-expanded') === 'true';
+        navToggle.setAttribute('aria-expanded', String(!open));
+        navLinks.classList.toggle('is-open', !open);
+      });
+    }
+
+    var catalog = {};
+    var cart = { 'BPC-CNC-101': 100 };
+    document.querySelectorAll('.service-card[data-sku]').forEach(function (card) {
+      var sku = card.getAttribute('data-sku');
+      catalog[sku] = {
+        sku: sku,
+        name: card.getAttribute('data-name'),
+        rate: Number(card.getAttribute('data-rate') || 0),
+        moq: Number(card.getAttribute('data-moq') || 50)
+      };
+    });
+
+    function formatInr(n) {
+      return '\u20B9' + Number(n || 0).toLocaleString('en-IN');
+    }
+
+    function renderRfq() {
+      var listEl = document.getElementById('rfq-items-list');
+      var unitsEl = document.getElementById('rfq-units-total');
+      var valueEl = document.getElementById('rfq-value-total');
+      var stickyEl = document.getElementById('sticky-rfq-summary');
+      var totalUnits = 0;
+      var totalVal = 0;
+      var html = [];
+
+      Object.keys(cart).forEach(function (sku) {
+        var qty = cart[sku] || 0;
+        var item = catalog[sku];
+        if (!item || qty <= 0) return;
+        var sub = qty * item.rate;
+        totalUnits += qty;
+        totalVal += sub;
+        html.push('<li><span><strong>' + sku + '</strong> ' + item.name + ' (' + qty + ' pcs)</span><strong style="font-family:var(--font-mono);">' + formatInr(sub) + '</strong></li>');
+      });
+
+      if (listEl) {
+        listEl.innerHTML = html.length > 0
+          ? html.join('')
+          : '<li style="color:#475569;">No SKUs selected yet. Tap + Add on any component above.</li>';
+      }
+      if (unitsEl) unitsEl.textContent = totalUnits.toLocaleString('en-IN') + ' total pcs';
+      if (valueEl) valueEl.textContent = formatInr(totalVal) + ' est.';
+      if (stickyEl) stickyEl.textContent = totalUnits.toLocaleString('en-IN') + ' pcs \u00B7 ' + formatInr(totalVal);
+    }
+
+    document.querySelectorAll('[data-add-sku]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var sku = btn.getAttribute('data-add-sku');
+        var item = catalog[sku];
+        if (!item) return;
+        cart[sku] = (cart[sku] || 0) + item.moq;
+        renderRfq();
+      });
+    });
+
+    var clearBtn = document.getElementById('clear-rfq-btn');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', function () {
+        cart = {};
+        renderRfq();
+      });
+    }
+
+    var rfqForm = document.getElementById('rfq-form');
+    var rfqConfirm = document.getElementById('rfq-confirm-box');
+    if (rfqForm && rfqConfirm) {
+      rfqForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var company = String((document.getElementById('buyer-company') || {}).value || '').trim();
+        var zone = String((document.getElementById('buyer-zone') || {}).value || '').trim();
+        var totalUnits = 0;
+        var totalVal = 0;
+        Object.keys(cart).forEach(function (sku) {
+          var q = cart[sku] || 0;
+          if (q > 0 && catalog[sku]) {
+            totalUnits += q;
+            totalVal += q * catalog[sku].rate;
+          }
+        });
+        if (totalUnits === 0) {
+          rfqConfirm.textContent = 'Add at least 1 SKU lot before generating a Bulk Quote Reference.';
+          rfqConfirm.hidden = false;
+          return;
+        }
+        var refId = 'RFQ-BPC-' + String(Math.floor(1000 + Math.random() * 8999));
+        rfqConfirm.textContent = refId + ' created for ' + (company || 'OEM Buyer') + (zone ? ' (' + zone + ')' : '') + ' — ' + totalUnits.toLocaleString('en-IN') + ' pcs, Est. ' + formatInr(totalVal) + ' (+GST). Ready for dispatch quote!';
+        rfqConfirm.hidden = false;
+      });
+    }
+
+    document.querySelectorAll('.faq-trigger').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var expanded = btn.getAttribute('aria-expanded') === 'true';
+        btn.setAttribute('aria-expanded', String(!expanded));
+        var panel = btn.nextElementSibling;
+        if (panel) panel.hidden = expanded;
+        var icon = btn.querySelector('span[aria-hidden="true"]');
+        if (icon) icon.textContent = expanded ? '+' : '\u2212';
+      });
+    });
+
+    renderRfq();
+  })();
+  </script>
+</body>
+</html>

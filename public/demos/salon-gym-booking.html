@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="en" data-design-dna="FIT3D_KINETIC">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IronPulse Fitness &amp; Studio, Wakad — Rate Card &amp; Slot Booking Demo | CorpOS Digital Studio</title>
+  <meta name="description" content="Interactive Fit 3D Kinetic dark asymmetric Salon & Gym QR Booking demo for IronPulse Fitness & Studio, Wakad with live membership rate cards and batch slot reservation." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+  <style>
+    :root {
+      --bg: #090B0E;
+      --surface: #12161D;
+      --surface-hi: #1B212C;
+      --ink: #F8FAFC;
+      --muted: #94A3B8;
+      --border: rgba(249, 115, 22, 0.24);
+      --accent: #F97316;
+      --accent-hi: #FB923C;
+      --mint: #10B981;
+      --font-heading: "Fraunces", "Barlow Condensed", sans-serif;
+      --font-kinetic: "Barlow Condensed", sans-serif;
+      --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      --radius-sm: 12px;
+      --radius-md: 18px;
+      --radius-lg: 24px;
+      --radius-pill: 999px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; overflow-x: clip; }
+    body {
+      font-family: var(--font-body);
+      background:
+        radial-gradient(600px 340px at 90% 4%, rgba(249, 115, 22, 0.16), transparent 65%),
+        var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+      padding-bottom: 84px;
+      overflow-x: clip;
+    }
+    a { color: inherit; }
+    button, input, select { font: inherit; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+
+    .studio-demo-bar {
+      background: #040507;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      position: sticky;
+      top: 0;
+      z-index: 60;
+    }
+    .studio-demo-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 46px;
+      font-size: 13px;
+    }
+    .studio-back-link { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 600; white-space: nowrap; }
+    .studio-cta-link {
+      display: inline-flex; align-items: center; min-height: 36px; padding: 6px 14px;
+      border-radius: var(--radius-pill); background: var(--mint); color: #052E16;
+      font-weight: 700; text-decoration: none; white-space: nowrap;
+    }
+
+    .topbar { background: rgba(9, 11, 14, 0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+    .topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; }
+    .brand-title { font-family: var(--font-kinetic); font-size: 26px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; text-decoration: none; white-space: nowrap; }
+    .nav-links { display: flex; align-items: center; gap: 22px; }
+    .nav-links a { text-decoration: none; font-size: 14px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+    .nav-links a:hover { color: var(--accent-hi); }
+    .nav-toggle { display: none; min-width: 44px; min-height: 44px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--ink); font-size: 18px; cursor: pointer; }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 44px; padding: 10px 20px; border-radius: var(--radius-pill);
+      border: 1px solid transparent; font-size: 14px; font-weight: 700;
+      text-decoration: none; cursor: pointer; white-space: nowrap;
+      transition: transform 160ms ease, background-color 160ms ease;
+    }
+    .btn-accent { background: var(--accent); color: #160A02; }
+    .btn-accent:hover { background: var(--accent-hi); }
+    .btn-outline { background: transparent; color: var(--ink); border-color: var(--border); }
+    .btn-outline:hover { border-color: var(--accent); color: var(--accent-hi); }
+
+    .hero { padding: 48px 0 42px; border-bottom: 1px solid var(--border); }
+    .hero-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.9fr); gap: 32px; align-items: center; }
+    .kicker { font-size: 12.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent-hi); margin-bottom: 10px; }
+    .hero h1 { font-family: var(--font-kinetic); font-size: clamp(40px, 6vw, 66px); line-height: 0.98; letter-spacing: 0.01em; margin-bottom: 14px; text-transform: uppercase; text-wrap: balance; }
+    .hero-sub { font-size: 15.5px; color: var(--muted); max-width: 54ch; margin-bottom: 22px; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+    .kinetic-stage { perspective: 950px; }
+    .kinetic-card {
+      background: linear-gradient(150deg, #1B212C 0%, #101319 100%);
+      border: 1px solid rgba(249, 115, 22, 0.45);
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      display: grid;
+      gap: 14px;
+      transform: rotateY(-6deg) rotateX(4deg);
+      transition: transform 220ms ease;
+    }
+    .kinetic-card:hover { transform: none; }
+    .kinetic-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .kinetic-stat { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: var(--radius-sm); padding: 12px; }
+    .kinetic-stat span { display: block; font-size: 12px; color: var(--muted); }
+    .kinetic-stat strong { font-family: var(--font-kinetic); font-size: 24px; color: var(--accent-hi); font-variant-numeric: tabular-nums; }
+
+    .section { padding: 48px 0; border-bottom: 1px solid var(--border); }
+    .section-head { margin-bottom: 22px; }
+    .section-head h2 { font-family: var(--font-heading); font-size: clamp(24px, 3vw, 34px); margin-bottom: 6px; }
+    .section-head p { color: var(--muted); font-size: 14.5px; }
+
+    .track-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+    .track-btn {
+      min-height: 44px; padding: 8px 18px; border-radius: var(--radius-pill);
+      border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+      font-size: 14px; font-weight: 600; cursor: pointer;
+    }
+    .track-btn[aria-pressed="true"] { background: var(--accent); color: #160A02; border-color: var(--accent); }
+
+    .rate-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+    .service-card {
+      grid-column: span 4;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+      transition: transform 160ms ease, border-color 160ms ease;
+    }
+    .service-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+    .service-card--featured {
+      grid-column: span 8;
+      background: linear-gradient(135deg, #1E1713 0%, #12161D 100%);
+      border-color: rgba(249, 115, 22, 0.55);
+    }
+    .service-card[hidden] { display: none; }
+    .card-kicker { font-size: 12px; font-weight: 700; color: var(--accent-hi); margin-bottom: 4px; }
+    .service-card h3 { font-family: var(--font-heading); font-size: 19px; margin-bottom: 6px; }
+    .service-card p { font-size: 13.5px; color: var(--muted); }
+    .rate-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.08); }
+    .rate-price { font-size: 20px; font-weight: 700; color: var(--accent-hi); font-variant-numeric: tabular-nums; }
+
+    .booking-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr); gap: 24px; }
+    .booking-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 24px; }
+    .batch-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+    .batch-btn {
+      min-height: 54px; padding: 10px 14px; border-radius: var(--radius-sm);
+      border: 1px solid var(--border); background: var(--bg); color: var(--ink);
+      text-align: left; cursor: pointer;
+    }
+    .batch-btn strong { display: block; font-size: 14px; }
+    .batch-btn span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .batch-btn[aria-pressed="true"] { border-color: var(--accent); background: rgba(249, 115, 22, 0.14); }
+    .field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-weight: 600; margin-bottom: 12px; }
+    .field input, .field select { min-height: 44px; padding: 10px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--ink); }
+    .pass-preview {
+      background: linear-gradient(155deg, #F97316 0%, #C2410C 100%);
+      color: #FFFFFF;
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      display: grid;
+      gap: 10px;
+      align-content: start;
+    }
+    .pass-code { font-family: var(--font-kinetic); font-size: 40px; font-weight: 700; line-height: 1; }
+
+    .leader-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 26px; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 22px; }
+    .leader-box h3 { font-family: var(--font-heading); font-size: 24px; margin-bottom: 8px; }
+    .leader-box p { color: var(--muted); font-size: 14.5px; }
+    .stat-list { list-style: none; display: grid; gap: 10px; align-content: center; font-size: 14px; }
+    .stat-list li { display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 8px; }
+    .stat-list span { color: var(--muted); }
+    .stat-list strong { color: var(--accent-hi); }
+
+    .journey-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .journey-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 20px; }
+    .journey-num { font-family: var(--font-kinetic); font-size: 28px; color: var(--accent-hi); margin-bottom: 4px; }
+    .journey-card h3 { font-size: 16px; margin-bottom: 4px; }
+    .journey-card p { font-size: 13.5px; color: var(--muted); }
+
+    .faq-list { display: grid; gap: 10px; max-width: 780px; }
+    .faq-item { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+    .faq-trigger { width: 100%; min-height: 48px; padding: 14px 18px; background: transparent; border: none; color: var(--ink); display: flex; justify-content: space-between; align-items: center; text-align: left; font-weight: 600; cursor: pointer; }
+    .faq-panel { padding: 0 18px 14px; font-size: 14px; color: var(--muted); }
+
+    footer { padding: 30px 0; font-size: 13.5px; color: var(--muted); }
+    .footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+
+    .mobile-sticky-bar {
+      position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%); z-index: 50; width: min(500px, calc(100vw - 24px));
+      background: rgba(18, 22, 29, 0.96); border: 1px solid rgba(249, 115, 22, 0.5);
+      border-radius: var(--radius-pill); padding: 8px 10px 8px 18px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+
+    @media (max-width: 860px) {
+      .hero-grid, .booking-grid, .leader-box, .journey-grid, .batch-list { grid-template-columns: 1fr; }
+      .service-card, .service-card--featured { grid-column: span 12; }
+      .kinetic-card { transform: none; }
+      .nav-toggle { display: inline-flex; align-items: center; justify-content: center; }
+      .nav-links {
+        display: none; position: absolute; left: 0; right: 0; top: 110px;
+        background: var(--surface); border-bottom: 1px solid var(--border);
+        flex-direction: column; align-items: flex-start; padding: 12px 20px; gap: 10px; z-index: 45;
+      }
+      .nav-links.is-open { display: flex; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+      .kinetic-card { transform: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="studio-demo-bar" role="region" aria-label="Studio live demo navigation">
+    <div class="container studio-demo-inner">
+      <a class="studio-back-link" href="../agency.html">&larr; Back to Studio</a>
+      <a class="studio-cta-link" href="../agency.html?niche=salon#inquiry">Get This For Your Business &rarr;</a>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand-title" href="#top">IronPulse Studio</a>
+      <nav id="nav-links" class="nav-links" aria-label="Studio navigation">
+        <a href="#rates">Rate Card</a>
+        <a href="#slots">Slot Booking</a>
+        <a href="#leader">Coaches</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <button type="button" id="nav-toggle" class="nav-toggle" aria-label="Toggle menu" aria-expanded="false">&#9776;</button>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <p class="kicker">Fit 3D Kinetic Demo &middot; Wakad, Pune</p>
+          <h1>Lock Your Batch, Trainer &amp; Grooming Slot in 10 Seconds.</h1>
+          <p class="hero-sub">
+            Built for high-energy gyms, unisex salons, and sports turfs: interactive membership &amp; service rate cards paired with real-time slot reservations.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-accent" href="#slots">Reserve Live Slot</a>
+            <a class="btn btn-outline" href="#rates">Explore Rate Card</a>
+          </div>
+        </div>
+        <div class="kinetic-stage">
+          <aside class="kinetic-card" aria-label="Live studio batch availability">
+            <p class="kicker" style="margin-bottom:0;">Today's Batch Capacity</p>
+            <strong style="font-size:19px;">Peak Batches Filling Fast</strong>
+            <div class="kinetic-stats">
+              <div class="kinetic-stat"><span>Morning 6 AM</span><strong>4 Spots Left</strong></div>
+              <div class="kinetic-stat"><span>Evening 6 PM</span><strong>3 Spots Left</strong></div>
+            </div>
+            <p style="font-size:13px; color:var(--muted);">No booking aggregator fees. Members scan counter QR or Instagram bio link directly.</p>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="rates">
+      <div class="container">
+        <div class="section-head">
+          <h2>Interactive Membership &amp; Studio Rate Card</h2>
+          <p>Switch between Fitness Memberships and Grooming / Recovery sessions, then tap any plan to pre-fill booking.</p>
+        </div>
+
+        <div class="track-tabs" role="group" aria-label="Rate card category filter">
+          <button type="button" class="track-btn" data-track="all" aria-pressed="true">All Plans (5)</button>
+          <button type="button" class="track-btn" data-track="gym" aria-pressed="false">Gym &amp; PT</button>
+          <button type="button" class="track-btn" data-track="salon" aria-pressed="false">Salon &amp; Recovery</button>
+        </div>
+
+        <div class="rate-grid">
+          <article class="service-card service-card--featured" data-track-cat="gym">
+            <div>
+              <p class="card-kicker">Best Seller &middot; Transformation Track</p>
+              <h3>Quarterly Strength + Conditioning Pass</h3>
+              <p>Full access to Olympic lifting racks, turf zone, weekly InBody composition scan, and nutrition check-ins.</p>
+            </div>
+            <div class="rate-foot">
+              <span class="rate-price">&#8377;4,499 / 3 mo</span>
+              <button type="button" class="btn btn-accent" data-pick-plan="Quarterly Strength + Conditioning Pass (₹4,499)">Pick Plan</button>
+            </div>
+          </article>
+
+          <article class="service-card" data-track-cat="gym">
+            <div>
+              <p class="card-kicker">1-on-1 Coaching</p>
+              <h3>Personal Training (12 Sessions)</h3>
+              <p>Dedicated ACE-certified trainer with form tracking, progressive overload chart, and flexible slot booking.</p>
+            </div>
+            <div class="rate-foot">
+              <span class="rate-price">&#8377;5,999 / mo</span>
+              <button type="button" class="btn btn-outline" data-pick-plan="Personal Training 12 Sessions (₹5,999)">Select</button>
+            </div>
+          </article>
+
+          <article class="service-card" data-track-cat="gym">
+            <div>
+              <p class="card-kicker">Starter Pass</p>
+              <h3>Monthly All-Access Gym</h3>
+              <p>Unlimited cardio deck, free weights, locker access, and open mobility floor from 5:30 AM to 10:30 PM.</p>
+            </div>
+            <div class="rate-foot">
+              <span class="rate-price">&#8377;1,799 / mo</span>
+              <button type="button" class="btn btn-outline" data-pick-plan="Monthly All-Access Gym (₹1,799)">Select</button>
+            </div>
+          </article>
+
+          <article class="service-card" data-track-cat="salon">
+            <div>
+              <p class="card-kicker">Unisex Styling Studio</p>
+              <h3>Signature Haircut, Wash &amp; Styling</h3>
+              <p>Senior stylist precision cut, scalp massage, and styling tailored for office or festive occasions.</p>
+            </div>
+            <div class="rate-foot">
+              <span class="rate-price">&#8377;499</span>
+              <button type="button" class="btn btn-outline" data-pick-plan="Signature Haircut, Wash & Styling (₹499)">Select</button>
+            </div>
+          </article>
+
+          <article class="service-card" data-track-cat="salon">
+            <div>
+              <p class="card-kicker">Sports Recovery</p>
+              <h3>Deep-Tissue Recovery &amp; Grooming Combo</h3>
+              <p>45-minute percussive myofascial release plus detan facial to bounce back fast after heavy training.</p>
+            </div>
+            <div class="rate-foot">
+              <span class="rate-price">&#8377;1,199</span>
+              <button type="button" class="btn btn-outline" data-pick-plan="Deep-Tissue Recovery & Grooming Combo (₹1,199)">Select</button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="slots">
+      <div class="container">
+        <div class="section-head">
+          <h2>Interactive Slot &amp; Batch Selector</h2>
+          <p>Tap a live batch or stylist slot and generate an instant booking pass.</p>
+        </div>
+        <div class="booking-grid">
+          <div class="booking-panel">
+            <div class="batch-list" role="group" aria-label="Available studio slots">
+              <button type="button" class="batch-btn" data-batch="06:00 AM · Morning Burn Batch" aria-pressed="true">
+                <strong>06:00 AM · Morning Burn</strong>
+                <span>4 spots open</span>
+              </button>
+              <button type="button" class="batch-btn" data-batch="08:00 AM · Strength Floor" aria-pressed="false">
+                <strong>08:00 AM · Strength Floor</strong>
+                <span>7 spots open</span>
+              </button>
+              <button type="button" class="batch-btn" data-batch="06:00 PM · HIIT Conditioning" aria-pressed="false">
+                <strong>06:00 PM · HIIT Batch</strong>
+                <span>3 spots open</span>
+              </button>
+              <button type="button" class="batch-btn" data-batch="07:30 PM · Styling & Recovery" aria-pressed="false">
+                <strong>07:30 PM · Styling Lounge</strong>
+                <span>2 chairs open</span>
+              </button>
+            </div>
+
+            <form id="slot-booking-form" novalidate>
+              <label class="field">
+                <span>Member / Guest Name</span>
+                <input type="text" id="member-name" placeholder="e.g., Siddharth Patil" required />
+              </label>
+              <label class="field">
+                <span>Selected Plan / Service</span>
+                <select id="plan-select">
+                  <option value="Quarterly Strength + Conditioning Pass (₹4,499)">Quarterly Strength + Conditioning Pass (&#8377;4,499)</option>
+                  <option value="Personal Training 12 Sessions (₹5,999)">Personal Training 12 Sessions (&#8377;5,999)</option>
+                  <option value="Monthly All-Access Gym (₹1,799)">Monthly All-Access Gym (&#8377;1,799)</option>
+                  <option value="Signature Haircut, Wash & Styling (₹499)">Signature Haircut, Wash &amp; Styling (&#8377;499)</option>
+                  <option value="Deep-Tissue Recovery & Grooming Combo (₹1,199)">Deep-Tissue Recovery &amp; Grooming Combo (&#8377;1,199)</option>
+                </select>
+              </label>
+              <button type="submit" class="btn btn-accent" style="width:100%;">Lock Slot &amp; Generate Pass</button>
+            </form>
+          </div>
+
+          <aside class="pass-preview" aria-live="polite">
+            <span style="font-size:12px; letter-spacing:0.08em; text-transform:uppercase; font-weight:700; opacity:0.9;">Instant Entry Pass</span>
+            <div class="pass-code" id="pass-code">IP-408</div>
+            <strong id="pass-headline">Select Batch &amp; Confirm</strong>
+            <p id="pass-summary" style="font-size:14px; opacity:0.95;">Slot: 06:00 AM &middot; Morning Burn Batch &middot; Quarterly Strength + Conditioning Pass (&#8377;4,499)</p>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="leader">
+      <div class="container">
+        <div class="leader-box">
+          <div>
+            <p class="kicker">Head Coach &amp; Studio Lead</p>
+            <h3>Coach Kabir Sawant &amp; Crew</h3>
+            <p>
+              IronPulse eliminated messy WhatsApp schedule back-and-forth by putting live rate cards and batch capacities behind one Instagram &amp; counter QR link.
+            </p>
+          </div>
+          <ul class="stat-list">
+            <li><span>Active Members</span><strong>620+ Wakad Locals</strong></li>
+            <li><span>No-Show Drop</span><strong>&minus;42% Reduction</strong></li>
+            <li><span>Trial Conversion</span><strong>3.1&times; Faster</strong></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="journey">
+      <div class="container">
+        <div class="section-head">
+          <h2>How Slot Booking Works</h2>
+        </div>
+        <div class="journey-grid">
+          <div class="journey-card">
+            <div class="journey-num">01</div>
+            <h3>Scan Bio or Counter QR</h3>
+            <p>Works directly from Instagram, Google Maps, or reception standee with instant mobile loading.</p>
+          </div>
+          <div class="journey-card">
+            <div class="journey-num">02</div>
+            <h3>Compare Transparent Rates</h3>
+            <p>Walk-ins see every haircut, facial, or gym membership tier clearly without waiting for staff.</p>
+          </div>
+          <div class="journey-card">
+            <div class="journey-num">03</div>
+            <h3>Instant Slot Lock</h3>
+            <p>Clients lock their time slot and receive a clear pass ready for check-in at your desk.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="section-head">
+          <h2>Salon &amp; Gym Owner FAQs</h2>
+        </div>
+        <div class="faq-list">
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false">
+              <span>Can we customize this for a Salon, Spa, or Box Cricket Turf?</span>
+              <span aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" hidden>Yes. We tailor every rate category (Hair, Skin, Bridal, Gym PT, or Hourly Turf Slots) to your exact business.</div>
+          </div>
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false">
+              <span>Do we pay any per-booking commission?</span>
+              <span aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" hidden>Zero commission ever. Keep 100% of every booking and membership fee.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>IronPulse Studio Demo &middot; Crafted by CorpOS Digital Studio</span>
+      <a href="../agency.html?niche=salon#inquiry" style="color:var(--accent-hi); font-weight:600; text-decoration:none;">Get This Booking App for Your Salon/Gym (&rarr; &#8377;599 Setup)</a>
+    </div>
+  </footer>
+
+  <div class="mobile-sticky-bar">
+    <span style="font-size:13px;">Active Slot: <strong id="sticky-batch" style="color:var(--accent-hi);">06:00 AM</strong></span>
+    <a class="btn btn-accent" href="#slots" style="min-height:40px; padding:6px 16px;">Book Slot</a>
+  </div>
+
+  <script>
+  (function () {
+    var navToggle = document.getElementById('nav-toggle');
+    var navLinks = document.getElementById('nav-links');
+    if (navToggle && navLinks) {
+      navToggle.addEventListener('click', function () {
+        var open = navToggle.getAttribute('aria-expanded') === 'true';
+        navToggle.setAttribute('aria-expanded', String(!open));
+        navLinks.classList.toggle('is-open', !open);
+      });
+    }
+
+    var trackBtns = document.querySelectorAll('.track-btn[data-track]');
+    var rateCards = document.querySelectorAll('.service-card[data-track-cat]');
+    trackBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var t = btn.getAttribute('data-track') || 'all';
+        trackBtns.forEach(function (b) { b.setAttribute('aria-pressed', String(b === btn)); });
+        rateCards.forEach(function (card) {
+          card.hidden = t !== 'all' && card.getAttribute('data-track-cat') !== t;
+        });
+      });
+    });
+
+    var selectedBatch = '06:00 AM · Morning Burn Batch';
+    var passCounter = 408;
+    var planSelect = document.getElementById('plan-select');
+    var stickyBatch = document.getElementById('sticky-batch');
+    var passCodeEl = document.getElementById('pass-code');
+    var passHeadlineEl = document.getElementById('pass-headline');
+    var passSummaryEl = document.getElementById('pass-summary');
+
+    var batchBtns = document.querySelectorAll('.batch-btn[data-batch]');
+    batchBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        selectedBatch = btn.getAttribute('data-batch') || selectedBatch;
+        batchBtns.forEach(function (b) { b.setAttribute('aria-pressed', String(b === btn)); });
+        if (stickyBatch) stickyBatch.textContent = selectedBatch.split('·')[0].trim();
+      });
+    });
+
+    document.querySelectorAll('[data-pick-plan]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var val = btn.getAttribute('data-pick-plan');
+        if (planSelect && val) planSelect.value = val;
+        var sec = document.getElementById('slots');
+        if (sec && typeof sec.scrollIntoView === 'function') sec.scrollIntoView({ behavior: 'smooth' });
+      });
+    });
+
+    var form = document.getElementById('slot-booking-form');
+    if (form) {
+      form.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var member = String((document.getElementById('member-name') || {}).value || '').trim();
+        var plan = planSelect ? planSelect.value : 'Gym Pass';
+        if (!member) {
+          if (passHeadlineEl) passHeadlineEl.textContent = 'Enter your name to lock this slot.';
+          return;
+        }
+        passCounter += 1;
+        if (passCodeEl) passCodeEl.textContent = 'IP-' + passCounter;
+        if (passHeadlineEl) passHeadlineEl.textContent = 'Slot Reserved for ' + member;
+        if (passSummaryEl) passSummaryEl.textContent = 'Slot: ' + selectedBatch + ' \u00B7 ' + plan;
+      });
+    }
+
+    document.querySelectorAll('.faq-trigger').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var expanded = btn.getAttribute('aria-expanded') === 'true';
+        btn.setAttribute('aria-expanded', String(!expanded));
+        var panel = btn.nextElementSibling;
+        if (panel) panel.hidden = expanded;
+        var icon = btn.querySelector('span[aria-hidden="true"]');
+        if (icon) icon.textContent = expanded ? '+' : '\u2212';
+      });
+    });
+  })();
+  </script>
+</body>
+</html>

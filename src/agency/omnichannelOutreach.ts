@@ -86,10 +86,80 @@ export interface OmnichannelOutreachPlan {
   email_subject: string | null;
   email_body: string | null;
   public_showcase_url: string;
+  targeted_showcase_url: string;
   upgradedFromSocialBio: boolean;
   telegramCardText: string;
   replyMarkup: TelegramInlineKeyboardMarkup | null;
   error?: string;
+}
+
+/**
+ * Builds a mobile-first targeted showcase URL with `?niche=<slug>` deep-link
+ * so prospects opening a WhatsApp, Email, or DM link immediately land on their
+ * exact industry live demo & pre-selected rate card on `agency.html`.
+ */
+export function buildTargetedAgencyShowcaseUrl(
+  nicheOrServiceId?: string | null,
+): string {
+  const raw = String(nicheOrServiceId || '').trim().toLowerCase();
+  if (!raw) return PUBLIC_AGENCY_SHOWCASE_URL;
+
+  if (
+    raw === 'hotel' ||
+    raw === 'hotel_qr_menu' ||
+    /\b(?:hotel|restaurant|cafe|café|dhaba|bistro|bakery|kitchen|dining|cloud\s*kitchen|biryani|thali|food|sweet\s*mart|hospitality)\b/.test(
+      raw,
+    )
+  ) {
+    return `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=hotel`;
+  }
+  if (
+    raw === 'clinic' ||
+    raw === 'clinic_qr_token' ||
+    /\b(?:clinic|dental|dentist|doctor|hospital|pathology|lab|diagnostic|physio|dermatology|skin|eyecare|ayurveda|healthcare|medical)\b/.test(
+      raw,
+    )
+  ) {
+    return `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=clinic`;
+  }
+  if (
+    raw === 'salon' ||
+    raw === 'salon_gym_qr_booking' ||
+    /\b(?:salon|spa|gym|fitness|turf|parlour|parlor|barber|unisex|yoga|pilates|wellness|grooming)\b/.test(
+      raw,
+    )
+  ) {
+    return `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=salon`;
+  }
+  if (
+    raw === 'coaching' ||
+    raw === 'coaching_qr_admission' ||
+    /\b(?:coaching|class|classes|academy|tuition|institute|tutorial|jee|neet|cet|upsc|school|education|training)\b/.test(
+      raw,
+    )
+  ) {
+    return `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=coaching`;
+  }
+  if (
+    raw === 'midc' ||
+    raw === 'midc_qr_catalog' ||
+    /\b(?:midc|factory|manufacturing|manufacturer|cnc|industrial|engineering|precision|wholesale|hardware|retail|shop|store|distributor|dealer|b2b)\b/.test(
+      raw,
+    )
+  ) {
+    return `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=midc`;
+  }
+  if (
+    raw === 'realestate' ||
+    raw === 'real_estate' ||
+    raw === 'realestate_qr_showcase' ||
+    /\b(?:real\s*estate|realestate|builder|developer|flat|flats|property|properties|broker|housing|township|villa|plot|plots|apartment|apartments)\b/.test(
+      raw,
+    )
+  ) {
+    return `${PUBLIC_AGENCY_SHOWCASE_URL}?niche=realestate`;
+  }
+  return PUBLIC_AGENCY_SHOWCASE_URL;
 }
 
 const PLACEHOLDER_EMAIL_REGEX =
@@ -308,13 +378,14 @@ function buildWhatsAppPitch(input: {
   standardQuoteInr: number;
   serviceName: string;
   previewUrl: string | null;
+  targetedShowcaseUrl: string;
   language: OmnichannelLanguage;
   senderName: string;
 }): string {
   const quoteStr = `₹${formatInr(input.standardQuoteInr)}`;
   const previewLine = input.previewUrl
-    ? ` Live preview: ${input.previewUrl}`
-    : ` We build your live preview first — you only pay if you love it.`;
+    ? ` Live preview: ${input.previewUrl} | More ${input.niche} demos: ${input.targetedShowcaseUrl}`
+    : ` Live ${input.niche} demo & rates: ${input.targetedShowcaseUrl} — we build your custom live preview first, pay only if you love it.`;
 
   if (input.language === 'marathi') {
     return (
@@ -345,6 +416,7 @@ function buildDualCallScript(input: {
   niche: string;
   standardQuoteInr: number;
   serviceName: string;
+  targetedShowcaseUrl: string;
   senderName: string;
 }): string {
   const quoteStr = `₹${formatInr(input.standardQuoteInr)}`;
@@ -353,6 +425,7 @@ function buildDualCallScript(input: {
     `• Opening (Marathi): "Namaskar ${input.contactName}, me ${input.senderName} boltoy. Tumchya ${input.clientName} baddal 30 second bolu shakto ka?"`,
     `• Hook: "Aamhi Pune/Maharashtra madhlya ${input.niche} sathi mobile-friendly website aani 1-click WhatsApp booking banavto — AI-automated agency mule regular ₹25,000-₹35,000 chi website Founding Client rate fakta ${quoteStr} madhe milte (free hosting ₹0)."`,
     `• Zero-Risk Close (English/Marathi): "Aadhi tumhala live preview pathavto — aavadla tarach confirm kara. Tumcha WhatsApp number haach aahe ka, ki dusra number aahe?"`,
+    `• Targeted Demo Link (send right after call): ${input.targetedShowcaseUrl}`,
   ].join('\n');
 }
 
@@ -362,12 +435,13 @@ function buildSocialDmText(input: {
   niche: string;
   standardQuoteInr: number;
   previewUrl: string | null;
+  targetedShowcaseUrl: string;
   senderName: string;
 }): string {
   const quoteStr = `₹${formatInr(input.standardQuoteInr)}`;
   const previewBit = input.previewUrl
-    ? ` Made a quick preview concept here: ${input.previewUrl}`
-    : ` Happy to build a zero-risk live preview first — you only confirm if you love it.`;
+    ? ` Made a quick preview concept here: ${input.previewUrl} (Full ${input.niche} demo: ${input.targetedShowcaseUrl})`
+    : ` Live ${input.niche} demo & rates: ${input.targetedShowcaseUrl} — happy to build a zero-risk custom live preview first!`;
   return (
     `Hi ${input.contactName}! Loved ${input.clientName}'s page. ` +
     `We run an AI-powered agency for ${input.niche} businesses — fast mobile website + 1-click WhatsApp booking at Founding Client pricing (${quoteStr}, free hosting ₹0).` +
@@ -480,6 +554,12 @@ export function prepareOmnichannelOutreach(
     normalizeIndianMobileE164(lead.phone);
   const resolvedPhone = directPhone ?? bioExtracted.phone;
   const social = normalizeSocialProfile(lead);
+  const serviceTargetedUrl = buildTargetedAgencyShowcaseUrl(serviceId);
+  const targetedShowcaseUrl =
+    serviceId !== 'boutique_website' &&
+    serviceTargetedUrl !== PUBLIC_AGENCY_SHOWCASE_URL
+      ? serviceTargetedUrl
+      : buildTargetedAgencyShowcaseUrl(niche);
 
   // =========================================================================
   // CHANNEL 1: EMAIL (Valid email exists -> Gmail approval pipeline)
@@ -496,7 +576,7 @@ export function prepareOmnichannelOutreach(
         : `We create your live preview first — you only pay if you love it.`,
       '',
       `Would you like me to share a quick preview for ${clientName}?`,
-      `Full 13-service catalog & rate card: ${PUBLIC_AGENCY_SHOWCASE_URL}`,
+      `Live industry demo & rate card: ${targetedShowcaseUrl}`,
       '',
       `Warm regards,`,
       senderName,
@@ -507,6 +587,7 @@ export function prepareOmnichannelOutreach(
       `Business: ${clientName} (${niche})`,
       `Contact: ${contactName} <${resolvedEmail}>`,
       `Quote: ₹${formatInr(service.standardQuoteInr)} (${service.serviceName})`,
+      `Targeted Demo: ${targetedShowcaseUrl}`,
       `Next Step: Route through Owner 1-Click Gmail Approval (Vikrant).`,
       ``,
       `Subject: ${emailSubject}`,
@@ -534,6 +615,7 @@ export function prepareOmnichannelOutreach(
       email_subject: emailSubject,
       email_body: emailBody,
       public_showcase_url: PUBLIC_AGENCY_SHOWCASE_URL,
+      targeted_showcase_url: targetedShowcaseUrl,
       upgradedFromSocialBio: false,
       telegramCardText,
       replyMarkup: null,
@@ -553,6 +635,7 @@ export function prepareOmnichannelOutreach(
       standardQuoteInr: service.standardQuoteInr,
       serviceName: service.serviceName,
       previewUrl,
+      targetedShowcaseUrl,
       language,
       senderName,
     });
@@ -563,6 +646,7 @@ export function prepareOmnichannelOutreach(
       niche,
       standardQuoteInr: service.standardQuoteInr,
       serviceName: service.serviceName,
+      targetedShowcaseUrl,
       senderName,
     });
 
@@ -592,6 +676,7 @@ export function prepareOmnichannelOutreach(
       `Contact: ${contactName}`,
       `Phone (Click to Call): ${resolvedPhone.e164} (${resolvedPhone.display})`,
       `Quote: ₹${formatInr(service.standardQuoteInr)} (${service.serviceName} — ${FREE_HOSTING_DOMAIN_NOTE})`,
+      `Targeted Demo: ${targetedShowcaseUrl}`,
       social.handle ? `Social: ${social.handle}` : '',
       ``,
       `💬 WhatsApp Pitch (pre-filled in button below):`,
@@ -625,6 +710,7 @@ export function prepareOmnichannelOutreach(
       email_subject: null,
       email_body: null,
       public_showcase_url: PUBLIC_AGENCY_SHOWCASE_URL,
+      targeted_showcase_url: targetedShowcaseUrl,
       upgradedFromSocialBio,
       telegramCardText,
       replyMarkup,
@@ -641,6 +727,7 @@ export function prepareOmnichannelOutreach(
       niche,
       standardQuoteInr: service.standardQuoteInr,
       previewUrl,
+      targetedShowcaseUrl,
       senderName,
     });
     const replyMarkup: TelegramInlineKeyboardMarkup = {
@@ -658,6 +745,7 @@ export function prepareOmnichannelOutreach(
       `Business: ${clientName} (${niche})`,
       `Profile: ${social.handle} (${social.url})`,
       `Quote: ₹${formatInr(service.standardQuoteInr)} (${service.serviceName})`,
+      `Targeted Demo: ${targetedShowcaseUrl}`,
       ``,
       `Copy-Ready DM:`,
       dmText,
@@ -685,6 +773,7 @@ export function prepareOmnichannelOutreach(
       email_subject: null,
       email_body: null,
       public_showcase_url: PUBLIC_AGENCY_SHOWCASE_URL,
+      targeted_showcase_url: targetedShowcaseUrl,
       upgradedFromSocialBio: false,
       telegramCardText,
       replyMarkup,
@@ -713,6 +802,7 @@ export function prepareOmnichannelOutreach(
     email_subject: null,
     email_body: null,
     public_showcase_url: PUBLIC_AGENCY_SHOWCASE_URL,
+    targeted_showcase_url: targetedShowcaseUrl,
     upgradedFromSocialBio: false,
     telegramCardText: `⚠️ No reachable email, phone/WhatsApp, or social profile found for ${clientName}.`,
     replyMarkup: null,

@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en" data-design-dna="FORMA_ARCHITECTURAL">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Skyline Greens, Wakad — 2/3 BHK Showcase &amp; Live Home Loan EMI Calculator | CorpOS Digital Studio</title>
+  <meta name="description" content="Interactive Forma Architectural Editorial Real Estate Showcase demo for Skyline Greens, Wakad with 2/3 BHK floor plan switcher and working live Home Loan EMI calculator." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+  <style>
+    :root {
+      --bg: #F9F7F4;
+      --surface: #FFFFFF;
+      --surface-warm: #F2EDE6;
+      --ink: #1C1917;
+      --muted: #57534E;
+      --border: #E2DBD2;
+      --bronze: #B45309;
+      --bronze-deep: #92400E;
+      --mint: #10B981;
+      --font-heading: "Playfair Display", Georgia, serif;
+      --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      --radius-sm: 12px;
+      --radius-md: 18px;
+      --radius-lg: 24px;
+      --radius-pill: 999px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; overflow-x: clip; }
+    body {
+      font-family: var(--font-body);
+      background:
+        radial-gradient(620px 340px at 88% 3%, rgba(180, 83, 9, 0.10), transparent 65%),
+        var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+      padding-bottom: 86px;
+      overflow-x: clip;
+    }
+    a { color: inherit; }
+    button, input, select { font: inherit; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+
+    .studio-demo-bar { background: #141210; color: #E7E5E4; position: sticky; top: 0; z-index: 60; border-bottom: 1px solid rgba(255,255,255,0.12); }
+    .studio-demo-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; font-size: 13px; }
+    .studio-back-link { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 600; white-space: nowrap; }
+    .studio-cta-link { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 14px; border-radius: var(--radius-pill); background: var(--mint); color: #052E16; font-weight: 700; text-decoration: none; white-space: nowrap; }
+
+    .topbar { background: rgba(255,255,255,0.92); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+    .topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; }
+    .brand-title { font-family: var(--font-heading); font-size: 21px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+    .nav-links { display: flex; align-items: center; gap: 22px; }
+    .nav-links a { text-decoration: none; font-size: 14px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+    .nav-links a:hover { color: var(--bronze); }
+    .nav-toggle { display: none; min-width: 44px; min-height: 44px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--ink); font-size: 18px; cursor: pointer; }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 44px; padding: 10px 20px; border-radius: var(--radius-pill);
+      border: 1px solid transparent; font-size: 14px; font-weight: 600;
+      text-decoration: none; cursor: pointer; white-space: nowrap;
+      transition: transform 150ms ease, background-color 150ms ease;
+    }
+    .btn-primary { background: var(--ink); color: #FFFFFF; }
+    .btn-primary:hover { background: var(--bronze); }
+    .btn-outline { background: #FFFFFF; color: var(--ink); border-color: var(--border); }
+    .btn-outline:hover { border-color: var(--bronze); color: var(--bronze); }
+
+    .hero { padding: 48px 0 42px; border-bottom: 1px solid var(--border); }
+    .hero-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.9fr); gap: 32px; align-items: center; }
+    .kicker { font-size: 12.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--bronze); margin-bottom: 10px; }
+    .hero h1 { font-family: var(--font-heading); font-size: clamp(32px, 4.8vw, 52px); line-height: 1.06; margin-bottom: 14px; text-wrap: balance; }
+    .hero-sub { font-size: 15.5px; color: var(--muted); max-width: 54ch; margin-bottom: 22px; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+    .arch-stage { perspective: 950px; }
+    .arch-card {
+      background: linear-gradient(155deg, #1C1917 0%, #292524 100%);
+      color: #F5F5F4; border-radius: var(--radius-lg); padding: 26px; display: grid; gap: 14px;
+      transform: rotateY(-5deg) rotateX(3deg); transition: transform 220ms ease;
+      box-shadow: 0 24px 44px -26px rgba(28, 25, 23, 0.45);
+    }
+    .arch-card:hover { transform: none; }
+    .arch-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .arch-stat { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); border-radius: var(--radius-sm); padding: 12px; }
+    .arch-stat span { display: block; font-size: 12px; color: #A8A29E; }
+    .arch-stat strong { font-family: var(--font-heading); font-size: 19px; color: #FDE68A; font-variant-numeric: tabular-nums; }
+
+    .section { padding: 48px 0; border-bottom: 1px solid var(--border); }
+    .section-head { margin-bottom: 22px; }
+    .section-head h2 { font-family: var(--font-heading); font-size: clamp(24px, 3vw, 34px); margin-bottom: 6px; }
+    .section-head p { font-size: 14.5px; color: var(--muted); }
+
+    /* Interactive 2/3 BHK Floor Plan Selector */
+    .plan-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+    .plan-tab {
+      min-height: 44px; padding: 8px 18px; border-radius: var(--radius-pill);
+      border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+      font-size: 14px; font-weight: 600; cursor: pointer;
+    }
+    .plan-tab[aria-selected="true"] { background: var(--ink); color: #FFFFFF; border-color: var(--ink); }
+    .floorplan-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+      padding: 26px; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr); gap: 24px;
+      margin-bottom: 24px;
+    }
+    .floorplan-card h3 { font-family: var(--font-heading); font-size: 26px; margin-bottom: 8px; }
+    .fp-specs { list-style: none; display: grid; gap: 8px; font-size: 14px; margin-top: 12px; }
+    .fp-specs li { display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+    .fp-specs strong { font-variant-numeric: tabular-nums; color: var(--ink); }
+    .fp-blueprint-box {
+      background: var(--surface-warm); border: 1px dashed var(--bronze); border-radius: var(--radius-md);
+      padding: 20px; display: grid; place-items: center; text-align: center; gap: 8px;
+    }
+
+    /* Amenities Bento Grid */
+    .amenities-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+    .service-card {
+      grid-column: span 4; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius-md); padding: 20px; display: flex; flex-direction: column;
+      justify-content: space-between; gap: 12px;
+    }
+    .service-card--featured {
+      grid-column: span 8; border-color: var(--bronze);
+      background: linear-gradient(135deg, #FFFFFF 0%, #FAF3EC 100%);
+    }
+    .card-kicker { font-size: 12px; font-weight: 700; color: var(--bronze); margin-bottom: 4px; }
+    .service-card h3 { font-family: var(--font-heading); font-size: 19px; margin-bottom: 6px; }
+    .service-card p { font-size: 13.5px; color: var(--muted); }
+
+    /* Live Home Loan EMI Calculator */
+    .emi-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr); gap: 24px; align-items: start; }
+    .emi-controls { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 26px; display: grid; gap: 20px; }
+    .slider-group { display: grid; gap: 8px; }
+    .slider-head { display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; }
+    .slider-head strong { color: var(--bronze); font-variant-numeric: tabular-nums; }
+    .slider-group input[type="range"] { width: 100%; accent-color: var(--bronze); min-height: 36px; cursor: pointer; }
+    .emi-output {
+      background: linear-gradient(160deg, #1C1917 0%, #292524 100%);
+      color: #FFFFFF; border-radius: var(--radius-lg); padding: 26px; display: grid; gap: 16px;
+    }
+    .emi-big { font-family: var(--font-heading); font-size: 42px; font-weight: 700; color: #FDE68A; line-height: 1.05; font-variant-numeric: tabular-nums; }
+    .emi-breakdown { display: grid; gap: 10px; font-size: 14px; border-top: 1px solid rgba(255,255,255,0.14); padding-top: 14px; }
+    .emi-breakdown div { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+    .emi-bar-track { height: 10px; border-radius: 999px; background: rgba(255,255,255,0.16); overflow: hidden; }
+    .emi-bar-fill { height: 100%; background: #F59E0B; width: 58%; transition: width 180ms ease; }
+
+    /* Site Visit Form */
+    .visit-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 24px; max-width: 720px; }
+    .form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+    .field { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+    .field input, .field select { min-height: 44px; padding: 10px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--ink); }
+    .visit-confirm { margin-top: 12px; padding: 14px; border-radius: var(--radius-sm); background: #ECFDF5; border: 1px solid #6EE7B7; color: #065F46; font-size: 13.5px; }
+    .visit-confirm[hidden] { display: none; }
+
+    .leader-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 26px; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 22px; }
+    .leader-box h3 { font-family: var(--font-heading); font-size: 24px; margin-bottom: 8px; }
+    .leader-box p { font-size: 14.5px; color: var(--muted); }
+    .rera-list { list-style: none; display: grid; gap: 10px; font-size: 14px; align-content: center; }
+    .rera-list li { display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    .rera-list strong { color: var(--bronze); font-variant-numeric: tabular-nums; }
+
+    .journey-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .journey-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 20px; }
+    .journey-num { font-family: var(--font-heading); font-size: 24px; color: var(--bronze); margin-bottom: 6px; }
+    .journey-card h3 { font-size: 16px; margin-bottom: 4px; }
+    .journey-card p { font-size: 13.5px; color: var(--muted); }
+
+    .faq-list { display: grid; gap: 10px; max-width: 780px; }
+    .faq-item { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+    .faq-trigger { width: 100%; min-height: 48px; padding: 14px 18px; background: transparent; border: none; color: var(--ink); display: flex; justify-content: space-between; align-items: center; text-align: left; font-weight: 600; cursor: pointer; }
+    .faq-panel { padding: 0 18px 14px; font-size: 14px; color: var(--muted); }
+
+    footer { padding: 30px 0; font-size: 13.5px; color: var(--muted); }
+    .footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+
+    .mobile-sticky-bar {
+      position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%); z-index: 50; width: min(520px, calc(100vw - 24px));
+      background: rgba(28, 25, 23, 0.96); color: #FFFFFF; border-radius: var(--radius-pill);
+      padding: 8px 10px 8px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+
+    @media (max-width: 860px) {
+      .hero-grid, .floorplan-card, .emi-layout, .leader-box, .journey-grid, .form-row { grid-template-columns: 1fr; }
+      .service-card, .service-card--featured { grid-column: span 12; }
+      .arch-card { transform: none; }
+      .nav-toggle { display: inline-flex; align-items: center; justify-content: center; }
+      .nav-links {
+        display: none; position: absolute; left: 0; right: 0; top: 110px;
+        background: var(--surface); border-bottom: 1px solid var(--border);
+        flex-direction: column; align-items: flex-start; padding: 12px 20px; gap: 10px; z-index: 45;
+      }
+      .nav-links.is-open { display: flex; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+      .arch-card { transform: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="studio-demo-bar" role="region" aria-label="Studio live demo navigation">
+    <div class="container studio-demo-inner">
+      <a class="studio-back-link" href="../agency.html">&larr; Back to Studio</a>
+      <a class="studio-cta-link" href="../agency.html?niche=realestate#inquiry">Get This For Your Business &rarr;</a>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand-title" href="#top">Skyline Greens</a>
+      <nav id="nav-links" class="nav-links" aria-label="Property navigation">
+        <a href="#floorplans">Floor Plans</a>
+        <a href="#emi-calculator">EMI Calculator</a>
+        <a href="#visit">Site Visit</a>
+        <a href="#leader">Developer</a>
+      </nav>
+      <button type="button" id="nav-toggle" class="nav-toggle" aria-label="Toggle menu" aria-expanded="false">&#9776;</button>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <p class="kicker">Forma Architectural Editorial Demo &middot; Wakad, Pune</p>
+          <h1>2 &amp; 3 BHK Garden Residences With Live Home Loan EMI Desk.</h1>
+          <p class="hero-sub">
+            Buyers scan your hoarding or site-office QR to compare carpet areas, inspect floor configurations, and calculate exact monthly bank EMIs on their phone.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#emi-calculator">Calculate Monthly EMI</a>
+            <a class="btn btn-outline" href="#floorplans">Compare 2/3 BHK</a>
+          </div>
+        </div>
+        <div class="arch-stage">
+          <aside class="arch-card" aria-label="Project highlights">
+            <p class="kicker" style="color:#FDE68A; margin-bottom:0;">MahaRERA Registered Project</p>
+            <strong style="font-size:19px;">3.8-Acre Eco-Courtyard Living</strong>
+            <div class="arch-stats">
+              <div class="arch-stat"><span>Starting From</span><strong>&#8377;78 Lakh*</strong></div>
+              <div class="arch-stat"><span>Possession</span><strong>Dec 2027</strong></div>
+            </div>
+            <p style="font-size:13px; color:#A8A29E;">10 mins from Hinjewadi Phase 1 IT Park &middot; Zero-dead-space Vaastu-compliant layouts.</p>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="floorplans">
+      <div class="container">
+        <div class="section-head">
+          <h2>Interactive 2 &amp; 3 BHK Floor Plan Selector</h2>
+          <p>Tap a residence configuration to inspect carpet area and automatically load its loan estimate into the EMI calculator.</p>
+        </div>
+
+        <div class="plan-tabs" role="tablist" aria-label="Apartment configurations">
+          <button type="button" role="tab" class="plan-tab" data-config="2bhk" aria-selected="true">2 BHK Courtyard (785 sq.ft.)</button>
+          <button type="button" role="tab" class="plan-tab" data-config="3bhk" aria-selected="false">3 BHK Grande (1,095 sq.ft.)</button>
+          <button type="button" role="tab" class="plan-tab" data-config="duplex" aria-selected="false">3 BHK Sky Duplex (1,380 sq.ft.)</button>
+        </div>
+
+        <div class="floorplan-card" aria-live="polite">
+          <div>
+            <p class="kicker" id="fp-kicker">Tower A &amp; B &middot; East-West Cross Ventilation</p>
+            <h3 id="fp-title">2 BHK Courtyard Residence</h3>
+            <p id="fp-desc" style="color:var(--muted); font-size:14.5px;">Corner living-dining deck opening onto a 110 sq.ft. sit-out terrace, spacious dry balcony, and zero-corridor wastage.</p>
+            <ul class="fp-specs">
+              <li><span>RERA Carpet Area</span><strong id="fp-area">785 sq.ft.</strong></li>
+              <li><span>All-Inclusive Starting Price</span><strong id="fp-price">&#8377;78 Lakh</strong></li>
+              <li><span>Suggested 80% Loan Amount</span><strong id="fp-loan">&#8377;62.4 Lakh</strong></li>
+            </ul>
+          </div>
+          <div class="fp-blueprint-box">
+            <span style="font-size:12px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; color:var(--bronze);">Architectural Layout Summary</span>
+            <strong id="fp-rooms" style="font-family:var(--font-heading); font-size:21px;">2 Bed &middot; 2 Bath &middot; Sun Deck</strong>
+            <p id="fp-facing" style="font-size:13.5px; color:var(--muted);">Podium Garden View &middot; Covered EV-Ready Parking Included</p>
+            <a class="btn btn-primary" href="#emi-calculator">Simulate EMI For This Home</a>
+          </div>
+        </div>
+
+        <div class="amenities-grid">
+          <article class="service-card service-card--featured">
+            <div>
+              <p class="card-kicker">Signature Lifestyle Deck &middot; 18th Floor</p>
+              <h3>Skyline Rooftop Pavilion &amp; Co-Working Lounge</h3>
+              <p>Acoustic work pods, star-gazing amphitheatre, and panoramic green-belt views reserved exclusively for residents.</p>
+            </div>
+          </article>
+          <article class="service-card">
+            <div><p class="card-kicker">Wellness</p><h3>Temperature-Controlled Lap Pool</h3><p>25-meter half-Olympic swimming deck with separate kids splash bay.</p></div>
+          </article>
+          <article class="service-card">
+            <div><p class="card-kicker">Green Mobility</p><h3>100% EV-Ready Parking Bays</h3><p>Individual metered charging points across basement and podium levels.</p></div>
+          </article>
+          <article class="service-card">
+            <div><p class="card-kicker">Security</p><h3>3-Tier Video Door &amp; Boom Gate</h3><p>Digital visitor verification with license-plate recognition at entry.</p></div>
+          </article>
+          <article class="service-card">
+            <div><p class="card-kicker">Connectivity</p><h3>IT Corridor &amp; Metro Access</h3><p>Direct signal-free commute to major tech hubs and expressway.</p></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="emi-calculator">
+      <div class="container">
+        <div class="section-head">
+          <h2>Live Home Loan EMI Calculator</h2>
+          <p>Slide loan amount, bank interest rate, and tenure to see your exact monthly INR EMI in real time.</p>
+        </div>
+        <div class="emi-layout">
+          <div class="emi-controls">
+            <div class="slider-group">
+              <div class="slider-head">
+                <label for="emi-principal">Loan Amount (Principal)</label>
+                <strong id="emi-principal-val">&#8377;62.40 Lakh</strong>
+              </div>
+              <input type="range" id="emi-principal" min="2500000" max="18000000" step="100000" value="6240000" />
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-head">
+                <label for="emi-rate">Annual Interest Rate (% p.a.)</label>
+                <strong id="emi-rate-val">8.5%</strong>
+              </div>
+              <input type="range" id="emi-rate" min="7.0" max="11.5" step="0.1" value="8.5" />
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-head">
+                <label for="emi-tenure">Loan Tenure (Years)</label>
+                <strong id="emi-tenure-val">20 Years</strong>
+              </div>
+              <input type="range" id="emi-tenure" min="5" max="30" step="1" value="20" />
+            </div>
+          </div>
+
+          <aside class="emi-output" aria-live="polite">
+            <span style="font-size:12px; letter-spacing:0.08em; text-transform:uppercase; color:#D6D3D1; font-weight:700;">Estimated Monthly EMI</span>
+            <div class="emi-big" id="emi-monthly-result">&#8377;54,152 / mo</div>
+            <div>
+              <div class="emi-bar-track"><div class="emi-bar-fill" id="emi-bar-fill"></div></div>
+              <p id="emi-ratio-label" style="font-size:12.5px; color:#A8A29E; margin-top:6px;">Principal 48% &middot; Interest 52%</p>
+            </div>
+            <div class="emi-breakdown">
+              <div><span>Principal Loan</span><strong id="emi-out-principal">&#8377;62,40,000</strong></div>
+              <div><span>Total Interest Payable</span><strong id="emi-out-interest">&#8377;67,56,422</strong></div>
+              <div><span>Total Amount Payable</span><strong id="emi-out-total">&#8377;1,29,96,422</strong></div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="visit">
+      <div class="container">
+        <div class="section-head">
+          <h2>Schedule a Private Site Visit</h2>
+          <p>Reserve a guided sample-flat tour with instant floor plan sheet at the Wakad experience center.</p>
+        </div>
+        <div class="visit-card">
+          <form id="site-visit-form" novalidate>
+            <div class="form-row">
+              <label class="field">
+                <span>Your Name</span>
+                <input type="text" id="visitor-name" placeholder="e.g., Nikhil Deshmukh" required />
+              </label>
+              <label class="field">
+                <span>Preferred Configuration</span>
+                <select id="visit-config">
+                  <option value="2 BHK Courtyard (785 sq.ft.)">2 BHK Courtyard (785 sq.ft.)</option>
+                  <option value="3 BHK Grande (1,095 sq.ft.)">3 BHK Grande (1,095 sq.ft.)</option>
+                  <option value="3 BHK Sky Duplex (1,380 sq.ft.)">3 BHK Sky Duplex (1,380 sq.ft.)</option>
+                </select>
+              </label>
+            </div>
+            <button type="submit" class="btn btn-primary">Confirm Sample Flat Tour</button>
+            <div id="visit-confirm-box" class="visit-confirm" aria-live="polite" hidden></div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="leader">
+      <div class="container">
+        <div class="leader-box">
+          <div>
+            <p class="kicker">Developer Track Record</p>
+            <h3>Kulkarni &amp; Partners Realty</h3>
+            <p>14+ delivered residential towers across Wakad, Baner, and Balewadi with 100% OC completion and SBI/HDFC/ICICI APF pre-approval.</p>
+          </div>
+          <ul class="rera-list">
+            <li><span>Delivered Homes</span><strong>2,100+ Families</strong></li>
+            <li><span>Bank APF Approved</span><strong>SBI &middot; HDFC &middot; ICICI</strong></li>
+            <li><span>Green Rating</span><strong>IGBC Gold Pre-Cert</strong></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="journey">
+      <div class="container">
+        <div class="section-head"><h2>3-Step Home Discovery Flow</h2></div>
+        <div class="journey-grid">
+          <div class="journey-card"><div class="journey-num">01</div><h3>Scan Hoarding or Brochure QR</h3><p>Prospects open crisp 2/3 BHK carpet specs right from highway hoardings or channel-partner links.</p></div>
+          <div class="journey-card"><div class="journey-num">02</div><h3>Simulate Exact Bank EMI</h3><p>Interactive sliders pre-qualify buyer budgets before they even walk into your sales lounge.</p></div>
+          <div class="journey-card"><div class="journey-num">03</div><h3>Book Sample Flat Visit</h3><p>Warm, budget-qualified homebuyers schedule private tours with zero broker friction.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="section-head"><h2>Builder &amp; Channel Partner FAQs</h2></div>
+        <div class="faq-list">
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false"><span>Can we embed MahaRERA QR, cost sheet PDF, and Google Maps location?</span><span aria-hidden="true">+</span></button>
+            <div class="faq-panel" hidden>Yes. Every Real Estate Showcase includes MahaRERA registration block, floor plan PDF download, and direct site-office Maps link.</div>
+          </div>
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false"><span>Does the EMI calculator work offline on site-office tablets?</span><span aria-hidden="true">+</span></button>
+            <div class="faq-panel" hidden>Yes. The EMI engine runs 100% locally in-browser with zero external server dependency.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>Skyline Greens Demo &middot; Crafted by CorpOS Digital Studio</span>
+      <a href="../agency.html?niche=realestate#inquiry" style="color:var(--bronze); font-weight:600; text-decoration:none;">Get This Real Estate Showcase (&rarr; &#8377;799 Setup)</a>
+    </div>
+  </footer>
+
+  <div class="mobile-sticky-bar">
+    <span style="font-size:13px; font-variant-numeric:tabular-nums;">Live EMI: <strong id="sticky-emi-val" style="color:#FDE68A;">&#8377;54,152/mo</strong></span>
+    <a class="btn btn-primary" href="#emi-calculator" style="min-height:40px; padding:6px 16px; background:var(--bronze);">EMI Desk</a>
+  </div>
+
+  <script>
+  (function () {
+    var navToggle = document.getElementById('nav-toggle');
+    var navLinks = document.getElementById('nav-links');
+    if (navToggle && navLinks) {
+      navToggle.addEventListener('click', function () {
+        var open = navToggle.getAttribute('aria-expanded') === 'true';
+        navToggle.setAttribute('aria-expanded', String(!open));
+        navLinks.classList.toggle('is-open', !open);
+      });
+    }
+
+    var CONFIGS = {
+      '2bhk': {
+        kicker: 'Tower A & B · East-West Cross Ventilation',
+        title: '2 BHK Courtyard Residence',
+        desc: 'Corner living-dining deck opening onto a 110 sq.ft. sit-out terrace, spacious dry balcony, and zero-corridor wastage.',
+        area: '785 sq.ft.',
+        price: '\u20B978 Lakh',
+        loanLabel: '\u20B962.4 Lakh',
+        loanAmount: 6240000,
+        rooms: '2 Bed · 2 Bath · Sun Deck',
+        facing: 'Podium Garden View · Covered EV-Ready Parking Included',
+        selectVal: '2 BHK Courtyard (785 sq.ft.)'
+      },
+      '3bhk': {
+        kicker: 'Tower C · Corner Panoramic Elevation',
+        title: '3 BHK Grande Residence',
+        desc: 'Expansive 22-ft living lounge, dedicated home-office alcove, dual master suites, and L-shaped wraparound balcony.',
+        area: '1,095 sq.ft.',
+        price: '\u20B91.12 Cr',
+        loanLabel: '\u20B990.0 Lakh',
+        loanAmount: 9000000,
+        rooms: '3 Bed · 3 Bath · Study Alcove',
+        facing: 'East Facing · 2 Covered Parking Bays Included',
+        selectVal: '3 BHK Grande (1,095 sq.ft.)'
+      },
+      'duplex': {
+        kicker: 'Penthouse Floors 16–17 · Private Terrace',
+        title: '3 BHK Sky Duplex',
+        desc: 'Double-height living room with internal timber-and-glass staircase leading to a private 280 sq.ft. landscaped sky deck.',
+        area: '1,380 sq.ft.',
+        price: '\u20B91.48 Cr',
+        loanLabel: '\u20B91.18 Cr',
+        loanAmount: 11800000,
+        rooms: '3 Bed Duplex · Sky Terrace',
+        facing: 'Panoramic Green-Belt View · Private Lobby Access',
+        selectVal: '3 BHK Sky Duplex (1,380 sq.ft.)'
+      }
+    };
+
+    var principalSlider = document.getElementById('emi-principal');
+    var rateSlider = document.getElementById('emi-rate');
+    var tenureSlider = document.getElementById('emi-tenure');
+
+    function formatInr(val) {
+      return '\u20B9' + Math.round(Number(val || 0)).toLocaleString('en-IN');
+    }
+    function formatCompactInr(val) {
+      var num = Number(val || 0);
+      if (num >= 10000000) return '\u20B9' + (num / 10000000).toFixed(2) + ' Cr';
+      return '\u20B9' + (num / 100000).toFixed(2) + ' Lakh';
+    }
+
+    function computeEmi() {
+      var P = Number(principalSlider ? principalSlider.value : 6240000);
+      var annualRate = Number(rateSlider ? rateSlider.value : 8.5);
+      var years = Number(tenureSlider ? tenureSlider.value : 20);
+      var r = annualRate / 12 / 100;
+      var n = years * 12;
+      var factor = Math.pow(1 + r, n);
+      var emi = r > 0 ? (P * r * factor) / (factor - 1) : P / n;
+      var totalPayable = emi * n;
+      var totalInterest = Math.max(0, totalPayable - P);
+      var principalPct = totalPayable > 0 ? Math.round((P / totalPayable) * 100) : 50;
+
+      var pVal = document.getElementById('emi-principal-val');
+      var rVal = document.getElementById('emi-rate-val');
+      var tVal = document.getElementById('emi-tenure-val');
+      var monthlyEl = document.getElementById('emi-monthly-result');
+      var outP = document.getElementById('emi-out-principal');
+      var outI = document.getElementById('emi-out-interest');
+      var outT = document.getElementById('emi-out-total');
+      var barEl = document.getElementById('emi-bar-fill');
+      var ratioEl = document.getElementById('emi-ratio-label');
+      var stickyEmi = document.getElementById('sticky-emi-val');
+
+      if (pVal) pVal.textContent = formatCompactInr(P);
+      if (rVal) rVal.textContent = annualRate.toFixed(1) + '%';
+      if (tVal) tVal.textContent = years + ' Years';
+      if (monthlyEl) monthlyEl.textContent = formatInr(emi) + ' / mo';
+      if (outP) outP.textContent = formatInr(P);
+      if (outI) outI.textContent = formatInr(totalInterest);
+      if (outT) outT.textContent = formatInr(totalPayable);
+      if (barEl) barEl.style.width = principalPct + '%';
+      if (ratioEl) ratioEl.textContent = 'Principal ' + principalPct + '% \u00B7 Interest ' + (100 - principalPct) + '%';
+      if (stickyEmi) stickyEmi.textContent = formatInr(emi) + '/mo';
+    }
+
+    [principalSlider, rateSlider, tenureSlider].forEach(function (el) {
+      if (el) el.addEventListener('input', computeEmi);
+    });
+
+    var planTabs = document.querySelectorAll('.plan-tab[data-config]');
+    planTabs.forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        var key = tab.getAttribute('data-config') || '2bhk';
+        var cfg = CONFIGS[key] || CONFIGS['2bhk'];
+        planTabs.forEach(function (t) { t.setAttribute('aria-selected', String(t === tab)); });
+        var setTxt = function (id, txt) { var el = document.getElementById(id); if (el) el.textContent = txt; };
+        setTxt('fp-kicker', cfg.kicker);
+        setTxt('fp-title', cfg.title);
+        setTxt('fp-desc', cfg.desc);
+        setTxt('fp-area', cfg.area);
+        setTxt('fp-price', cfg.price);
+        setTxt('fp-loan', cfg.loanLabel);
+        setTxt('fp-rooms', cfg.rooms);
+        setTxt('fp-facing', cfg.facing);
+        var visitSel = document.getElementById('visit-config');
+        if (visitSel) visitSel.value = cfg.selectVal;
+        if (principalSlider) {
+          principalSlider.value = String(cfg.loanAmount);
+          computeEmi();
+        }
+      });
+    });
+
+    var visitForm = document.getElementById('site-visit-form');
+    var visitConfirm = document.getElementById('visit-confirm-box');
+    if (visitForm && visitConfirm) {
+      visitForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var name = String((document.getElementById('visitor-name') || {}).value || '').trim();
+        var cfg = String((document.getElementById('visit-config') || {}).value || '2 BHK');
+        if (!name) {
+          visitConfirm.textContent = 'Please enter your name to reserve a sample flat tour.';
+          visitConfirm.hidden = false;
+          return;
+        }
+        visitConfirm.textContent = 'Private Site Visit Pass confirmed for ' + name + ' — ' + cfg + ' at Skyline Greens Experience Lounge, Wakad.';
+        visitConfirm.hidden = false;
+      });
+    }
+
+    document.querySelectorAll('.faq-trigger').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var expanded = btn.getAttribute('aria-expanded') === 'true';
+        btn.setAttribute('aria-expanded', String(!expanded));
+        var panel = btn.nextElementSibling;
+        if (panel) panel.hidden = expanded;
+        var icon = btn.querySelector('span[aria-hidden="true"]');
+        if (icon) icon.textContent = expanded ? '+' : '\u2212';
+      });
+    });
+
+    computeEmi();
+  })();
+  </script>
+</body>
+</html>

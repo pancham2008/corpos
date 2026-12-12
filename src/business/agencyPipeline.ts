@@ -42,6 +42,10 @@ import {
   auditProspectWebsite,
   buildStructuredAuditJson,
 } from '../agency/websiteAuditor.ts';
+import {
+  PUBLIC_AGENCY_SHOWCASE_URL,
+  buildTargetedAgencyShowcaseUrl,
+} from '../agency/omnichannelOutreach.ts';
 export {
   answerClientMessage,
   detectRequestedService,
@@ -802,16 +806,18 @@ export function draftHumanToneOutreach(input: {
   const serviceBrain = brainEntries.find((e) => e.category === 'SERVICE');
   const hasRealSampleUrl =
     Boolean(input.sampleProject) && !isPlaceholderDemoUrl(input.sampleProject?.demoUrl);
+  const targetedDemoUrl = buildTargetedAgencyShowcaseUrl(input.niche);
+  const hasNicheDeepLink = targetedDemoUrl !== PUBLIC_AGENCY_SHOWCASE_URL;
 
   const whatsappMessage = input.sampleProject
     ? hasRealSampleUrl
-      ? `Hi ${firstName}, noticed ${client} in ${niche} - we build fast mobile websites + WhatsApp booking flows (recent example: ${input.sampleProject.title} ${input.sampleProject.demoUrl}). Want a quick preview idea for ${client}?`
-      : `Hi ${firstName}, noticed ${client} in ${niche} - we build fast mobile websites + WhatsApp booking flows (like our recent ${input.sampleProject.title} build). Want a quick preview idea for ${client}?`
-    : `Hi ${firstName}, noticed ${client} in ${niche} - we build fast mobile websites + WhatsApp booking flows with zero monthly SaaS overhead. Open to a quick preview idea for ${client}?`;
+      ? `Hi ${firstName}, noticed ${client} in ${niche} - we build fast mobile websites + WhatsApp booking flows (recent example: ${input.sampleProject.title} ${input.sampleProject.demoUrl}${hasNicheDeepLink ? ` | Live ${niche} demo: ${targetedDemoUrl}` : ''}). Want a quick preview idea for ${client}?`
+      : `Hi ${firstName}, noticed ${client} in ${niche} - we build fast mobile websites + WhatsApp booking flows (like our recent ${input.sampleProject.title} build). Live demo: ${targetedDemoUrl} — want a quick preview idea for ${client}?`
+    : `Hi ${firstName}, noticed ${client} in ${niche} - we build fast mobile websites + WhatsApp booking flows with zero monthly SaaS overhead. Live demo: ${targetedDemoUrl} — open to a quick preview idea for ${client}?`;
   const waMeLink = buildWaMeLink(input.contactPhone, whatsappMessage);
   const linkedinDm = `Hi ${firstName} - saw ${client}'s setup in ${niche}. ${
     input.painPoint ? `${input.painPoint.slice(0, 95)} ` : ''
-  }Built a lean workflow for a similar team recently - mind if I share a 1-minute preview idea?`;
+  }Built a lean workflow for a similar team recently (${targetedDemoUrl}) - mind if I share a 1-minute preview idea?`;
   const shortBumps = buildShortBumpTemplates({
     firstName,
     clientName: client,
@@ -828,7 +834,7 @@ export function draftHumanToneOutreach(input: {
 
     const observation = sample
       ? `I know timing and budget take careful thought, so I pulled a quick working demo from our portfolio called ${sample.title} (${sample.demoUrl}).`
-      : `I completely understand needing time before taking on a new workflow project at ${client}.`;
+      : `I completely understand needing time before taking on a new workflow project at ${client} — here is a quick live ${niche} demo you can test on your phone (${targetedDemoUrl}).`;
     const painPoint = sample
       ? `For teams in ${niche}, seeing concrete output helps more than slides—${sample.outcomesText} We kept the build lean and easy to maintain without recurring SaaS overhead.`
       : `Most ${niche} teams tell us slow manual handoffs and scattered mobile forms quietly cost hours each week, even when things feel manageable on paper.`;
@@ -874,14 +880,14 @@ export function draftHumanToneOutreach(input: {
     `I was looking through ${client}'s online presence in ${niche} and noticed visitors on mobile still have to jump through extra steps before they can reach your team.`;
   const painPoint =
     String(input.painPoint || '').trim() ||
-    `In ${niche}, even small friction in intake or follow-up quietly drops warm inquiries before a conversation ever starts, while manual admin eats into daily delivery hours.`;
+    `In ${niche}, even small friction in intake or follow-up quietly drops warm inquiries before a conversation ever starts.`;
   const sampleLine = input.sampleProject
     ? hasRealSampleUrl
       ? `We recently built ${input.sampleProject.title} (${input.sampleProject.demoUrl}) to solve a similar bottleneck cleanly without bloated monthly software fees.`
-      : `We recently built ${input.sampleProject.title} to solve a similar bottleneck cleanly without bloated monthly software fees.`
+      : `We recently built ${input.sampleProject.title} (${targetedDemoUrl}) to solve a similar bottleneck cleanly without bloated monthly software fees.`
     : serviceBrain
-      ? `Our studio focuses on ${serviceBrain.title.toLowerCase()} so ${niche} teams convert mobile inquiries cleanly without recurring software overhead.`
-      : `We recently helped a similar ${niche} team replace scattered manual forms with a fast, lightweight local workflow that runs cleanly on mobile and desktop.`;
+      ? `Our studio focuses on ${serviceBrain.title.toLowerCase()} so ${niche} teams convert mobile inquiries cleanly — you can try a live demo here: ${targetedDemoUrl}.`
+      : `You can try a live ${niche} demo here (${targetedDemoUrl}) showing how local teams replace slow manual forms cleanly on mobile.`;
   const question = `Would you be open to seeing a short, no-obligation preview idea tailored for ${client} this week?`;
 
   const rawSubject = `quick idea for ${client.split(/\s+/)[0].toLowerCase()} ${niche.split(/\s+/)[0]}`;

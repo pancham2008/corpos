@@ -18,7 +18,7 @@
     "name": "CorpOS Digital Studio",
     "description": "100% AI-Powered 41-Agent Digital Studio building agency-grade local business websites and tamper-proof QR web-apps starting at ₹499 setup + ₹299/mo.",
     "priceRange": "₹149 – ₹2,499",
-    "email": "hello@corpos.studio",
+    "email": "praduman.studio@gmail.com",
     "areaServed": "Pune, Maharashtra, India",
     "url": "https://pancham2008.github.io/corpos/agency.html"
   }
@@ -423,17 +423,29 @@
     .demo-card p { font-size: 14px; color: var(--muted); }
     .demo-card-foot {
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
       padding-top: 14px;
       border-top: 1px solid var(--border);
       font-size: 13.5px;
     }
     .demo-price { font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .demo-card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .demo-live-btn {
+      flex: 1 1 auto;
+      min-height: 44px;
+      padding: 8px 14px;
+      font-size: 13px;
+    }
     .demo-action-btn {
       min-height: 44px;
-      padding: 6px 14px;
+      padding: 8px 14px;
       border-radius: var(--radius-pill);
       border: 1px solid var(--ink);
       background: transparent;
@@ -441,8 +453,115 @@
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
+      transition: background-color 150ms ease, color 150ms ease;
     }
     .demo-action-btn:hover { background: var(--ink); color: #FFFFFF; }
+    .demo-card.is-highlighted {
+      border-color: var(--mint);
+      background: #FFFFFF;
+      box-shadow: 0 20px 40px -26px rgba(16, 185, 129, 0.45), 0 0 0 2px rgba(16, 185, 129, 0.22);
+    }
+
+    /* Above-the-Fold Mobile Quick Business Picker & Deep-Link Banner */
+    .niche-picker-box {
+      margin-top: 22px;
+      padding: 16px;
+      border-radius: var(--radius-md);
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+    }
+    .niche-picker-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .niche-picker-title {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink);
+    }
+    .niche-picker-hint {
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .niche-chip-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .niche-chip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 8px 14px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border);
+      background: #FFFFFF;
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 150ms ease;
+    }
+    .niche-chip:hover {
+      border-color: var(--ink);
+      transform: translateY(-1px);
+    }
+    .niche-chip[aria-pressed="true"] {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: #FFFFFF;
+      box-shadow: 0 10px 24px -14px rgba(11, 13, 16, 0.55);
+    }
+    .niche-deeplink-banner {
+      margin-top: 14px;
+      padding: 14px 16px;
+      border-radius: var(--radius-sm);
+      background: var(--mint-tint);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .niche-deeplink-banner[hidden] { display: none; }
+    .niche-banner-copy {
+      display: grid;
+      gap: 2px;
+    }
+    .niche-banner-copy strong {
+      font-size: 14px;
+      color: #065F46;
+    }
+    .niche-banner-copy span {
+      font-size: 12.5px;
+      color: #047857;
+    }
+    .niche-banner-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .niche-banner-reset {
+      min-height: 40px;
+      padding: 6px 12px;
+      border-radius: var(--radius-pill);
+      border: 1px solid rgba(6, 95, 70, 0.35);
+      background: #FFFFFF;
+      color: #065F46;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
 
     /* Interactive 2-Tab Pricing Switcher */
     .pricing-switch-wrap {
@@ -1028,6 +1147,31 @@
             <a class="btn btn-primary" href="#inquiry">Request Free Live Preview</a>
             <a class="btn btn-secondary" href="#demos">Explore 01&ndash;06 Demos</a>
           </div>
+          <div class="niche-picker-box" id="quick-niche-picker" aria-label="Pick Your Business — Instant Preview">
+            <div class="niche-picker-head">
+              <span class="niche-picker-title">Pick Your Business &mdash; Instant Preview</span>
+              <span class="niche-picker-hint">Tap your category for live demo &amp; rate</span>
+            </div>
+            <div class="niche-chip-grid" role="group" aria-label="Quick business niche picker">
+              <button type="button" class="niche-chip" data-niche-chip="hotel" aria-pressed="false">&#127869;&#65039; Hotel / Cafe</button>
+              <button type="button" class="niche-chip" data-niche-chip="clinic" aria-pressed="false">&#127973; Clinic / Dental</button>
+              <button type="button" class="niche-chip" data-niche-chip="salon" aria-pressed="false">&#128135; Salon / Gym</button>
+              <button type="button" class="niche-chip" data-niche-chip="coaching" aria-pressed="false">&#127891; Coaching</button>
+              <button type="button" class="niche-chip" data-niche-chip="midc" aria-pressed="false">&#127981; MIDC / Shop</button>
+              <button type="button" class="niche-chip" data-niche-chip="realestate" aria-pressed="false">&#127968; Real Estate</button>
+              <button type="button" class="niche-chip" data-niche-chip="website" aria-pressed="false">&#127760; Business Website</button>
+            </div>
+            <div class="niche-deeplink-banner" id="niche-deeplink-banner" role="status" aria-live="polite" hidden>
+              <div class="niche-banner-copy">
+                <strong id="niche-banner-title">Viewing Live Demo &amp; Pricing</strong>
+                <span id="niche-banner-sub">Matching live interactive demo &amp; rate card pre-selected for your business.</span>
+              </div>
+              <div class="niche-banner-actions">
+                <a class="btn btn-primary" id="niche-live-demo-cta" href="./demos/hotel-qr-menu.html">Open Live Demo &rarr;</a>
+                <button type="button" class="niche-banner-reset" id="niche-reset-btn">Show All</button>
+              </div>
+            </div>
+          </div>
           <div class="hero-meta-strip">
             <span>24 Framer-grade Design DNA styles</span>
             <span aria-hidden="true">&middot;</span>
@@ -1085,93 +1229,111 @@
         </div>
 
         <div class="demo-index-grid" id="demo-index-grid">
-          <article class="demo-card" data-demo-cat="hospitality" data-demo-service="hotel_qr_menu">
+          <article class="demo-card" data-demo-cat="hospitality" data-demo-niche="hotel" data-demo-service="hotel_qr_menu">
             <div>
               <div class="demo-card-head">
                 <span class="demo-num">01</span>
-                <span class="demo-dna-label">MenuMaison DNA</span>
+                <span class="demo-dna-label">OBSIIDIAN 3D DNA</span>
               </div>
-              <h3>01 Hotel QR Menu</h3>
+              <h3>Hotel QR Menu</h3>
               <p>Signed per-table QR verification, Veg/Non-Veg filter, live INR cart, and 1-click kitchen ordering.</p>
             </div>
             <div class="demo-card-foot">
               <span class="demo-price">&#8377;799 setup</span>
-              <button type="button" class="demo-action-btn" data-pick-service="hotel_qr_menu">Preview Style</button>
+              <div class="demo-card-actions">
+                <a class="btn btn-primary demo-live-btn" href="./demos/hotel-qr-menu.html">Live Preview &rarr;</a>
+                <button type="button" class="demo-action-btn" data-pick-service="hotel_qr_menu">Select This Plan</button>
+              </div>
             </div>
           </article>
 
-          <article class="demo-card" data-demo-cat="healthcare" data-demo-service="clinic_qr_token">
+          <article class="demo-card" data-demo-cat="healthcare" data-demo-niche="clinic" data-demo-service="clinic_qr_token">
             <div>
               <div class="demo-card-head">
                 <span class="demo-num">02</span>
                 <span class="demo-dna-label">Althea 3D DNA</span>
               </div>
-              <h3>02 Clinic Token Pass</h3>
+              <h3>Clinic Token Pass</h3>
               <p>Doctor profile, treatment selector, instant digital OPD token pass, and reception slot confirmation.</p>
             </div>
             <div class="demo-card-foot">
               <span class="demo-price">&#8377;599 setup</span>
-              <button type="button" class="demo-action-btn" data-pick-service="clinic_qr_token">Preview Style</button>
+              <div class="demo-card-actions">
+                <a class="btn btn-primary demo-live-btn" href="./demos/clinic-qr-token.html">Live Preview &rarr;</a>
+                <button type="button" class="demo-action-btn" data-pick-service="clinic_qr_token">Select This Plan</button>
+              </div>
             </div>
           </article>
 
-          <article class="demo-card" data-demo-cat="wellness" data-demo-service="salon_gym_qr_booking">
+          <article class="demo-card" data-demo-cat="wellness" data-demo-niche="salon" data-demo-service="salon_gym_qr_booking">
             <div>
               <div class="demo-card-head">
                 <span class="demo-num">03</span>
                 <span class="demo-dna-label">Fit3D Kinetic DNA</span>
               </div>
-              <h3>03 Salon &amp; Gym Booking</h3>
+              <h3>Salon &amp; Gym Booking</h3>
               <p>Transparent rate cards, membership tiers, stylist or turf slot lock, and instant live estimate.</p>
             </div>
             <div class="demo-card-foot">
               <span class="demo-price">&#8377;599 setup</span>
-              <button type="button" class="demo-action-btn" data-pick-service="salon_gym_qr_booking">Preview Style</button>
+              <div class="demo-card-actions">
+                <a class="btn btn-primary demo-live-btn" href="./demos/salon-gym-booking.html">Live Preview &rarr;</a>
+                <button type="button" class="demo-action-btn" data-pick-service="salon_gym_qr_booking">Select This Plan</button>
+              </div>
             </div>
           </article>
 
-          <article class="demo-card" data-demo-cat="education" data-demo-service="coaching_qr_admission">
+          <article class="demo-card" data-demo-cat="education" data-demo-niche="coaching" data-demo-service="coaching_qr_admission">
             <div>
               <div class="demo-card-head">
                 <span class="demo-num">04</span>
                 <span class="demo-dna-label">CourseTake DNA</span>
               </div>
-              <h3>04 Coaching Admission</h3>
-              <p>Batch schedules, faculty highlights, syllabus PDF download slot, and Free Demo Class pass.</p>
+              <h3>Coaching Admission</h3>
+              <p>Batch schedules, faculty highlights, interactive 6-module syllabus tabs, and Free Demo Class pass.</p>
             </div>
             <div class="demo-card-foot">
               <span class="demo-price">&#8377;699 setup</span>
-              <button type="button" class="demo-action-btn" data-pick-service="coaching_qr_admission">Preview Style</button>
+              <div class="demo-card-actions">
+                <a class="btn btn-primary demo-live-btn" href="./demos/coaching-admission.html">Live Preview &rarr;</a>
+                <button type="button" class="demo-action-btn" data-pick-service="coaching_qr_admission">Select This Plan</button>
+              </div>
             </div>
           </article>
 
-          <article class="demo-card" data-demo-cat="b2b" data-demo-service="midc_qr_catalog">
+          <article class="demo-card" data-demo-cat="b2b" data-demo-niche="midc" data-demo-service="midc_qr_catalog">
             <div>
               <div class="demo-card-head">
                 <span class="demo-num">05</span>
                 <span class="demo-dna-label">Datum Blueprint DNA</span>
               </div>
-              <h3>05 MIDC Digital Catalog</h3>
+              <h3>MIDC Digital Catalog</h3>
               <p>Searchable SKU &amp; spec catalog, MOQ filter, multi-item Bulk Quote Cart, and instant RFQ dispatch.</p>
             </div>
             <div class="demo-card-foot">
               <span class="demo-price">&#8377;799 setup</span>
-              <button type="button" class="demo-action-btn" data-pick-service="midc_qr_catalog">Preview Style</button>
+              <div class="demo-card-actions">
+                <a class="btn btn-primary demo-live-btn" href="./demos/midc-catalog.html">Live Preview &rarr;</a>
+                <button type="button" class="demo-action-btn" data-pick-service="midc_qr_catalog">Select This Plan</button>
+              </div>
             </div>
           </article>
 
-          <article class="demo-card" data-demo-cat="b2b" data-demo-service="realestate_qr_showcase">
+          <article class="demo-card" data-demo-cat="b2b" data-demo-niche="realestate" data-demo-service="realestate_qr_showcase">
             <div>
               <div class="demo-card-head">
                 <span class="demo-num">06</span>
                 <span class="demo-dna-label">Forma Architectural DNA</span>
               </div>
-              <h3>06 Real Estate Showcase</h3>
-              <p>2BHK/3BHK elevation showcase, live INR Home Loan EMI calculator, brochure slot, and site-visit desk.</p>
+              <h3>Real Estate Showcase</h3>
+              <p>2BHK/3BHK floor plan showcase, live INR Home Loan EMI calculator, brochure slot, and site-visit desk.</p>
             </div>
             <div class="demo-card-foot">
               <span class="demo-price">&#8377;799 setup</span>
-              <button type="button" class="demo-action-btn" data-pick-service="realestate_qr_showcase">Preview Style</button>
+              <div class="demo-card-actions">
+                <a class="btn btn-primary demo-live-btn" href="./demos/realestate-showcase.html">Live Preview &rarr;</a>
+                <button type="button" class="demo-action-btn" data-pick-service="realestate_qr_showcase">Select This Plan</button>
+              </div>
             </div>
           </article>
         </div>
@@ -1653,7 +1815,7 @@
                 <strong id="inq-result-title">Callback &amp; Preview Brief Ready!</strong>
                 <div id="inq-preview-text" class="inquiry-preview-text"></div>
                 <div class="inquiry-result-actions">
-                  <a id="inq-email-link" class="btn btn-primary" href="mailto:hello@corpos.studio">Send via Studio Email</a>
+                  <a id="inq-email-link" class="btn btn-primary" href="mailto:praduman.studio@gmail.com">Send via Studio Email</a>
                   <button type="button" id="inq-copy-btn" class="btn btn-secondary">Copy Request Summary</button>
                 </div>
               </div>
@@ -1671,7 +1833,7 @@
               Compare with typical local agency pricing of &#8377;25,000. Live preview first &mdash; zero upfront payment.
             </p>
             <div class="safe-contact-note">
-              <strong>Privacy-First Studio Contact:</strong> We keep team phone lines spam-free. Submit your callback detail here or write directly to <strong>hello@corpos.studio</strong> and we respond promptly with your live preview.
+              <strong>Privacy-First Studio Contact:</strong> We keep team phone lines spam-free. Submit your callback detail here or write directly to <strong>praduman.studio@gmail.com</strong> and we respond promptly with your live preview.
             </div>
           </aside>
         </div>
@@ -1726,7 +1888,7 @@
           <div>
             <div class="dark-footer-brand">CorpOS Digital Studio</div>
             <p class="dark-footer-sub">100% AI-Powered 41-Agent Digital Studio crafting Framer-grade websites and tamper-proof QR micro-apps for Indian local businesses.</p>
-            <a class="dark-footer-email" href="mailto:hello@corpos.studio">hello@corpos.studio</a>
+            <a class="dark-footer-email" href="mailto:praduman.studio@gmail.com">praduman.studio@gmail.com</a>
           </div>
           <nav class="dark-footer-nav" aria-label="Footer navigation">
             <a href="#demos">Demos</a>
@@ -1759,7 +1921,7 @@
 
   <script>
   (function () {
-    var STUDIO_EMAIL = 'hello@corpos.studio';
+    var STUDIO_EMAIL = 'praduman.studio@gmail.com';
     var SERVICES = {
       boutique_website: { name: 'Boutique Single-Page Website + QR', market: 25000, liveSetup: 499, liveCare: 299, htmlOnly: 999 },
       multipage_website: { name: 'Multi-Page Website (10–15 Pages) + QR', market: 60000, liveSetup: 1499, liveCare: 399, htmlOnly: 2499 },
@@ -1844,23 +2006,169 @@
       });
     }
 
-    // Gobo-Inspired Numbered Demo Filter (01 - 06)
+    // Gobo-Inspired Numbered Demo Filter (01 - 06) + Mobile Quick Business Picker + ?niche= Deep-Links
+    var NICHE_CONFIG = {
+      hotel: {
+        label: 'Hotel / Restaurant',
+        cat: 'hospitality',
+        serviceId: 'hotel_qr_menu',
+        demoHref: './demos/hotel-qr-menu.html',
+        ctaText: 'Open Live Hotel QR Menu \u2192',
+        subText: 'Signed table QR menu, Veg/Non-Veg filter, live INR cart & \u20B9799 setup pre-selected.'
+      },
+      clinic: {
+        label: 'Clinic / Dental',
+        cat: 'healthcare',
+        serviceId: 'clinic_qr_token',
+        demoHref: './demos/clinic-qr-token.html',
+        ctaText: 'Open Live Clinic Token Demo \u2192',
+        subText: 'Doctor profile, transparent fee guide, instant OPD token pass & \u20B9599 setup pre-selected.'
+      },
+      salon: {
+        label: 'Salon / Gym',
+        cat: 'wellness',
+        serviceId: 'salon_gym_qr_booking',
+        demoHref: './demos/salon-gym-booking.html',
+        ctaText: 'Open Live Salon & Gym Demo \u2192',
+        subText: 'Interactive Gym/Salon rate card, slot/batch booking pass & \u20B9599 setup pre-selected.'
+      },
+      coaching: {
+        label: 'Coaching Class',
+        cat: 'education',
+        serviceId: 'coaching_qr_admission',
+        demoHref: './demos/coaching-admission.html',
+        ctaText: 'Open Live Coaching Demo \u2192',
+        subText: '6-module syllabus tabs, topper proof, Free Demo Class Pass & \u20B9699 setup pre-selected.'
+      },
+      midc: {
+        label: 'MIDC / Shop',
+        cat: 'b2b',
+        serviceId: 'midc_qr_catalog',
+        demoHref: './demos/midc-catalog.html',
+        ctaText: 'Open Live MIDC Catalog Demo \u2192',
+        subText: 'Precision blueprint spec table, multi-product Bulk Quote Cart & \u20B9799 setup pre-selected.'
+      },
+      realestate: {
+        label: 'Real Estate',
+        cat: 'b2b',
+        serviceId: 'realestate_qr_showcase',
+        demoHref: './demos/realestate-showcase.html',
+        ctaText: 'Open Live Real Estate Demo \u2192',
+        subText: '2/3 BHK floor plans, live Home Loan EMI Calculator & \u20B9799 setup pre-selected.'
+      },
+      website: {
+        label: 'Business Website',
+        cat: 'all',
+        serviceId: 'boutique_website',
+        demoHref: '#demos',
+        ctaText: 'Browse All 6 Live Demos \u2192',
+        subText: 'Boutique Single-Page Website + Counter QR Standee (\u20B9499 setup + \u20B9299/mo) pre-selected.'
+      }
+    };
+
     var demoFilterBtns = document.querySelectorAll('[data-demo-filter]');
     var demoCards = document.querySelectorAll('.demo-card[data-demo-cat]');
+    var nicheChips = document.querySelectorAll('[data-niche-chip]');
+    var nicheBanner = document.getElementById('niche-deeplink-banner');
+    var nicheBannerTitle = document.getElementById('niche-banner-title');
+    var nicheBannerSub = document.getElementById('niche-banner-sub');
+    var nicheLiveDemoCta = document.getElementById('niche-live-demo-cta');
+    var nicheResetBtn = document.getElementById('niche-reset-btn');
+
+    function clearDemoHighlights() {
+      demoCards.forEach(function (card) {
+        card.classList.remove('is-highlighted');
+      });
+    }
+
+    function filterDemosByCat(filter) {
+      demoFilterBtns.forEach(function (b) {
+        b.setAttribute('aria-pressed', String(b.getAttribute('data-demo-filter') === filter));
+      });
+      demoCards.forEach(function (card) {
+        var cat = card.getAttribute('data-demo-cat');
+        card.hidden = filter !== 'all' && cat !== filter;
+      });
+    }
+
     demoFilterBtns.forEach(function (btn) {
       btn.addEventListener('click', function () {
         var filter = btn.getAttribute('data-demo-filter') || 'all';
-        demoFilterBtns.forEach(function (b) {
-          b.setAttribute('aria-pressed', String(b === btn));
-        });
-        demoCards.forEach(function (card) {
-          var cat = card.getAttribute('data-demo-cat');
-          card.hidden = filter !== 'all' && cat !== filter;
-        });
+        clearDemoHighlights();
+        filterDemosByCat(filter);
       });
     });
 
-    // Floating Bottom Pill Dock Active State
+    function resetNicheSelection() {
+      nicheChips.forEach(function (chip) {
+        chip.setAttribute('aria-pressed', 'false');
+      });
+      clearDemoHighlights();
+      filterDemosByCat('all');
+      if (nicheBanner) nicheBanner.hidden = true;
+    }
+
+    function applyNicheSelection(rawSlug) {
+      var slug = String(rawSlug || '').trim().toLowerCase();
+      var cfg = NICHE_CONFIG[slug];
+      if (!cfg) return false;
+
+      nicheChips.forEach(function (chip) {
+        chip.setAttribute('aria-pressed', String(chip.getAttribute('data-niche-chip') === slug));
+      });
+
+      demoFilterBtns.forEach(function (b) {
+        b.setAttribute('aria-pressed', String(b.getAttribute('data-demo-filter') === cfg.cat));
+      });
+
+      demoCards.forEach(function (card) {
+        var cardNiche = card.getAttribute('data-demo-niche');
+        if (slug === 'website') {
+          card.hidden = false;
+          card.classList.remove('is-highlighted');
+        } else {
+          var isMatch = cardNiche === slug;
+          card.hidden = !isMatch;
+          card.classList.toggle('is-highlighted', isMatch);
+        }
+      });
+
+      var inquirySvcEl = document.getElementById('inq-service');
+      if (inquirySvcEl && SERVICES[cfg.serviceId]) {
+        inquirySvcEl.value = cfg.serviceId;
+      }
+      if (typeof updateInquirySummary === 'function') {
+        updateInquirySummary();
+      }
+
+      if (nicheBannerTitle) {
+        nicheBannerTitle.textContent = 'Viewing Live Demo & Pricing for ' + cfg.label;
+      }
+      if (nicheBannerSub) {
+        nicheBannerSub.textContent = cfg.subText;
+      }
+      if (nicheLiveDemoCta) {
+        nicheLiveDemoCta.setAttribute('href', cfg.demoHref);
+        nicheLiveDemoCta.textContent = cfg.ctaText;
+      }
+      if (nicheBanner) {
+        nicheBanner.hidden = false;
+      }
+      return true;
+    }
+
+    nicheChips.forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        var slug = chip.getAttribute('data-niche-chip');
+        applyNicheSelection(slug);
+      });
+    });
+
+    if (nicheResetBtn) {
+      nicheResetBtn.addEventListener('click', resetNicheSelection);
+    }
+
+    // Floating Bottom Pill Dock Active State + IntersectionObserver Scroll-Spy
     var dockLinks = document.querySelectorAll('#floating-dock a[data-dock-target]');
     function setActiveDock(targetId) {
       dockLinks.forEach(function (a) {
@@ -1872,6 +2180,21 @@
         setActiveDock(a.getAttribute('data-dock-target') || 'top');
       });
     });
+    if (typeof window !== 'undefined' && typeof window.IntersectionObserver === 'function') {
+      var observedTargets = ['top', 'demos', 'rate-card', 'faq', 'inquiry']
+        .map(function (id) { return document.getElementById(id); })
+        .filter(Boolean);
+      var dockObserver = new window.IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting && entry.target && entry.target.id) {
+            setActiveDock(entry.target.id);
+          }
+        });
+      }, { rootMargin: '-30% 0px -55% 0px', threshold: 0.05 });
+      observedTargets.forEach(function (el) {
+        dockObserver.observe(el);
+      });
+    }
 
     // FAQ Accordion
     document.querySelectorAll('.faq-trigger').forEach(function (btn) {
@@ -2087,6 +2410,17 @@
     }
 
     updateCardsForPlan('managed_live');
+
+    // Smart URL Deep-Link Handler (?niche=hotel|clinic|salon|coaching|midc|realestate|website)
+    try {
+      var urlParams = new URLSearchParams(window.location.search);
+      var deepNiche = urlParams.get('niche');
+      if (deepNiche) {
+        applyNicheSelection(deepNiche);
+      }
+    } catch (_err) {
+      // Ignore invalid URLSearchParams environments
+    }
   })();
   </script>
 </body>
