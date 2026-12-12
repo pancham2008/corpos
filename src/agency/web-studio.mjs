@@ -97,6 +97,133 @@ function sanitizeClientCopy(raw) {
   return s.replace(/\s+/g, ' ').trim();
 }
 
+const STUDIO_INDIAN_ADDRESS_STRUCTURAL_EN =
+  /\b(?:main\s+road|road|rd\.?|marg|chowk|nagar|wadi|gaon|colony|society|apartments?|apts?\.?|plaza|complex|tower|building|bldg\.?|shop\s*(?:no\.?\s*)?\d*|flat\s*(?:no\.?\s*)?\d*|floor|lane|galli|sector\s*\d*|phase\s*\d*|near|opp\.?|opposite|behind|beside|taluka|tal\.?|dist\.?|district|pin\s*(?:code\s*)?\d{6}|4\d{5})\b/i;
+
+const STUDIO_INDIAN_PLACE_SUFFIX_EN = /[a-z]{3,}(?:wadi|nagar|gaon|chowk|marg)\b/i;
+
+const STUDIO_INDIAN_CITIES_EN =
+  /\b(?:pune|pimpri|chinchwad|pimpri[-\s]chinchwad|kalewadi|wakad|hinjewadi|kothrud|baner|aundh|hadapsar|kharadi|viman\s+nagar|koregaon\s+park|kalyani\s+nagar|shivajinagar|swargate|katraj|deccan|nigdi|akurdi|bhosari|pimple\s+saudagar|mumbai|thane|navi\s+mumbai|nashik|nagpur|kolhapur|satara|sangli|solapur|aurangabad|chhatrapati\s+sambhajinagar|maharashtra|india)\b/i;
+
+const STUDIO_INDIAN_PLACE_DEVANAGARI =
+  /(?:रोड|मार्ग|चौक|नगर|वाडी|गाव|कॉलनी|सोसायटी|दुकान|मजला|जवळ|समोरील|मागे|तालुका|जिल्हा|पिन|पुणे|पिंपरी|चिंचवड|काळेवाडी|वाकड|कोथरूड|बाणेर|हिंजवडी|औंध|हडपसर|खराडी|मुंबई|ठाणे|नवी\s+मुंबई|नाशिक|नागपूर|कोल्हापूर|सातारा|सांगली|सोलापूर|औरंगाबाद|छत्रपती\s+संभाजीनगर|महाराष्ट्र|भारत)/u;
+
+function isLikelyPlaceOrAddressTokenLocal(text) {
+  const s = String(text ?? '').trim();
+  if (!s) return false;
+  return (
+    STUDIO_INDIAN_ADDRESS_STRUCTURAL_EN.test(s) ||
+    STUDIO_INDIAN_PLACE_SUFFIX_EN.test(s) ||
+    STUDIO_INDIAN_CITIES_EN.test(s) ||
+    STUDIO_INDIAN_PLACE_DEVANAGARI.test(s)
+  );
+}
+
+const STUDIO_CLI_FLAG_RE =
+  /(?:^|[\s"'&?=/+(])--(?:name|company|email|amount|contact|doctor|owner)(?=$|[\s"'&?=.,;:)!+\/<])/i;
+
+const STUDIO_CLI_FLAG_STRIP_RE =
+  /\s*--(?:name|company|email|amount|contact|doctor|owner)(?:=\S+)?/gi;
+
+const STUDIO_FIELD_LABEL_LEAK_RE =
+  /(?:^|[\s,.;|("'])(?:Address|Colors?|Colours?|Logo\/Photos?|Timings?|Working\s+Hours?)\s*:\s*\S/i;
+
+const STUDIO_TRUNCATED_WORD_LEAK_RE =
+  /(?:Colors?|Colours?|Logo\/Photos?|Address|Timings?)\s*:\s*[A-Za-z]{1,4}(?:\s*[.,;!?]|\s*$)/i;
+
+const STUDIO_TRAILING_LABEL_CUT_RE =
+  /\s+(?:Address|Colors?|Colours?|Logo(?:\s*\/\s*Photos?)?|Photos?|Timings?|Working\s+Hours?|Opening\s+Hours?|WhatsApp|Services?|Doctor|Owner|पत्ता|वेळ|रंग|लोगो|फोटो)\s*[:=][\s\S]*$/iu;
+
+const STUDIO_DOCTOR_PREFIX_RE = /^(?:dr\.?|mr\.?|mrs\.?|ms\.?|prof\.?|डॉ\.?)\s+/iu;
+
+function trimAtWordBoundary(raw, maxLen = 180) {
+  const s = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (s.length <= maxLen) return s;
+  const sliced = s.slice(0, maxLen);
+  const idx = Math.max(sliced.lastIndexOf(','), sliced.lastIndexOf(' '));
+  return (idx > Math.floor(maxLen * 0.5) ? sliced.slice(0, idx) : sliced)
+    .replace(/[\s,;:-]+$/, '')
+    .trim();
+}
+
+function sanitizeStudioField(raw, maxLen = 180) {
+  let s = sanitizeClientCopy(raw);
+  // Strip any leading raw onboarding label (e.g. "Address: Shop 12")
+  s = s.replace(
+    /^(?:Address|Colors?|Colours?|Logo(?:\s*\/\s*Photos?)?|Timings?|Working\s+Hours?|Services?|WhatsApp|Doctor|Owner|पत्ता|वेळ|रंग)\s*[:=]\s*/iu,
+    '',
+  );
+  // Cut any trailing leaked field label and everything after it
+  s = s.replace(STUDIO_TRAILING_LABEL_CUT_RE, '');
+  // Strip any leaked CLI flag tokens
+  s = s.replace(STUDIO_CLI_FLAG_STRIP_RE, ' ');
+  return trimAtWordBoundary(s.replace(/[\s,;:-]+$/, ''), maxLen);
+}
+
+function sanitizeStudioNiche(raw) {
+  let s = sanitizeClientCopy(raw);
+  s = s.replace(STUDIO_CLI_FLAG_STRIP_RE, ' ');
+  s = s.replace(STUDIO_TRAILING_LABEL_CUT_RE, '');
+  s = s.replace(/\s+/g, ' ').trim();
+  return s || 'Local Business Services';
+}
+
+function isCleanStudioServiceTitle(raw, ownerName = null) {
+  const title = sanitizeStudioField(raw, 70);
+  if (title.length < 2) return false;
+  if (STUDIO_CLI_FLAG_RE.test(title)) return false;
+  if (STUDIO_FIELD_LABEL_LEAK_RE.test(title)) return false;
+  if (isLikelyPlaceOrAddressTokenLocal(title)) return false;
+  if (STUDIO_DOCTOR_PREFIX_RE.test(title)) return false;
+  if (/\b(?:BDS|MDS|MBBS|BAMS|BHMS|BPT|MPT|LLB)\b/i.test(title)) return false;
+  if (ownerName) {
+    const cleanOwner = String(ownerName).replace(STUDIO_DOCTOR_PREFIX_RE, '').trim().toLowerCase();
+    const lower = title.toLowerCase();
+    if (
+      lower === String(ownerName).trim().toLowerCase() ||
+      (cleanOwner.length >= 3 && (lower === cleanOwner || lower.includes(cleanOwner)))
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sanitizeBriefForStudio(clientBrief) {
+  if (!clientBrief || typeof clientBrief !== 'object') return clientBrief;
+  const ownerName = clientBrief.owner_name ? sanitizeStudioField(clientBrief.owner_name, 80) : null;
+  const ownerQualification = clientBrief.owner_qualification
+    ? sanitizeStudioField(clientBrief.owner_qualification, 80)
+    : null;
+  return {
+    ...clientBrief,
+    business_name: clientBrief.business_name ? sanitizeStudioField(clientBrief.business_name, 100) : '',
+    owner_name: ownerName,
+    owner_qualification: ownerQualification,
+    business_timings: clientBrief.business_timings
+      ? sanitizeStudioField(clientBrief.business_timings, 120)
+      : null,
+    address: clientBrief.address ? sanitizeStudioField(clientBrief.address, 180) : null,
+    brand_colors: clientBrief.brand_colors
+      ? sanitizeStudioField(clientBrief.brand_colors, 60)
+      : null,
+    services: Array.isArray(clientBrief.services)
+      ? clientBrief.services
+          .map((s) => sanitizeStudioField(s, 70))
+          .filter((s) => isCleanStudioServiceTitle(s, ownerName))
+      : [],
+  };
+}
+
+function sanitizeDealForStudio(deal) {
+  if (!deal || typeof deal !== 'object') return deal;
+  return {
+    ...deal,
+    clientName: deal.clientName ? sanitizeStudioField(deal.clientName, 100) : deal.clientName,
+    niche: sanitizeStudioNiche(deal.niche),
+  };
+}
+
 function toTitlePhrase(raw) {
   return String(raw || '')
     .replace(/\s+/g, ' ')
@@ -691,16 +818,27 @@ function buildServiceDescription(title, businessName, industryKey) {
  * and `revisionNotes` with ZERO raw email reply or placeholder leakage.
  */
 export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [], uxSpec }) {
-  const businessName = sanitizeClientCopy(clientBrief?.business_name || deal?.clientName || 'Your Business');
-  const niche = sanitizeClientCopy(deal?.niche || 'Local Business Services');
+  const safeDeal = sanitizeDealForStudio(deal);
+  const safeBrief = sanitizeBriefForStudio(clientBrief);
+  const businessName = sanitizeStudioField(safeBrief?.business_name || safeDeal?.clientName || 'Your Business', 100) || 'Your Business';
+  const niche = sanitizeStudioNiche(safeDeal?.niche || 'Local Business Services');
   const industryKey = uxSpec?.industryKey || detectIndustryKey(niche, businessName);
-  const timings = sanitizeClientCopy(clientBrief?.business_timings || '');
-  const address = sanitizeClientCopy(clientBrief?.address || '');
+  const timings = sanitizeStudioField(safeBrief?.business_timings || '', 120);
+  const address = sanitizeStudioField(safeBrief?.address || '', 180);
+  const ownerName = sanitizeStudioField(safeBrief?.owner_name || '', 80);
+  const ownerQual = sanitizeStudioField(safeBrief?.owner_qualification || '', 80);
+  const ownerSentence = ownerName
+    ? ` Led by ${ownerName}${ownerQual ? ` (${ownerQual})` : ''}, our team focuses on dependable, personal care.`
+    : '';
 
-  // Merge clientBrief.services + services explicitly requested in revisionNotes
-  const briefServices = Array.isArray(clientBrief?.services) ? clientBrief.services : [];
-  const revisionServices = extractRequestedServicesFromRevisions(revisionNotes);
-  const mergedServiceTitles = dedupeStrings([...briefServices, ...revisionServices]);
+  // Merge clientBrief.services + services explicitly requested in revisionNotes (filtered against places/labels/CLI flags)
+  const briefServices = Array.isArray(safeBrief?.services) ? safeBrief.services : [];
+  const revisionServices = extractRequestedServicesFromRevisions(revisionNotes).filter((s) =>
+    isCleanStudioServiceTitle(s, ownerName),
+  );
+  const mergedServiceTitles = dedupeStrings([...briefServices, ...revisionServices]).filter((s) =>
+    isCleanStudioServiceTitle(s, ownerName),
+  );
 
   const defaults = DEFAULT_SERVICES_BY_INDUSTRY[industryKey] || DEFAULT_SERVICES_BY_INDUSTRY.default;
   const iconCycle = ['spark', 'shield', 'star', 'check', 'heart', 'spark'];
@@ -742,7 +880,7 @@ export function runMeeraCopyEngine({ deal, clientBrief = null, revisionNotes = [
       headline: `Gentle, Modern Care for Confident Smiles at ${businessName}`,
       subheadline: `Experience attentive specialists for ${topServiceSummary} with transparent guidance and instant WhatsApp appointment booking.${timings ? ` Open ${timings}.` : ''}`,
       aboutTitle: `Why Families Trust ${businessName}`,
-      aboutStory: `At ${businessName}, every visit starts with listening carefully, explaining your options in plain language, and delivering gentle, hygienic care using modern clinical standards.${address ? ` Conveniently located at ${address}.` : ''}`,
+      aboutStory: `At ${businessName}, every visit starts with listening carefully, explaining your options in plain language, and delivering gentle, hygienic care using modern clinical standards.${ownerSentence}${address ? ` Conveniently located at ${address}.` : ''}`,
       whyChooseUs: [
         { title: 'Strict Clinical Hygiene', desc: 'Multi-stage sterilization protocols and spotless treatment rooms on every visit.' },
         { title: 'Transparent Guidance', desc: 'Clear diagnosis, upfront treatment options, and zero surprise billing.' },
@@ -1013,7 +1151,7 @@ export function runDevanshRohanBuild({
 
   const rawBusinessName = copySpec.businessName || 'Your Business';
   const safeBusinessName = escapeHtml(rawBusinessName);
-  const safeNiche = escapeHtml(copySpec.niche || 'Local Business Services');
+  const safeNiche = escapeHtml(sanitizeStudioNiche(copySpec.niche || 'Local Business Services'));
   const monogram = escapeHtml(getInitialsMonogram(rawBusinessName));
 
   const verifiedWaDigits =
@@ -1024,12 +1162,15 @@ export function runDevanshRohanBuild({
 
   const displayPhone = verifiedWaDigits ? formatPhoneDisplay(verifiedWaDigits) : '';
   const contactEmail = sanitizeClientCopy(deal?.contactEmail || '');
-  const timings = sanitizeClientCopy(clientBrief?.business_timings || 'Mon–Sat, 10:00 AM – 8:00 PM');
-  const address = sanitizeClientCopy(clientBrief?.address || '');
-  const mapsUrl =
+  const timings =
+    sanitizeStudioField(clientBrief?.business_timings || '', 120) ||
+    'Mon–Sat, 10:00 AM – 8:00 PM';
+  const address = sanitizeStudioField(clientBrief?.address || '', 180);
+  const rawMapsUrl =
     clientBrief?.google_maps_url && /^https?:\/\//i.test(String(clientBrief.google_maps_url))
       ? String(clientBrief.google_maps_url).trim()
       : null;
+  const mapsUrl = rawMapsUrl && !STUDIO_CLI_FLAG_RE.test(rawMapsUrl) ? rawMapsUrl : null;
 
   const defaultWaText = encodeURIComponent(
     `Hello ${rawBusinessName}, I would like to book an appointment.`,
@@ -2376,6 +2517,122 @@ export function runExecutableHtmlQa(html, context = {}) {
     defects.push('PREVIEW_FINAL_WATERMARK_MISMATCH');
   }
 
+  // ============================================================================
+  // CLIENT-EYE CONTENT & COMMON-SENSE QA CHECKS (Zoya #37 — CorpOS v4.6.0)
+  // ============================================================================
+  const decodeBasicEntities = (s) =>
+    String(s || '')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/&mdash;/gi, '—')
+      .replace(/&ndash;/gi, '–')
+      .replace(/&bull;/gi, '•')
+      .replace(/&nbsp;/gi, ' ');
+
+  const stripTags = (s) => decodeBasicEntities(String(s || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+
+  // Extract visible body text (excluding <style> and executable <script> blocks) + JSON-LD string values
+  const bodySliceMatch = source.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+  const rawBodyHtml = bodySliceMatch ? bodySliceMatch[1] : source;
+  const visibleBodyText = stripTags(
+    rawBodyHtml
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' '),
+  );
+
+  const jsonLdStrings = [];
+  const jsonLdScanRe = /<script\b[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi;
+  let jsonLdMatch;
+  while ((jsonLdMatch = jsonLdScanRe.exec(source)) !== null) {
+    try {
+      const parsedLd = JSON.parse(jsonLdMatch[1]);
+      const collectStrings = (node) => {
+        if (typeof node === 'string') {
+          jsonLdStrings.push(node);
+        } else if (Array.isArray(node)) {
+          for (const item of node) collectStrings(item);
+        } else if (node && typeof node === 'object') {
+          for (const val of Object.values(node)) collectStrings(val);
+        }
+      };
+      collectStrings(parsedLd);
+    } catch {
+      jsonLdStrings.push(jsonLdMatch[1]);
+    }
+  }
+
+  const infoRowVals = [];
+  const infoValRe = /class=["'][^"']*\binfo-row-val\b[^"']*["'][^>]*>([\s\S]*?)<\/[^>]+>/gi;
+  let infoValMatch;
+  while ((infoValMatch = infoValRe.exec(source)) !== null) {
+    infoRowVals.push(stripTags(infoValMatch[1]));
+  }
+
+  // 8. FIELD_LABEL_LEAK — raw onboarding labels leaked into hero, info-row-val, about, faq-panel, meta, visible body, or JSON-LD
+  const titleMatch = source.match(/<title>([\s\S]*?)<\/title>/i);
+  const titleText = titleMatch ? decodeBasicEntities(titleMatch[1]) : '';
+  const metaTags = source.match(/<meta\b[^>]*>/gi) || [];
+  const metaContents = metaTags.map((m) => {
+    const contentMatch = m.match(/content=["']([^"']*)["']/i);
+    return contentMatch ? decodeBasicEntities(contentMatch[1]) : '';
+  });
+
+  const hasFieldLabelLeak =
+    STUDIO_FIELD_LABEL_LEAK_RE.test(visibleBodyText) ||
+    infoRowVals.some((v) => STUDIO_FIELD_LABEL_LEAK_RE.test(v)) ||
+    jsonLdStrings.some((v) => STUDIO_FIELD_LABEL_LEAK_RE.test(v)) ||
+    metaContents.some((v) => STUDIO_FIELD_LABEL_LEAK_RE.test(v));
+  checks.noFieldLabelLeak = !hasFieldLabelLeak;
+  if (hasFieldLabelLeak) {
+    defects.push('FIELD_LABEL_LEAK');
+  }
+
+  // 9. CLI_FLAG_LEAK — --name, --company, --email, --amount anywhere in <title>, <meta>, eyebrow, Google Maps URLs, or body
+  const eyebrowMatches = source.match(/class=["'][^"']*eyebrow[^"']*["'][^>]*>[\s\S]*?<\/[^>]+>/gi) || [];
+  const mapsUrls = source.match(/https?:\/\/(?:www\.)?(?:maps\.google\.com|google\.com\/maps|goo\.gl\/maps|maps\.app\.goo\.gl)[^"'\s<>]*/gi) || [];
+  const cliFlagSurfaces = [
+    titleText,
+    ...metaTags.map((m) => decodeBasicEntities(m)),
+    ...eyebrowMatches.map((e) => stripTags(e)),
+    ...mapsUrls.map((u) => decodeBasicEntities(u)),
+    visibleBodyText,
+  ];
+  const hasCliFlagLeak = cliFlagSurfaces.some((s) => STUDIO_CLI_FLAG_RE.test(s));
+  checks.noCliFlagLeak = !hasCliFlagLeak;
+  if (hasCliFlagLeak) {
+    defects.push('CLI_FLAG_LEAK');
+  }
+
+  // 10. PLACE_IN_SERVICES — Indian/Maharashtra address or place token inside any <article class="service-card"><h3>...</h3>
+  const serviceCardHeadings = [];
+  const serviceCardRe =
+    /<article\b[^>]*class=["'][^"']*\bservice-card\b[^"']*["'][^>]*>[\s\S]*?<h3\b[^>]*>([\s\S]*?)<\/h3>/gi;
+  let svcMatch;
+  while ((svcMatch = serviceCardRe.exec(source)) !== null) {
+    serviceCardHeadings.push(stripTags(svcMatch[1]));
+  }
+  const hasPlaceInServices = serviceCardHeadings.some((heading) =>
+    isLikelyPlaceOrAddressTokenLocal(heading),
+  );
+  checks.noPlaceInServices = !hasPlaceInServices;
+  if (hasPlaceInServices) {
+    defects.push('PLACE_IN_SERVICES');
+  }
+
+  // 11. TRUNCATED_WORD_LEAK — Working Hours / Address / meta / visible text / JSON-LD ending with chopped fragment after a label (e.g. "Colors: Cle")
+  const hasTruncatedWordLeak =
+    infoRowVals.some((v) => STUDIO_TRUNCATED_WORD_LEAK_RE.test(v)) ||
+    jsonLdStrings.some((v) => STUDIO_TRUNCATED_WORD_LEAK_RE.test(v)) ||
+    metaContents.some((v) => STUDIO_TRUNCATED_WORD_LEAK_RE.test(v)) ||
+    STUDIO_TRUNCATED_WORD_LEAK_RE.test(visibleBodyText);
+  checks.noTruncatedWordLeak = !hasTruncatedWordLeak;
+  if (hasTruncatedWordLeak) {
+    defects.push('TRUNCATED_WORD_LEAK');
+  }
+
   const uniqueDefects = [...new Set(defects)];
   const penaltyPerDefect = 15;
   const score =
@@ -2423,8 +2680,17 @@ export function buildWebsiteWithWebStudio({
     }
   };
 
+  // Defensively sanitize incoming deal & clientBrief before Stage 1-3 so dirty inputs never leak
+  const cleanDeal = sanitizeDealForStudio(deal);
+  const cleanBrief = sanitizeBriefForStudio(clientBrief);
+
   // Stage 1 — Aditi (UX & Visual Design Architect)
-  const uxSpec = runAditiUxBlueprint({ deal, clientBrief, revisionNotes, dealEvents });
+  const uxSpec = runAditiUxBlueprint({
+    deal: cleanDeal,
+    clientBrief: cleanBrief,
+    revisionNotes,
+    dealEvents,
+  });
   emitStage('prod-ux', 'UX_SPEC_CREATED', {
     industryKey: uxSpec.industryKey,
     themeMode: uxSpec.themeMode,
@@ -2433,7 +2699,12 @@ export function buildWebsiteWithWebStudio({
   });
 
   // Stage 2 — Meera (Conversion Web Copy Engine)
-  const copySpec = runMeeraCopyEngine({ deal, clientBrief, revisionNotes, uxSpec });
+  let copySpec = runMeeraCopyEngine({
+    deal: cleanDeal,
+    clientBrief: cleanBrief,
+    revisionNotes,
+    uxSpec,
+  });
   emitStage('sales-copywriter', 'COPY_CREATED', {
     businessName: copySpec.businessName,
     serviceCount: copySpec.services.length,
@@ -2442,15 +2713,15 @@ export function buildWebsiteWithWebStudio({
   });
 
   const effectiveWaPhone =
-    normalizePhoneDigits(clientBrief?.whatsapp_number) ||
+    normalizePhoneDigits(cleanBrief?.whatsapp_number) ||
     normalizePhoneDigits(whatsappPhone) ||
-    normalizePhoneDigits(clientBrief?.phone_number) ||
+    normalizePhoneDigits(cleanBrief?.phone_number) ||
     null;
 
   // Stage 3 — Devansh & Rohan (Full Single-File Interactive HTML5 Build)
   let html = runDevanshRohanBuild({
-    deal,
-    clientBrief,
+    deal: cleanDeal,
+    clientBrief: cleanBrief,
     uxSpec,
     copySpec,
     mode,
@@ -2463,7 +2734,7 @@ export function buildWebsiteWithWebStudio({
     coAuthor: 'eng-dev',
   });
 
-  // Stage 4 — Zoya (Executable HTML/JS/Mobile QA Critic + up to 2 automated repair passes)
+  // Stage 4 — Zoya (Executable HTML/JS/Mobile + Client-Eye QA Critic + up to 2 automated repair passes)
   let qa = runExecutableHtmlQa(html, { mode, whatsappNumber: effectiveWaPhone });
   let repairPasses = 0;
 
@@ -2475,6 +2746,12 @@ export function buildWebsiteWithWebStudio({
       previousScore: qa.score,
     });
 
+    const needsClientEyeRebuild =
+      qa.defects.includes('FIELD_LABEL_LEAK') ||
+      qa.defects.includes('CLI_FLAG_LEAK') ||
+      qa.defects.includes('PLACE_IN_SERVICES') ||
+      qa.defects.includes('TRUNCATED_WORD_LEAK');
+
     // Targeted deterministic repair pass: sanitize & rebuild cleanly
     if (qa.defects.includes('RAW_EMAIL_OR_PLACEHOLDER_LEAKAGE')) {
       html = sanitizeClientCopy(html);
@@ -2482,10 +2759,22 @@ export function buildWebsiteWithWebStudio({
     if (qa.defects.includes('BROKEN_WHATSAPP_LINK')) {
       html = html.replace(/https?:\/\/wa\.me\/(?:\?|text=)[^"'\s<>]*/gi, '#booking');
     }
-    if (qa.defects.includes('PREVIEW_FINAL_WATERMARK_MISMATCH') || qa.defects.includes('JS_SYNTAX_ERROR')) {
+    if (
+      needsClientEyeRebuild ||
+      qa.defects.includes('PREVIEW_FINAL_WATERMARK_MISMATCH') ||
+      qa.defects.includes('JS_SYNTAX_ERROR')
+    ) {
+      const reSanitizedDeal = sanitizeDealForStudio(cleanDeal);
+      const reSanitizedBrief = sanitizeBriefForStudio(cleanBrief);
+      copySpec = runMeeraCopyEngine({
+        deal: reSanitizedDeal,
+        clientBrief: reSanitizedBrief,
+        revisionNotes,
+        uxSpec,
+      });
       html = runDevanshRohanBuild({
-        deal,
-        clientBrief,
+        deal: reSanitizedDeal,
+        clientBrief: reSanitizedBrief,
         uxSpec,
         copySpec,
         mode,

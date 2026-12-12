@@ -133,6 +133,9 @@ export async function runAgencyOnce(
   const runMaintenance = options.runMaintenance ?? true;
   const errors: string[] = [];
 
+  // Refresh state from SQLite on disk so deals discovered in another terminal are visible immediately
+  orchestrator.reloadFromStorage();
+
   const haltedByKillSwitch = Boolean(orchestrator.getState().company.emergencyStopped);
 
   // 1. Drain Cloudflare Worker D1 queue if configured

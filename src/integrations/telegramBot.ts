@@ -398,6 +398,11 @@ export async function handleTelegramUpdate(
   update: TelegramUpdate,
   options: TelegramRuntimeOptions = {},
 ): Promise<TelegramCommandOutcome> {
+  // Refresh latest SQLite state before handling any slash command or 1-click callback
+  if (typeof orchestrator.reloadFromStorage === 'function') {
+    orchestrator.reloadFromStorage();
+  }
+
   const { botToken, ownerChatId, fetchImpl } = resolveTelegramConfig(options);
 
   if (!ownerChatId) {
@@ -606,13 +611,16 @@ export async function handleTelegramUpdate(
 
     let actionRes;
     try {
-      actionRes = await withDealLock(dealId, () =>
-        handleOwnerDealAction(orchestrator, dealId, action, {
+      actionRes = await withDealLock(dealId, () => {
+        if (typeof orchestrator.reloadFromStorage === 'function') {
+          orchestrator.reloadFromStorage();
+        }
+        return handleOwnerDealAction(orchestrator, dealId, action, {
           env: options.env,
           fetchImpl,
           skipAutoTelegramNotify: true,
-        }),
-      );
+        });
+      });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       if (typeof orchestrator.storage.recordTelegramCallback === 'function') {

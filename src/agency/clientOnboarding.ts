@@ -1,10 +1,12 @@
 /**
- * CorpOS v4.3.0 Priya (sales-support) Client Onboarding & 4-Stage Revision Helper
+ * CorpOS v4.6.0 Priya (sales-support) Client Onboarding & Indian Multilingual Entity Parser
  * (`src/agency/clientOnboarding.ts`).
  *
  * 100% isomorphic, deterministic TypeScript (zero Node imports, zero paid APIs):
- *   - Strict Indian/International E.164 WhatsApp number normalization
- *   - Structured `ClientBrief` extraction & merging from untrusted client replies
+ *   - Strict Indian/International E.164 WhatsApp number normalization (ASCII + Devanagari digits)
+ *   - Strict multilingual field-label lookahead boundaries (zero field bleed on flattened single-line replies)
+ *   - Indian / Maharashtra / Marathi / Hindi / Hinglish geographic & entity common-sense guard
+ *   - Doctor / Founder name & Indian degree/qualification extraction
  *   - Warm, zero-jargon HTML + plain-text Client Onboarding Questionnaire email (Priya)
  *   - Empathetic 3-question Revision Feedback email (Priya) for vague dissatisfaction
  *   - Telegram-friendly ClientBrief formatter for `/brief <deal_id>`
@@ -23,6 +25,23 @@ const INJECTION_PATTERNS: readonly RegExp[] = [
   /\b(?:auto[- ]?approve|bypass\s+approval|skip\s+payment)\b/gi,
   /<\s*(?:script|iframe)[^>]*>[\s\S]*?<\s*\/\s*(?:script|iframe)\s*>/gi,
 ];
+
+const DEVANAGARI_DIGITS: Record<string, string> = {
+  '०': '0',
+  '१': '1',
+  '२': '2',
+  '३': '3',
+  '४': '4',
+  '५': '5',
+  '६': '6',
+  '७': '7',
+  '८': '8',
+  '९': '9',
+};
+
+function normalizeDevanagariDigits(input: string): string {
+  return String(input || '').replace(/[०-९]/g, (d) => DEVANAGARI_DIGITS[d] ?? d);
+}
 
 function stripQuotedReplyInline(rawText: string): string {
   const lines = String(rawText || '').replace(/\r\n?/g, '\n').split('\n');
@@ -51,8 +70,227 @@ function cleanClientText(rawText: string): string {
   return text.replace(/[\t ]+/g, ' ').trim();
 }
 
+// ============================================================================
+// UNIFIED MULTILINGUAL FIELD-LABEL BOUNDARY DEFINITIONS (EN + MR + HI)
+// ============================================================================
+
+const LABEL_WHATSAPP =
+  '(?:whatsapp(?:\\s+(?:number|no\\.?|#))?|wa(?:\\s+(?:number|no\\.?))?|व्हॉट्सॲप(?:\\s+नंबर)?|व्हाट्सएप(?:\\s+नंबर)?)';
+const LABEL_PHONE =
+  '(?:phone(?:\\s+(?:number|no\\.?))?|mobile(?:\\s+(?:number|no\\.?))?|call|tel(?:ephone)?|contact(?:\\s+(?:number|no\\.?))?|मोबाईल(?:\\s+नंबर)?|फोन(?:\\s+नंबर)?|नंबर)';
+const LABEL_SERVICES =
+  '(?:top\\s+services?|services?|treatments?|offerings?|specialties|specialities|menu|सेवा|उपचार|ट्रीटमेंट)';
+const LABEL_TIMINGS =
+  '(?:working\\s+hours?|open(?:ing)?\\s+hours?|clinic\\s+hours?|office\\s+hours?|business\\s+hours?|timings?|hours?|वेळ|समय|टायमिंग)';
+const LABEL_ADDRESS =
+  '(?:clinic\\s+address|office\\s+address|business\\s+address|address|location|पत्ता|पता|ठिकाण)';
+const LABEL_COLORS =
+  '(?:brand\\s+colou?rs?|preferred\\s+colou?rs?|colou?rs?|theme(?:\\s+colou?r)?|रंग|थीम)';
+const LABEL_STYLE =
+  '(?:design\\s+style|look\\s+and\\s+feel|style|vibe)';
+const LABEL_LOGO =
+  '(?:logo(?:\\s*\\/\\s*photos?)?|photos?|images?|लोगो|फोटो)';
+const LABEL_DOCTOR =
+  '(?:doctor(?:\\s*\\/\\s*(?:owner|founder))?|dr\\.?|owner|founder|proprietor|डॉक्टर|मालक|नाव|नाम)';
+const LABEL_SPECIAL =
+  '(?:special\\s+requests?|extra\\s+features?|notes?|extra|इतर|खास)';
+
+const ALL_FIELD_LABELS_SRC = [
+  LABEL_WHATSAPP,
+  LABEL_PHONE,
+  LABEL_SERVICES,
+  LABEL_TIMINGS,
+  LABEL_ADDRESS,
+  LABEL_COLORS,
+  LABEL_STYLE,
+  LABEL_LOGO,
+  LABEL_DOCTOR,
+  LABEL_SPECIAL,
+].join('|');
+
+// Boundary lookahead: stops cleanly right before any next field label (with :, =, or spaced -) or newline/EOF.
+// Using explicit leading whitespace/separator before the next label guarantees hyphenated words like
+// "Mon-Sat" or "Pimpri-Chinchwad" or "Kalewadi" never falsely trigger a label boundary.
+const NEXT_LABEL_LOOKAHEAD_SRC = `(?=(?:[\\s,.;|]+)(?:${ALL_FIELD_LABELS_SRC})(?:\\s*[:=]|\\s+-\\s+)|\\n|$)`;
+
+/**
+ * Extracts a labeled field value strictly stopping BEFORE the next field label
+ * (even when the entire reply is flattened onto a single line).
+ */
+export function extractLabeledFieldValue(text: string, labelPatternSrc: string): string | null {
+  if (!text) return null;
+  const regex = new RegExp(
+    `(?:^|[\\s,.;|])(?:${labelPatternSrc})(?:\\s*[:=]\\s*|\\s+-\\s+)(.+?)${NEXT_LABEL_LOOKAHEAD_SRC}`,
+    'iu',
+  );
+  const match = text.match(regex);
+  if (!match || !match[1]) return null;
+  return cleanBoundaryTrim(match[1]);
+}
+
+function cleanBoundaryTrim(raw: string, maxLen = 220): string {
+  const collapsed = String(raw || '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[:=\-\s]+/, '')
+    .replace(/[\s;,.]+$/, '')
+    .trim();
+  if (collapsed.length <= maxLen) return collapsed;
+  // Never truncate mid-word: step back to last clause or word boundary
+  const sliced = collapsed.slice(0, maxLen);
+  const lastBreak = Math.max(sliced.lastIndexOf(','), sliced.lastIndexOf(' '));
+  return (lastBreak > Math.floor(maxLen * 0.5) ? sliced.slice(0, lastBreak) : sliced)
+    .replace(/[\s,;:-]+$/, '')
+    .trim();
+}
+
+// ============================================================================
+// INDIAN / MAHARASHTRA GEOGRAPHIC & ENTITY COMMON-SENSE GUARD
+// ============================================================================
+
+const INDIAN_ADDRESS_STRUCTURAL_EN =
+  /\b(?:main\s+road|road|rd\.?|marg|chowk|nagar|wadi|gaon|colony|society|apartments?|apts?\.?|plaza|complex|tower|building|bldg\.?|shop\s*(?:no\.?\s*)?\d*|flat\s*(?:no\.?\s*)?\d*|floor|lane|galli|sector\s*\d*|phase\s*\d*|near|opp\.?|opposite|behind|beside|taluka|tal\.?|dist\.?|district|pin\s*(?:code\s*)?\d{6}|4\d{5})\b/i;
+
+const INDIAN_PLACE_SUFFIX_EN =
+  /[a-z]{3,}(?:wadi|nagar|gaon|chowk|marg)\b/i;
+
+const INDIAN_CITIES_AND_AREAS_EN =
+  /\b(?:pune|pimpri|chinchwad|pimpri[-\s]chinchwad|kalewadi|wakad|hinjewadi|kothrud|baner|aundh|hadapsar|kharadi|viman\s+nagar|koregaon\s+park|kalyani\s+nagar|shivajinagar|swargate|katraj|deccan|nigdi|akurdi|bhosari|pimple\s+saudagar|mumbai|thane|navi\s+mumbai|andheri|bandra|dadar|borivali|powai|nashik|nagpur|kolhapur|satara|sangli|solapur|aurangabad|chhatrapati\s+sambhajinagar|maharashtra|india|bengaluru|bangalore|hyderabad|delhi|noida|gurgaon|gurugram|chennai|kolkata|ahmedabad|surat|jaipur|indore)\b/i;
+
+const INDIAN_PLACE_AND_ADDRESS_DEVANAGARI =
+  /(?:रोड|मार्ग|चौक|नगर|वाडी|गाव|कॉलनी|सोसायटी|दुकान|मजला|जवळ|समोरील|मागे|तालुका|जिल्हा|पिन|पुणे|पिंपरी|चिंचवड|काळेवाडी|वाकड|कोथरूड|बाणेर|हिंजवडी|औंध|हडपसर|खराडी|मुंबई|ठाणे|नवी\s+मुंबई|नाशिक|नागपूर|कोल्हापूर|सातारा|सांगली|सोलापूर|औरंगाबाद|छत्रपती\s+संभाजीनगर|महाराष्ट्र|भारत)/u;
+
+/**
+ * Deterministic Indian / Maharashtra geographic & address common-sense detector.
+ * Returns `true` when `text` looks like a street, road, village, area, landmark,
+ * city, PIN code, or postal address token — so agents NEVER mistake a place for a service.
+ */
+export function isLikelyPlaceOrAddressToken(text: string | null | undefined): boolean {
+  const normalized = normalizeDevanagariDigits(String(text || '')).trim();
+  if (!normalized) return false;
+  return (
+    INDIAN_ADDRESS_STRUCTURAL_EN.test(normalized) ||
+    INDIAN_PLACE_SUFFIX_EN.test(normalized) ||
+    INDIAN_CITIES_AND_AREAS_EN.test(normalized) ||
+    INDIAN_PLACE_AND_ADDRESS_DEVANAGARI.test(normalized)
+  );
+}
+
+const RAW_FIELD_LABEL_INLINE_RE = new RegExp(
+  `(?:^|[\\s,.;|])(?:${ALL_FIELD_LABELS_SRC})\\s*[:=]`,
+  'iu',
+);
+
+const BARE_FIELD_LABEL_RE = new RegExp(
+  `^(?:${ALL_FIELD_LABELS_SRC})$`,
+  'iu',
+);
+
+const CLI_FLAG_TOKEN_RE = /(?:^|\s)--[a-z][a-z0-9-]*(?:=|\s|$)/i;
+
+const PERSON_OR_DOCTOR_PREFIX_RE = /^(?:dr\.?|mr\.?|mrs\.?|ms\.?|prof\.?|डॉ\.?|श्री\.?|सौ\.?)\s+/iu;
+
+const INDIAN_QUALIFICATION_TOKEN_RE =
+  /\b(?:BDS|MDS|MBBS|MD|MS|BAMS|BHMS|BPT|MPT|DNB|DM|MCh|CA|CS|LLB|LLM|Adv\.?|B\.?Tech|M\.?Tech|MBA|PhD)\b/i;
+
+/**
+ * Validates whether a candidate token is a genuine business service/treatment
+ * (NEVER a place/address, field label, CLI flag, URL, phone number, or doctor/person name).
+ */
+export function isValidServiceCandidate(
+  token: string,
+  ownerName?: string | null,
+): boolean {
+  const cleaned = String(token || '').replace(/\s+/g, ' ').trim();
+  if (cleaned.length < 2 || cleaned.length > 70) return false;
+  if (CLI_FLAG_TOKEN_RE.test(cleaned)) return false;
+  if (RAW_FIELD_LABEL_INLINE_RE.test(cleaned) || BARE_FIELD_LABEL_RE.test(cleaned)) {
+    return false;
+  }
+  if (/https?:\/\//i.test(cleaned)) return false;
+  if (/^[+\d\s\-().]{7,}$/.test(normalizeDevanagariDigits(cleaned))) return false;
+  if (isLikelyPlaceOrAddressToken(cleaned)) return false;
+  if (PERSON_OR_DOCTOR_PREFIX_RE.test(cleaned)) return false;
+  if (INDIAN_QUALIFICATION_TOKEN_RE.test(cleaned)) return false;
+  if (ownerName) {
+    const cleanOwner = ownerName.replace(PERSON_OR_DOCTOR_PREFIX_RE, '').trim().toLowerCase();
+    const lowerToken = cleaned.toLowerCase();
+    if (
+      lowerToken === ownerName.trim().toLowerCase() ||
+      (cleanOwner.length >= 3 && (lowerToken === cleanOwner || lowerToken.includes(cleanOwner)))
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Parses a doctor / founder / owner phrase into `{ ownerName, ownerQualification }`.
+ * Examples:
+ *   - "Dr. Amit Kulkarni, BDS MDS" -> { ownerName: "Dr. Amit Kulkarni", ownerQualification: "BDS MDS" }
+ *   - "Dr. Priya Joshi (MBBS, MD, 12 yrs exp)" -> { ownerName: "Dr. Priya Joshi", ownerQualification: "MBBS, MD, 12 yrs exp" }
+ *   - "डॉ. अमित कुलकर्णी, BDS" -> { ownerName: "डॉ. अमित कुलकर्णी", ownerQualification: "BDS" }
+ */
+function parseOwnerAndQualification(raw: string): {
+  ownerName: string | null;
+  ownerQualification: string | null;
+} {
+  const cleaned = cleanBoundaryTrim(raw, 120);
+  if (!cleaned || isLikelyPlaceOrAddressToken(cleaned)) {
+    return { ownerName: null, ownerQualification: null };
+  }
+
+  // Case 1: Parenthesized qualification e.g. "Dr. Amit Kulkarni (BDS, MDS, 10 yrs)"
+  const parenMatch = cleaned.match(/^([^(]{2,65}?)\s*\(([^)]{2,60})\)\s*$/);
+  if (parenMatch) {
+    const namePart = parenMatch[1].replace(/[,-\s]+$/, '').trim();
+    const qualPart = parenMatch[2].replace(/^[,\-\s]+|[,\-\s]+$/g, '').trim();
+    return {
+      ownerName: namePart || null,
+      ownerQualification: qualPart || null,
+    };
+  }
+
+  // Case 2: Comma or pipe separated e.g. "Dr. Amit Kulkarni, BDS MDS, 10 yrs"
+  const commaIdx = cleaned.search(/[,|]/);
+  if (commaIdx > 1) {
+    const namePart = cleaned.slice(0, commaIdx).trim();
+    const restPart = cleaned
+      .slice(commaIdx + 1)
+      .replace(/^[,|\s-]+/, '')
+      .trim();
+    if (
+      restPart &&
+      (INDIAN_QUALIFICATION_TOKEN_RE.test(restPart) ||
+        /\b(?:\d+\+?\s*(?:yrs?|years?)|exp(?:erience)?|specialist|orthodont|implantolog|surgeon|dentist|founder|director)\b/i.test(
+          restPart,
+        ))
+    ) {
+      return {
+        ownerName: namePart || null,
+        ownerQualification: restPart,
+      };
+    }
+    return { ownerName: namePart || cleaned, ownerQualification: null };
+  }
+
+  // Case 3: Space-separated degree tail e.g. "Dr. Amit Kulkarni BDS MDS"
+  const degMatch = cleaned.match(
+    /^(.+?)\s+((?:BDS|MDS|MBBS|MD|MS|BAMS|BHMS|BPT|MPT|DNB|DM|MCh|CA|CS|LLB|LLM|B\.?Tech|M\.?Tech|MBA|PhD)\b.*)$/i,
+  );
+  if (degMatch) {
+    return {
+      ownerName: degMatch[1].replace(/[,-\s]+$/, '').trim() || null,
+      ownerQualification: degMatch[2].trim() || null,
+    };
+  }
+
+  return { ownerName: cleaned, ownerQualification: null };
+}
+
 /**
  * Normalizes Indian & international phone/WhatsApp strings to digits-only E.164 format.
+ * Supports ASCII and Devanagari digits.
  * Examples:
  *   - "9876543210"        -> "919876543210"
  *   - "09876543210"       -> "919876543210"
@@ -62,7 +300,7 @@ function cleanClientText(rawText: string): string {
  * Returns null if no valid 10–15 digit phone number is found.
  */
 export function normalizeWhatsAppNumber(raw: string | null | undefined): string | null {
-  const input = String(raw || '').trim();
+  const input = normalizeDevanagariDigits(String(raw || '')).trim();
   if (!input) return null;
 
   // Match candidate phone tokens with optional leading '+' and separators
@@ -104,6 +342,8 @@ export function createEmptyClientBrief(defaults?: {
   return {
     business_name: String(defaults?.businessName || '').trim(),
     contact_name: String(defaults?.contactName || '').trim(),
+    owner_name: null,
+    owner_qualification: null,
     whatsapp_number: null,
     phone_number: null,
     services: [],
@@ -135,10 +375,12 @@ function dedupeStrings(items: string[]): string[] {
 }
 
 function toTitlePhrase(raw: string): string {
-  return raw
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\b\w/g, (m) => m.toUpperCase());
+  const normalized = raw.replace(/\s+/g, ' ').trim();
+  // Preserve Devanagari/Unicode scripts and capitalization of currency/price parentheticals
+  if (/[\u0900-\u097F]/.test(normalized)) {
+    return normalized;
+  }
+  return normalized.replace(/(^|[\s/(-])([a-z])/g, (_m, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
 }
 
 const KNOWN_SERVICE_PHRASES: readonly string[] = [
@@ -205,15 +447,26 @@ const COLOR_PHRASES: readonly string[] = [
   'red',
 ];
 
+const MULTILINGUAL_COLOR_MAP: ReadonlyArray<{ label: string; regex: RegExp }> = [
+  { label: 'Blue', regex: /(?:निळा|निळे|नीला|नीले|\bnila\b|\bneela\b)/iu },
+  { label: 'Green', regex: /(?:हिरवा|हिरवे|हरा|हरे|\bhirva\b|\bhara\b)/iu },
+  { label: 'Red', regex: /(?:लाल|\blal\b)/iu },
+  { label: 'Gold', regex: /(?:सोनेरी|सुनहरा|\bsoneri\b)/iu },
+  { label: 'Minimal White', regex: /(?:पांढरा|सफेद|\bpandhra\b|\bsafed\b)/iu },
+  { label: 'Dark Luxury', regex: /(?:काळा|काला|\bkala\b)/iu },
+  { label: 'Purple', regex: /(?:जांभळा|बैंगनी)/iu },
+  { label: 'Orange', regex: /(?:केशरी|नारंगी)/iu },
+];
+
 const SPECIAL_REQUEST_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
-  { label: 'WhatsApp Appointment Booking', regex: /\bwhatsapp\b/i },
+  { label: 'WhatsApp Appointment Booking', regex: /\bwhatsapp\b|व्हॉट्सॲप|व्हाट्सएप/iu },
   { label: 'Pricing & Packages Section', regex: /\b(?:pricing|price\s+list|packages?|rates|fees|tariff)\b/i },
   { label: 'Patient / Client Testimonials', regex: /\b(?:testimonials?|reviews?)\b/i },
   { label: 'Doctor / Team Profile Section', regex: /\b(?:doctor\s+profile|team\s+section|about\s+the\s+doctor|founders?)\b/i },
-  { label: 'Photo / Before-After Gallery', regex: /\b(?:gallery|before\s*(?:and|&|\/)\s*after|photos?)\b/i },
+  { label: 'Photo / Before-After Gallery', regex: /\b(?:gallery|before\s*(?:and|&|\/)\s*after|photos?)\b|फोटो/iu },
   { label: 'Google Maps Directions', regex: /\b(?:google\s+maps?|maps?\s+link|directions)\b/i },
   { label: 'FAQ Section', regex: /\b(?:faq|frequently\s+asked)\b/i },
-  { label: 'Expanded Multi-Section Layout', regex: /\b(?:make\s+it\s+bigger|more\s+detailed|larger|more\s+sections)\b/i },
+  { label: 'Expanded Multi-Section Layout', regex: /\b(?:make\s+it\s+bigger|more\s+detailed|larger|more\s+sections)\b|नवीन\s+सेक्शन/iu },
 ];
 
 /**
@@ -239,7 +492,11 @@ export function extractClientBrief(
     ...(existingBrief || {}),
     business_name: existingBrief?.business_name || defaults?.businessName || base.business_name,
     contact_name: existingBrief?.contact_name || defaults?.contactName || base.contact_name,
-    services: Array.isArray(existingBrief?.services) ? [...existingBrief.services] : [],
+    owner_name: existingBrief?.owner_name ?? null,
+    owner_qualification: existingBrief?.owner_qualification ?? null,
+    services: Array.isArray(existingBrief?.services)
+      ? existingBrief.services.filter((s) => isValidServiceCandidate(s, existingBrief?.owner_name))
+      : [],
     special_requests: Array.isArray(existingBrief?.special_requests)
       ? [...existingBrief.special_requests]
       : [],
@@ -252,11 +509,43 @@ export function extractClientBrief(
   const parsedChanges: string[] = [];
 
   if (text.length > 0) {
-    // 1. WhatsApp number (prefer explicit WhatsApp label, then general phone number)
-    const waLabelMatch = text.match(
-      /(?:whatsapp(?:\s+number|\s+no\.?|\s+#)?|wa(?:\s+number)?)\s*[:=\-]?\s*([+\d\s\-()]{10,22})/i,
-    );
-    const waFromLabel = waLabelMatch ? normalizeWhatsAppNumber(waLabelMatch[1]) : null;
+    // 1. Doctor / Owner / Founder Name & Qualification (extract first so person names never bleed into services[])
+    const labeledDoctorRaw = extractLabeledFieldValue(text, LABEL_DOCTOR);
+    let parsedOwner = labeledDoctorRaw ? parseOwnerAndQualification(labeledDoctorRaw) : null;
+
+    if (!parsedOwner?.ownerName) {
+      // Fallback: inline "Dr. <First> <Last>" or "डॉ. <First> <Last>" with optional degree tail
+      const inlineDoctorMatch = text.match(
+        /(?:^|[\s,.;|(])((?:Dr\.?|डॉ\.?)\s+[A-Z\u0900-\u097F][A-Za-z\u0900-\u097F.'-]+(?:\s+[A-Z\u0900-\u097F][A-Za-z\u0900-\u097F.'-]+){0,2}(?:\s*(?:,|\()\s*(?:[A-Za-z0-9.+/\s-]{2,45})\)?)?)/u,
+      );
+      if (inlineDoctorMatch && inlineDoctorMatch[1]) {
+        const candidateStr = cleanBoundaryTrim(inlineDoctorMatch[1], 90);
+        // Guard against street names like "Dr. Babasaheb Ambedkar Road"
+        const afterIdx = (inlineDoctorMatch.index ?? 0) + inlineDoctorMatch[0].length;
+        const immediateContext = text.slice(inlineDoctorMatch.index ?? 0, afterIdx + 24);
+        if (!isLikelyPlaceOrAddressToken(immediateContext)) {
+          parsedOwner = parseOwnerAndQualification(candidateStr);
+        }
+      }
+    }
+
+    if (parsedOwner?.ownerName && parsedOwner.ownerName !== merged.owner_name) {
+      merged.owner_name = parsedOwner.ownerName;
+      extractedFields.push('owner_name');
+      parsedChanges.push(`Identified doctor/owner: ${parsedOwner.ownerName}`);
+    }
+    if (
+      parsedOwner?.ownerQualification &&
+      parsedOwner.ownerQualification !== merged.owner_qualification
+    ) {
+      merged.owner_qualification = parsedOwner.ownerQualification;
+      extractedFields.push('owner_qualification');
+      parsedChanges.push(`Noted qualification: ${parsedOwner.ownerQualification}`);
+    }
+
+    // 2. WhatsApp number (strict labeled extraction first, then general phone number)
+    const waLabeledRaw = extractLabeledFieldValue(text, LABEL_WHATSAPP);
+    const waFromLabel = waLabeledRaw ? normalizeWhatsAppNumber(waLabeledRaw) : null;
     const waAny = waFromLabel ?? normalizeWhatsAppNumber(text);
     if (waAny && waAny !== merged.whatsapp_number) {
       merged.whatsapp_number = waAny;
@@ -264,12 +553,10 @@ export function extractClientBrief(
       parsedChanges.push(`Updated WhatsApp booking number to +${waAny}`);
     }
 
-    // 2. Phone number (explicit phone/call/tel label or mirror whatsapp)
-    const phoneLabelMatch = text.match(
-      /(?:phone|call|mobile|tel(?:ephone)?|contact(?:\s+no\.?)?)\s*[:=\-]?\s*([+\d\s\-()]{10,22})/i,
-    );
-    const phoneNormalized = phoneLabelMatch
-      ? normalizeWhatsAppNumber(phoneLabelMatch[1])
+    // 3. Phone number (explicit phone/call/mobile/contact label or mirror whatsapp)
+    const phoneLabeledRaw = extractLabeledFieldValue(text, LABEL_PHONE);
+    const phoneNormalized = phoneLabeledRaw
+      ? normalizeWhatsAppNumber(phoneLabeledRaw)
       : merged.phone_number || merged.whatsapp_number;
     if (phoneNormalized && phoneNormalized !== merged.phone_number) {
       merged.phone_number = phoneNormalized;
@@ -278,7 +565,7 @@ export function extractClientBrief(
       }
     }
 
-    // 3. Google Maps URL
+    // 4. Google Maps URL
     const mapsMatch = text.match(
       /https?:\/\/(?:www\.)?(?:maps\.google\.com|google\.com\/maps|goo\.gl\/maps|maps\.app\.goo\.gl)[^\s<>)"']*/i,
     );
@@ -288,16 +575,14 @@ export function extractClientBrief(
       parsedChanges.push('Added Google Maps location link');
     }
 
-    // 4. Services (labeled lines + "add <X> service" + known niche services)
+    // 5. Services (strict boundary-stopped labeled value + "add <X> service" + known niche services)
     const newlyFoundServices: string[] = [];
-    const serviceLabelMatch = text.match(
-      /(?:^|\n|\s)(?:services?|treatments?|offerings?|specialties|specialities|menu)\s*[:=\-]\s*([^\n.;]{3,220})/i,
-    );
-    if (serviceLabelMatch) {
-      const parts = serviceLabelMatch[1]
-        .split(/[,/|&•]+|\band\b/i)
+    const labeledServicesRaw = extractLabeledFieldValue(text, LABEL_SERVICES);
+    if (labeledServicesRaw) {
+      const parts = labeledServicesRaw
+        .split(/[,/|•;]+|\band\b/i)
         .map((s) => s.replace(/^\d+[.)]\s*/, '').trim())
-        .filter((s) => s.length >= 2 && s.length <= 55 && !/^(?:timings?|hours?|address|color|colors|whatsapp|phone|logo|photos?)$/i.test(s));
+        .filter((s) => isValidServiceCandidate(s, merged.owner_name));
       for (const p of parts) {
         newlyFoundServices.push(toTitlePhrase(p));
       }
@@ -309,22 +594,36 @@ export function extractClientBrief(
     let addMatch: RegExpExecArray | null;
     while ((addMatch = addServiceRegex.exec(text)) !== null) {
       const item = toTitlePhrase(addMatch[1]);
-      if (item.length >= 3 && !/^(?:more|new|extra|some)$/i.test(item)) {
+      if (
+        item.length >= 3 &&
+        !/^(?:more|new|extra|some)$/i.test(item) &&
+        isValidServiceCandidate(item, merged.owner_name)
+      ) {
         newlyFoundServices.push(item);
       }
     }
 
+    // Only append known service phrases if not already represented with pricing (e.g. "Root Canal (₹3500)")
     const lower = text.toLowerCase();
+    const alreadyAddedLower = newlyFoundServices.map((s) => s.toLowerCase());
     for (const phrase of KNOWN_SERVICE_PHRASES) {
       if (lower.includes(phrase)) {
-        newlyFoundServices.push(toTitlePhrase(phrase));
+        const covered = alreadyAddedLower.some((existing) => existing.includes(phrase));
+        if (!covered) {
+          newlyFoundServices.push(toTitlePhrase(phrase));
+        }
       }
     }
 
-    if (newlyFoundServices.length > 0) {
+    const cleanServices = newlyFoundServices.filter((s) =>
+      isValidServiceCandidate(s, merged.owner_name),
+    );
+    if (cleanServices.length > 0) {
       const prevLen = merged.services.length;
       const beforeSet = new Set(merged.services.map((s) => s.toLowerCase()));
-      merged.services = dedupeStrings([...merged.services, ...newlyFoundServices]);
+      merged.services = dedupeStrings([...merged.services, ...cleanServices]).filter((s) =>
+        isValidServiceCandidate(s, merged.owner_name),
+      );
       const addedNow = merged.services.filter((s) => !beforeSet.has(s.toLowerCase()));
       if (merged.services.length > prevLen) {
         extractedFields.push('services');
@@ -332,47 +631,55 @@ export function extractClientBrief(
       }
     }
 
-    // 5. Business timings
-    const timingLabelMatch = text.match(
-      /(?:timings?|hours?|working\s+hours?|open(?:ing)?\s+hours?|clinic\s+hours?)\s*[:=\-]\s*([^\n;]{4,100})/i,
-    );
+    // 6. Business timings (strict boundary lookahead — NEVER swallows Address: or Colors:)
+    const labeledTiming = extractLabeledFieldValue(text, LABEL_TIMINGS);
     const timingInlineMatch = text.match(
       /\b(?:(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\s*(?:-|to|–)\s*(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\s*,?\s*)?\d{1,2}(?::\d{2})?\s*(?:am|pm)\s*(?:-|to|–)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/i,
     );
-    const detectedTiming = (timingLabelMatch?.[1] || timingInlineMatch?.[0] || '')
-      .replace(/[.,]+$/, '')
-      .trim();
-    if (detectedTiming && detectedTiming !== merged.business_timings) {
+    const detectedTiming = cleanBoundaryTrim(labeledTiming || timingInlineMatch?.[0] || '', 120);
+    if (
+      detectedTiming &&
+      detectedTiming.length >= 4 &&
+      !RAW_FIELD_LABEL_INLINE_RE.test(detectedTiming) &&
+      detectedTiming !== merged.business_timings
+    ) {
       merged.business_timings = detectedTiming;
       extractedFields.push('business_timings');
       parsedChanges.push(`Updated business hours to ${detectedTiming}`);
     }
 
-    // 6. Address
-    const addressLabelMatch = text.match(
-      /(?:address|location|clinic\s+address|office\s+address)\s*[:=\-]\s*([^\n]{6,180})/i,
-    );
-    if (addressLabelMatch) {
-      const addr = addressLabelMatch[1]
-        .replace(/https?:\/\/\S+/gi, '')
-        .replace(/\s+/g, ' ')
-        .replace(/[.,;\s]+$/, '')
-        .trim();
-      if (addr.length >= 5 && addr !== merged.address) {
+    // 7. Address (strict boundary lookahead — NEVER swallows Colors: or Logo/Photos:)
+    const labeledAddress = extractLabeledFieldValue(text, LABEL_ADDRESS);
+    if (labeledAddress) {
+      const addr = cleanBoundaryTrim(
+        labeledAddress.replace(/https?:\/\/\S+/gi, ''),
+        180,
+      );
+      if (addr.length >= 5 && !RAW_FIELD_LABEL_INLINE_RE.test(addr) && addr !== merged.address) {
         merged.address = addr;
         extractedFields.push('address');
         parsedChanges.push(`Updated business address to ${addr}`);
       }
     }
 
-    // 7. Brand colors (hex or labeled or known color phrase)
+    // 8. Brand colors (hex, explicit labeled Colors/Theme, known color phrases, or Marathi/Hindi color words)
     const hexMatch = text.match(/#[0-9a-fA-F]{6}\b/);
-    const colorLabelMatch = text.match(
-      /(?:brand\s+colors?|colors?|colour|theme(?:\s+color)?)\s*[:=\-]?\s*(?:to\s+)?([a-zA-Z\s&,+/#-]{3,50})/i,
-    );
+    const labeledColorRaw = extractLabeledFieldValue(text, LABEL_COLORS);
     let detectedColor: string | null = null;
+
     if (hexMatch) {
       detectedColor = hexMatch[0];
+    } else if (labeledColorRaw) {
+      const candidate = labeledColorRaw
+        .split(/\b(?:and\s+add|with\s+whatsapp|please|for\s+my)\b|\n|\./i)[0]
+        .trim();
+      if (
+        candidate.length >= 3 &&
+        candidate.length <= 50 &&
+        !RAW_FIELD_LABEL_INLINE_RE.test(candidate)
+      ) {
+        detectedColor = /[A-Z]/.test(candidate) ? candidate : toTitlePhrase(candidate);
+      }
     } else {
       for (const phrase of COLOR_PHRASES) {
         const re = new RegExp(`\\b${phrase.replace(/\s+/g, '\\s+')}\\b`, 'i');
@@ -381,12 +688,12 @@ export function extractClientBrief(
           break;
         }
       }
-      if (!detectedColor && colorLabelMatch) {
-        const candidate = colorLabelMatch[1]
-          .split(/\b(?:and\s+add|with\s+whatsapp|please|for\s+my)\b|\n|\./i)[0]
-          .trim();
-        if (candidate.length >= 3 && candidate.length <= 40) {
-          detectedColor = toTitlePhrase(candidate);
+      if (!detectedColor) {
+        for (const mlColor of MULTILINGUAL_COLOR_MAP) {
+          if (mlColor.regex.test(text)) {
+            detectedColor = mlColor.label;
+            break;
+          }
         }
       }
     }
@@ -396,39 +703,43 @@ export function extractClientBrief(
       parsedChanges.push(`Updated brand color theme to ${detectedColor}`);
     }
 
-    // 8. Style preference
-    const styleLabelMatch = text.match(
-      /(?:style|vibe|design\s+style|look\s+and\s+feel)\s*[:=\-]\s*([^\n.;]{3,80})/i,
-    );
+    // 9. Style preference (strict boundary lookahead)
+    const labeledStyle = extractLabeledFieldValue(text, LABEL_STYLE);
     const styleKeywordMatch = text.match(
       /\b(modern\s+minimal|dark\s+luxury|clean\s+medical|warm\s+friendly|premium\s+minimal|bold\s+modern|minimalist|luxury|modern|classic|clean)\b/i,
     );
-    const detectedStyle = (styleLabelMatch?.[1] || styleKeywordMatch?.[1] || '').trim();
-    if (detectedStyle && detectedStyle !== merged.style_preference) {
+    const detectedStyle = cleanBoundaryTrim(labeledStyle || styleKeywordMatch?.[1] || '', 80);
+    if (
+      detectedStyle &&
+      !RAW_FIELD_LABEL_INLINE_RE.test(detectedStyle) &&
+      detectedStyle !== merged.style_preference
+    ) {
       merged.style_preference = toTitlePhrase(detectedStyle);
       extractedFields.push('style_preference');
       parsedChanges.push(`Updated visual style preference to ${merged.style_preference}`);
     }
 
-    // 9. Logo / photos note
-    const logoLabelMatch = text.match(
-      /(?:logo|photos?|images?)\s*[:=\-]\s*([^\n]{3,140})/i,
-    );
-    if (logoLabelMatch) {
-      const note = logoLabelMatch[1].trim();
-      if (note && note !== merged.logo_or_photos_note) {
+    // 10. Logo / photos note (strict boundary lookahead)
+    const labeledLogo = extractLabeledFieldValue(text, LABEL_LOGO);
+    if (labeledLogo) {
+      const note = cleanBoundaryTrim(labeledLogo, 140);
+      if (note && !RAW_FIELD_LABEL_INLINE_RE.test(note) && note !== merged.logo_or_photos_note) {
         merged.logo_or_photos_note = note;
         extractedFields.push('logo_or_photos_note');
         parsedChanges.push(`Noted logo/photos guidance: ${note}`);
       }
     }
 
-    // 10. Special requests
+    // 11. Special requests
     const newRequests: string[] = [];
     for (const pat of SPECIAL_REQUEST_PATTERNS) {
       if (pat.regex.test(text)) {
         newRequests.push(pat.label);
       }
+    }
+    const labeledSpecial = extractLabeledFieldValue(text, LABEL_SPECIAL);
+    if (labeledSpecial && !RAW_FIELD_LABEL_INLINE_RE.test(labeledSpecial)) {
+      newRequests.push(labeledSpecial);
     }
     if (newRequests.length > 0) {
       const beforeReq = new Set(merged.special_requests.map((r) => r.toLowerCase()));
@@ -440,6 +751,9 @@ export function extractClientBrief(
       }
     }
   }
+
+  // Final defensive pass: ensure merged.services NEVER retains any place, label, CLI flag, or owner name
+  merged.services = merged.services.filter((s) => isValidServiceCandidate(s, merged.owner_name));
 
   // Recompute missing fields & completeness
   const missing: string[] = [];
@@ -468,12 +782,19 @@ export function formatClientBriefSummary(brief: ClientBrief, dealId?: string): s
   const lines = [
     dealId ? `Client Brief (${dealId})` : 'Client Brief',
     `Business: ${brief.business_name || 'N/A'} | Contact: ${brief.contact_name || 'N/A'}`,
+  ];
+  if (brief.owner_name) {
+    lines.push(
+      `Doctor / Founder: ${brief.owner_name}${brief.owner_qualification ? ` (${brief.owner_qualification})` : ''}`,
+    );
+  }
+  lines.push(
     `WhatsApp: ${brief.whatsapp_number ? `+${brief.whatsapp_number}` : 'MISSING'}`,
     `Services: ${brief.services.length > 0 ? brief.services.join(', ') : 'MISSING'}`,
     `Timings: ${brief.business_timings || 'Not provided yet'}`,
     `Address: ${brief.address || 'Not provided yet'}${brief.google_maps_url ? ` (${brief.google_maps_url})` : ''}`,
     `Brand Colors / Style: ${brief.brand_colors || 'Default'} / ${brief.style_preference || 'Clean Modern'}`,
-  ];
+  );
   if (brief.logo_or_photos_note) {
     lines.push(`Logo/Photos: ${brief.logo_or_photos_note}`);
   }
@@ -490,7 +811,7 @@ export function formatClientBriefSummary(brief: ClientBrief, dealId?: string): s
 
 /**
  * Priya's warm, client-facing HTML + plain-text Client Onboarding Questionnaire email.
- * Collects the 6 essential inputs before Rohan builds the website.
+ * Collects the essential inputs before Devansh & Rohan build the website.
  */
 export function buildOnboardingQuestionnaireEmail(input: {
   firstName: string;
@@ -518,7 +839,8 @@ export function buildOnboardingQuestionnaireEmail(input: {
     '3. Working Hours & Address: What are your opening days/timings and address (or Google Maps link)?',
     '4. Preferred Colors & Style: Any brand colors or visual feel you love (e.g., medical teal, navy blue, warm gold, clean minimal)?',
     '5. Logo or Photos: Would you like to attach your logo or clinic/office photos for the page?',
-    '6. Extra Features: Any specific sections you would like included (e.g., pricing list, doctor/team profile, FAQs, or testimonials)?',
+    '6. Doctor / Founder Name & Experience (Optional): Would you like us to feature the doctor or founder name, degrees, and experience (e.g., Dr. Name, BDS/MDS, 10 yrs)?',
+    '7. Extra Features: Any specific sections you would like included (e.g., pricing list, doctor/team profile, FAQs, or testimonials)?',
   ];
 
   const textBody = [
@@ -568,6 +890,8 @@ export function buildOnboardingQuestionnaireEmail(input: {
 
   return { subject, textBody, htmlBody };
 }
+
+export const buildPriyaOnboardingEmail = buildOnboardingQuestionnaireEmail;
 
 /**
  * Priya's empathetic 3-question Revision Feedback email when a client shares vague

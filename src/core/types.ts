@@ -1132,6 +1132,8 @@ export type OnboardingStatus =
 export interface ClientBrief {
   business_name: string;
   contact_name: string;
+  owner_name?: string | null;
+  owner_qualification?: string | null;
   whatsapp_number: string | null;
   phone_number: string | null;
   services: string[];

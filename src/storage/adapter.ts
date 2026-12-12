@@ -805,6 +805,7 @@ export function createDefaultSampleProjects(timestamp = nowIso()): SampleProject
 export interface StorageAdapter {
   init(): Promise<PersistedCorpState>;
   getState(): PersistedCorpState;
+  reloadFromDisk?(): PersistedCorpState;
   saveState(next: PersistedCorpState): Promise<void>;
   saveCompany(company: CompanyState): Promise<void>;
   upsertAgent(agent: Agent): Promise<void>;

@@ -161,7 +161,7 @@ Usage:
   node cli.mjs agency lead "<company>" "<contact>" [--consent]
   node cli.mjs agency invoice <lead_id> <amount_inr> "<description>"
   node cli.mjs pipeline list
-  node cli.mjs pipeline discover "<niche>" [--company "<name>"] [--contact "<name>"] [--email "<email>"] [--amount <inr>]
+  node cli.mjs pipeline discover "<niche>" [--company|--name "<name>"] [--contact|--doctor|--owner "<name>"] [--email "<email>"] [--amount <inr>]
   node cli.mjs pipeline reply <deal_id> "<text>"
   node cli.mjs pipeline sync-replies
   node cli.mjs pipeline followups-due
@@ -1243,22 +1243,63 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         let contactEmail;
         let amountInr;
         const nicheTokens = [];
+        const usageHint =
+          'Usage: node cli.mjs pipeline discover "<niche>" [--company|--name "<name>"] [--contact|--doctor|--owner "<name>"] [--email "<email>"] [--amount <inr>]';
+        const readOptionValue = (flagToken, nextVal) => {
+          const eqIdx = flagToken.indexOf('=');
+          if (eqIdx >= 0) {
+            const inlineVal = flagToken.slice(eqIdx + 1).trim();
+            if (!inlineVal) {
+              throw new Error(`Missing value for "${flagToken.slice(0, eqIdx)}". ${usageHint}`);
+            }
+            return { val: inlineVal, consumedNext: false };
+          }
+          if (!nextVal || nextVal.startsWith('--')) {
+            throw new Error(`Missing value for "${flagToken}". ${usageHint}`);
+          }
+          return { val: nextVal.trim(), consumedNext: true };
+        };
+
         for (let i = 0; i < rest.length; i += 1) {
-          if (rest[i] === '--company' && rest[i + 1]) {
-            clientName = rest[++i];
-          } else if (rest[i] === '--contact' && rest[i + 1]) {
-            contactName = rest[++i];
-          } else if (rest[i] === '--email' && rest[i + 1]) {
-            contactEmail = rest[++i];
-          } else if (rest[i] === '--amount' && rest[i + 1]) {
-            amountInr = Number(rest[++i]);
+          const token = rest[i];
+          if (token.startsWith('--')) {
+            const flagKey = token.includes('=') ? token.slice(0, token.indexOf('=')) : token;
+            if (flagKey === '--company' || flagKey === '--name') {
+              const { val, consumedNext } = readOptionValue(token, rest[i + 1]);
+              clientName = val;
+              if (consumedNext) i += 1;
+            } else if (
+              flagKey === '--contact' ||
+              flagKey === '--doctor' ||
+              flagKey === '--owner'
+            ) {
+              const { val, consumedNext } = readOptionValue(token, rest[i + 1]);
+              contactName = val;
+              if (consumedNext) i += 1;
+            } else if (flagKey === '--email') {
+              const { val, consumedNext } = readOptionValue(token, rest[i + 1]);
+              contactEmail = val;
+              if (consumedNext) i += 1;
+            } else if (flagKey === '--amount') {
+              const { val, consumedNext } = readOptionValue(token, rest[i + 1]);
+              const parsedAmount = Number(val);
+              if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+                throw new Error(`Invalid value for "--amount": "${val}". ${usageHint}`);
+              }
+              amountInr = parsedAmount;
+              if (consumedNext) i += 1;
+            } else {
+              throw new Error(
+                `Unknown option "${flagKey}" for "pipeline discover". Allowed flags: --company, --name, --contact, --doctor, --owner, --email, --amount. ${usageHint}`,
+              );
+            }
           } else {
-            nicheTokens.push(rest[i]);
+            nicheTokens.push(token);
           }
         }
         const niche = nicheTokens.join(' ').trim();
         if (!niche) {
-          throw new Error('Usage: node cli.mjs pipeline discover "<niche>"');
+          throw new Error(usageHint);
         }
         const res = await discoverAgencyLead(
           orchestrator,

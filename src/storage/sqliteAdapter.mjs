@@ -1358,6 +1358,19 @@ export class SqliteStorageAdapter {
     return this._cache;
   }
 
+  /**
+   * Re-reads all tables from SQLite on disk into `_cache` so long-running processes
+   * (e.g., `run-agency`, Telegram polling) immediately see deals/changes written by
+   * another CLI invocation sharing the same SQLite database.
+   */
+  reloadFromDisk() {
+    if (!this.db) {
+      return this.getState();
+    }
+    this._cache = this._loadAllFromDb();
+    return this._cache;
+  }
+
   async saveState(next) {
     this._cache = next;
     await this.saveCompany(next.company);

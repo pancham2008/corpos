@@ -107,6 +107,11 @@ const HARD_OPT_OUT_SIGNALS: Array<{ label: string; regex: RegExp }> = [
   { label: 'stop_opt_out', regex: /\b(?:stop|unsubscribe|remove\s+me|opt[\s-]*out|take\s+me\s+off|never\s+email)\b/i },
   { label: 'not_interested_forever', regex: /\bnot\s+interested(?:\s+forever|\s+at\s+all|\s+permanently)?\b/i },
   { label: 'leave_me_alone', regex: /\bleave\s+me\s+alone\b/i },
+  {
+    label: 'marathi_hindi_opt_out',
+    regex:
+      /(?:^|[\s,.;:!?'"-])(?:नको|बंद\s+करा|मेसेज\s+करू\s+नका|ईमेल\s+पाठवू\s+नका)(?=$|[\s,.;:!?'"-])|\b(?:nako|band\s+kara|mat\s+bhejo|band\s+karo)\b/iu,
+  },
 ];
 
 const INTERESTED_SIGNALS: Array<{ label: string; regex: RegExp }> = [
@@ -115,6 +120,11 @@ const INTERESTED_SIGNALS: Array<{ label: string; regex: RegExp }> = [
   { label: 'sure_affirmative', regex: /(?<!\bnot\s)(?<!\bnever\s)(?:^|[\s,!])sure(?:[,.!]|$|\s+(?:let'?s|please|send|go))/i },
   { label: 'interested', regex: /\b(?:i'?m\s+interested|we'?re\s+interested|(?<!not\s)interested|sounds\s+good|looks\s+good)\b/i },
   { label: 'go_ahead', regex: /\b(?:go\s+ahead|proceed|build\s+it|please\s+build|ready\s+to\s+start|count\s+me\s+in|send\s+(?:the\s+)?proposal)\b/i },
+  {
+    label: 'marathi_hindi_interested',
+    regex:
+      /(?:हो\s+चालेल|बनवून\s+द्या|इंटरेस्टेड)|\b(?:ho\s+chalel|banvun\s+dya|haan\s+chahiye|bana\s+do)\b/iu,
+  },
 ];
 
 const SOFT_OBJECTION_SIGNALS: Array<{ label: string; regex: RegExp }> = [
@@ -128,13 +138,21 @@ const SOFT_OBJECTION_SIGNALS: Array<{ label: string; regex: RegExp }> = [
 const REVISION_VAGUE_SIGNALS: Array<{ label: string; regex: RegExp }> = [
   { label: 'didnt_like', regex: /\b(?:didn'?t\s+like|don'?t\s+like|did\s+not\s+like|do\s+not\s+like)\b/i },
   { label: 'not_good', regex: /\b(?:not\s+good|doesn'?t\s+look\s+good|looks?\s+bad|looks?\s+plain|bekar)\b/i },
-  { label: 'nahi_avadla', regex: /\b(?:nahi\s+avadla|avadla\s+nahi|avdle\s+nahi|avdla\s+nahi)\b/i },
+  { label: 'nahi_avadla', regex: /\b(?:nahi\s+avadla|avadla\s+nahi|avdle\s+nahi|avdla\s+nahi|pasand\s+nahi)\b/i },
+  {
+    label: 'marathi_hindi_vague_dislike',
+    regex: /(?:आवडलं\s+नाही|आवडले\s+नाही|चांगलं\s+नाही|बेकार|पसंद\s+नहीं|अच्छा\s+नहीं)/u,
+  },
   { label: 'too_small', regex: /\b(?:too\s+small|too\s+basic|too\s+short)\b/i },
   { label: 'not_happy', regex: /\b(?:not\s+happy|not\s+satisfied|unsatisfied|disappointed|not\s+what\s+i\s+(?:wanted|expected))\b/i },
 ];
 
 const REVISION_SPECIFIC_SIGNALS: Array<{ label: string; regex: RegExp }> = [
-  { label: 'explicit_edit_verb', regex: /\b(?:change|update|modify|replace|remove|rename|badla|change\s+kara)\b/i },
+  { label: 'explicit_edit_verb', regex: /\b(?:change|update|modify|replace|remove|rename|badla|change\s+kara|rang\s+badla|badal\s+kara|change\s+karo|add\s+karo)\b/i },
+  {
+    label: 'marathi_hindi_specific_edit',
+    regex: /(?:रंग\s+(?:बदला|[^\s,.;!?]+\s+करा)|फोटो\s+टाका|बदल\s+करा|नवीन\s+सेक्शन)/u,
+  },
   { label: 'add_section_or_service', regex: /\badd\s+(?:a\s+|an\s+|more\s+)?(?:section|sections|service|services|root\s+canal|implant|whitening|pricing|testimonials?|faq|doctor|team|gallery|map|whatsapp|booking|photos?|logo)\b/i },
   { label: 'layout_expansion', regex: /\b(?:make\s+it\s+(?:bigger|larger|cleaner|modern|brighter|darker|more\s+detailed)|more\s+sections?)\b/i },
   { label: 'color_theme_request', regex: /\b(?:color|colour|theme)\b.{0,24}\b(?:navy|blue|teal|green|emerald|purple|violet|gold|amber|red|crimson|orange|black|white|minimal|dark|light)\b|\b(?:navy\s+blue|emerald\s+green|royal\s+blue|dark\s+theme|warm\s+gold)\b/i },
@@ -156,7 +174,11 @@ const OBJECTION_ALREADY_HAVE_SIGNALS: Array<{ label: string; regex: RegExp }> = 
 
 const OBJECTION_PRICE_SIGNALS: Array<{ label: string; regex: RegExp }> = [
   { label: 'too_expensive', regex: /\b(?:too\s+expensive|expensive|costly|price\s+is\s+high|cheaper)\b/i },
-  { label: 'budget_concern', regex: /\b(?:budget|discount|kam\s+karo|mahag)\b/i },
+  { label: 'budget_concern', regex: /\b(?:budget|discount|kam\s+karo|kami\s+kara|mahag(?:\s+aahe)?|mehenga)\b/i },
+  {
+    label: 'marathi_hindi_price_objection',
+    regex: /(?:महाग\s+आहे|कमी\s+करा|बजेट\s+कमी|महंगा\s+है|कम\s+करो)/u,
+  },
 ];
 
 const OBJECTION_TRUST_SIGNALS: Array<{ label: string; regex: RegExp }> = [
@@ -164,7 +186,11 @@ const OBJECTION_TRUST_SIGNALS: Array<{ label: string; regex: RegExp }> = [
 ];
 
 const OBJECTION_TIMING_SIGNALS: Array<{ label: string; regex: RegExp }> = [
-  { label: 'busy_or_later', regex: /\b(?:busy|next\s+month|later|not\s+right\s+now|after|few\s+weeks)\b/i },
+  { label: 'busy_or_later', regex: /\b(?:busy|next\s+month|later|not\s+right\s+now|after|few\s+weeks|nantar\s+baghu|baad\s+mein)\b/i },
+  {
+    label: 'marathi_hindi_timing_objection',
+    regex: /(?:नंतर\s+बघू|पुढच्या\s+महिन्यात|बाद\s+में|अगले\s+महीने)/u,
+  },
 ];
 
 const GENERIC_EMAIL_DOMAINS = new Set([
@@ -1255,7 +1281,7 @@ export function classifyClientReply(
       (s) => s.label,
     );
     if (timingHits.length > 0) {
-      const snoozeDays = /\bnext\s+month\b/i.test(text) ? 30 : 14;
+      const snoozeDays = /\bnext\s+month\b|पुढच्या\s+महिन्यात|अगले\s+महीने/iu.test(text) ? 30 : 14;
       return {
         intent: 'OBJECTION_TIMING',
         matchedSignals: timingHits,
@@ -1263,6 +1289,21 @@ export function classifyClientReply(
         extractedRequirements: null,
         recommendedAction: `Ananya sets snooze_until (+${snoozeDays} days), logs DEAL_SNOOZED, and drafts a polite 2-line check-back reply.`,
         objectionCategory: 'NOT_PRIORITY',
+      };
+    }
+
+    if (!context?.dealStatus && specificSignals.length > 0) {
+      return {
+        intent: 'REVISION_SPECIFIC',
+        matchedSignals: [
+          ...specificSignals,
+          ...extractedPreview.extractedFields.map((f) => `brief:${f}`),
+        ],
+        delayDays: null,
+        extractedRequirements: text,
+        recommendedAction:
+          'Update client_brief, increment revision_count, and request Owner 1-Click revision rebuild.',
+        objectionCategory: null,
       };
     }
   }

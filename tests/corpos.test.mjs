@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.6.0 Automated Security & Architecture Test Suite (102 Tests)
+ * CorpOS v4.6.0 Automated Security & Architecture Test Suite (107 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -88,8 +88,10 @@ import {
 } from '../src/integrations/telegramBot.ts';
 import {
   buildOnboardingQuestionnaireEmail,
+  buildPriyaOnboardingEmail,
   buildRevisionFeedbackEmail,
   extractClientBrief,
+  isLikelyPlaceOrAddressToken,
   normalizeWhatsAppNumber,
 } from '../src/agency/clientOnboarding.ts';
 import {
@@ -10084,6 +10086,409 @@ test('102. Unified zero-bash `node cli.mjs run-agency --once` executes 1 complet
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// CorpOS v4.6.0 Upgrade Part 1 — Indian Multilingual Parser, Live SQLite Reload,
+// CLI Flag Safety & Zoya Client-Eye Content QA (Tests 103-107)
+// ============================================================================
+
+test('103. Indian / Maharashtra Common-Sense Parser: Zero Field Bleed on Flattened Replies, Place Guard & Doctor Extraction', async () => {
+  const flattenedReply =
+    'WhatsApp: +91 9876543210 Services: Root Canal (₹3500), Teeth Whitening (₹4000), Braces Timings: Mon-Sat 10:00 AM to 8:00 PM Address: Shop 12, Kalewadi Main Road, Pimpri-Chinchwad, Pune Colors: Clean White and Teal Logo/Photos: Clean icons Doctor: Dr. Amit Kulkarni, BDS MDS';
+
+  const parsed = extractClientBrief(flattenedReply, null, {
+    businessName: 'Sparkle Dental Care',
+    contactName: 'Dr. Amit Kulkarni',
+  });
+
+  assert.equal(parsed.brief.whatsapp_number, '919876543210');
+  assert.equal(parsed.brief.business_timings, 'Mon-Sat 10:00 AM to 8:00 PM');
+  assert.equal(
+    parsed.brief.address,
+    'Shop 12, Kalewadi Main Road, Pimpri-Chinchwad, Pune',
+  );
+  assert.equal(parsed.brief.brand_colors, 'Clean White and Teal');
+  assert.equal(parsed.brief.logo_or_photos_note, 'Clean icons');
+  assert.equal(parsed.brief.owner_name, 'Dr. Amit Kulkarni');
+  assert.equal(parsed.brief.owner_qualification, 'BDS MDS');
+  assert.equal(parsed.brief.brief_complete, true);
+
+  // Zero place tokens, field labels, or doctor names in services[]
+  assert.ok(parsed.brief.services.some((s) => /Root Canal/i.test(s)));
+  assert.ok(parsed.brief.services.some((s) => /Teeth Whitening/i.test(s)));
+  assert.ok(parsed.brief.services.some((s) => /Braces/i.test(s)));
+  for (const svc of parsed.brief.services) {
+    assert.equal(isLikelyPlaceOrAddressToken(svc), false, `Place token leaked into services: ${svc}`);
+    assert.doesNotMatch(svc, /Kalewadi|Pimpri|Chinchwad|Pune|Shop\s*12|Main\s+Road|Address:|Colors:|Amit\s+Kulkarni|BDS|MDS/i);
+  }
+
+  // Multi-line variant produces identical clean fields
+  const multiLineReply = [
+    'WhatsApp: 9876543210',
+    'Services: Root Canal (₹3500), Teeth Whitening (₹4000), Braces, Kalewadi Main Road, Pune',
+    'Timings: Mon-Sat 10:00 AM to 8:00 PM',
+    'Address: Shop 12, Kalewadi Main Road, Pimpri-Chinchwad, Pune',
+    'Colors: Clean White and Teal',
+    'Logo/Photos: Clean icons',
+    'Doctor: Dr. Amit Kulkarni, BDS MDS',
+  ].join('\n');
+  const parsedMulti = extractClientBrief(multiLineReply);
+  assert.equal(parsedMulti.brief.business_timings, 'Mon-Sat 10:00 AM to 8:00 PM');
+  assert.equal(parsedMulti.brief.address, 'Shop 12, Kalewadi Main Road, Pimpri-Chinchwad, Pune');
+  assert.equal(parsedMulti.brief.owner_name, 'Dr. Amit Kulkarni');
+  assert.equal(parsedMulti.brief.owner_qualification, 'BDS MDS');
+  assert.equal(
+    parsedMulti.brief.services.some((s) => /Kalewadi|Pune/i.test(s)),
+    false,
+  );
+
+  // Direct unit checks for Indian / Maharashtra geographic common-sense helper
+  assert.equal(isLikelyPlaceOrAddressToken('Kalewadi Main Road'), true);
+  assert.equal(isLikelyPlaceOrAddressToken('Shop 12, Pimpri-Chinchwad'), true);
+  assert.equal(isLikelyPlaceOrAddressToken('Pune, Maharashtra 411017'), true);
+  assert.equal(isLikelyPlaceOrAddressToken('काळेवाडी रोड, पुणे'), true);
+  assert.equal(isLikelyPlaceOrAddressToken('Root Canal'), false);
+  assert.equal(isLikelyPlaceOrAddressToken('Teeth Whitening'), false);
+  assert.equal(isLikelyPlaceOrAddressToken('Braces'), false);
+
+  // Priya onboarding questionnaire includes Doctor / Founder Name & Experience question
+  const onboardingEmail = buildPriyaOnboardingEmail({
+    firstName: 'Amit',
+    clientName: 'Sparkle Dental Care',
+    niche: 'dental clinic',
+  });
+  assert.match(onboardingEmail.textBody, /Doctor \/ Founder Name & Experience/i);
+  assert.match(onboardingEmail.htmlBody, /Doctor \/ Founder Name &amp; Experience/i);
+});
+
+test('104. Marathi, Hindi & Hinglish Multilingual Extraction and Reply Intent Classification (HARD_OPT_OUT #1 Priority)', async () => {
+  // 1. Marathi onboarding extraction (address, timings, Devanagari phone number)
+  const marathiDetails = 'पत्ता: काळेवाडी रोड, पुणे वेळ: सकाळी १० ते ८ मोबाईल: ९८७६५४३२१० सेवा: Root Canal, काळेवाडी रोड';
+  const parsedMr = extractClientBrief(marathiDetails);
+  assert.equal(parsedMr.brief.address, 'काळेवाडी रोड, पुणे');
+  assert.equal(parsedMr.brief.business_timings, 'सकाळी १० ते ८');
+  assert.equal(parsedMr.brief.whatsapp_number, '919876543210');
+  assert.equal(
+    parsedMr.brief.services.some((s) => s.includes('काळेवाडी')),
+    false,
+    'Marathi road/place name must never enter services[]',
+  );
+
+  // 2. Multilingual intent classification
+  assert.equal(classifyClientReply('आवडलं नाही, रंग निळा करा').intent, 'REVISION_SPECIFIC');
+  assert.equal(classifyClientReply('आवडलं नाही').intent, 'REVISION_VAGUE');
+  assert.equal(classifyClientReply('पसंद नहीं आया').intent, 'REVISION_VAGUE');
+  assert.equal(classifyClientReply('रंग बदला आणि फोटो टाका').intent, 'REVISION_SPECIFIC');
+  assert.equal(classifyClientReply('महाग आहे').intent, 'OBJECTION_PRICE');
+  assert.equal(classifyClientReply('बजेट कमी आहे, कमी करा').intent, 'OBJECTION_PRICE');
+  assert.equal(classifyClientReply('महंगा है, कम करो').intent, 'OBJECTION_PRICE');
+  assert.equal(classifyClientReply('नंतर बघू').intent, 'OBJECTION_TIMING');
+  const nextMonthRes = classifyClientReply('पुढच्या महिन्यात बोलू');
+  assert.equal(nextMonthRes.intent, 'OBJECTION_TIMING');
+  assert.equal(nextMonthRes.delayDays, 30);
+  assert.equal(classifyClientReply('हो चालेल, बनवून द्या').intent, 'INTERESTED');
+  assert.equal(classifyClientReply('haan chahiye, bana do').intent, 'INTERESTED');
+
+  // 3. HARD_OPT_OUT always wins #1 priority in Marathi, Hindi & Hinglish even when mixed with objections
+  assert.equal(classifyClientReply('नको, बंद करा').intent, 'HARD_OPT_OUT');
+  assert.equal(classifyClientReply('मेसेज करू नका').intent, 'HARD_OPT_OUT');
+  assert.equal(classifyClientReply('ईमेल पाठवू नका').intent, 'HARD_OPT_OUT');
+  assert.equal(classifyClientReply('nako, band kara').intent, 'HARD_OPT_OUT');
+  assert.equal(classifyClientReply('mat bhejo, band karo').intent, 'HARD_OPT_OUT');
+  assert.equal(classifyClientReply('नको, महाग आहे आणि नंतर बघू').intent, 'HARD_OPT_OUT');
+});
+
+test('105. Cross-Process SQLite Live Reload: Long-Running Agency Runner & Telegram Instantly Observe New Deals Without Restart', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-live-reload-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  const storageA = new SqliteStorageAdapter(dbPath);
+  const storageB = new SqliteStorageAdapter(dbPath);
+  try {
+    await storageA.init();
+    const gwA = new ModelGateway(storageA, { preferredOrder: ['deterministic_offline'] });
+    const orchA = new CorpOSOrchestrator(storageA, gwA);
+    const meetingsA = new BlackboardMeetingEngine(orchA);
+
+    // Instance B opens the same SQLite database (simulating another terminal running `pipeline discover`)
+    await storageB.init();
+    const gwB = new ModelGateway(storageB, { preferredOrder: ['deterministic_offline'] });
+    const orchB = new CorpOSOrchestrator(storageB, gwB);
+
+    assert.equal(orchA.getState().agencyDeals.length, 0);
+
+    // Instance B discovers a new lead and persists it to disk
+    const created = await discoverAgencyLead(orchB, {
+      niche: 'dental clinic website',
+      clientName: 'Sparkle Dental Care',
+      contactName: 'Dr. Amit Kulkarni',
+      contactEmail: 'sparkle@example.com',
+      amountInr: 12000,
+    });
+    assert.ok(created.deal.dealId);
+
+    // Before reload, Instance A's in-memory cache still has 0 deals
+    assert.equal(orchA.getState().agencyDeals.length, 0);
+
+    // 1. Instance A runs Telegram `/deals` -> auto-reloads SQLite from disk and immediately lists the new deal!
+    const envTg = {
+      CORPOS_TELEGRAM_BOT_TOKEN: '123456:mock-reload-bot',
+      CORPOS_TELEGRAM_CHAT_ID: '888105',
+    };
+    const mockFetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/sendMessage')) {
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 105 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.includes('/gmail/v1/users/me/messages')) {
+        return new Response(JSON.stringify({ messages: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, result: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const dealsCmd = await handleTelegramUpdate(
+      orchA,
+      meetingsA,
+      {
+        update_id: 10501,
+        message: {
+          message_id: 1,
+          text: '/deals',
+          chat: { id: 888105 },
+        },
+      },
+      { env: envTg, fetchImpl: mockFetch },
+    );
+    assert.equal(dealsCmd.accepted, true);
+    assert.match(dealsCmd.replyText, /Sparkle Dental Care/);
+    assert.ok(dealsCmd.replyText.includes(created.deal.dealId));
+
+    // 2. Instance B inserts a SECOND deal while Instance A is still running
+    const created2 = await discoverAgencyLead(orchB, {
+      niche: 'orthodontic clinic website',
+      clientName: 'SmileCraft Ortho',
+      contactName: 'Dr. Sneha Joshi',
+      contactEmail: 'smilecraft@example.com',
+      amountInr: 15000,
+    });
+
+    // Instance A calls `runAgencyOnce()` -> reloads from disk and immediately sees both deals!
+    const cycleRes = await runAgencyOnce(orchA, meetingsA, {
+      once: true,
+      env: { CORPOS_OFFLINE_ONLY: '1' },
+    });
+    assert.equal(cycleRes.errors.length, 0);
+    const dealIdsAfterCycle = orchA.getState().agencyDeals.map((d) => d.dealId);
+    assert.ok(dealIdsAfterCycle.includes(created.deal.dealId));
+    assert.ok(dealIdsAfterCycle.includes(created2.deal.dealId));
+
+    // 3. Instance B inserts a THIRD deal, then Instance A runs Telegram `/sync` -> sees all 3 deals
+    const created3 = await discoverAgencyLead(orchB, {
+      niche: 'physio clinic website',
+      clientName: 'ActiveCare Physio',
+      contactName: 'Dr. Rohan Patil',
+      contactEmail: 'activecare@example.com',
+      amountInr: 10000,
+    });
+    const syncCmd = await handleTelegramUpdate(
+      orchA,
+      meetingsA,
+      {
+        update_id: 10502,
+        message: {
+          message_id: 2,
+          text: '/sync',
+          chat: { id: 888105 },
+        },
+      },
+      { env: { ...envTg, CORPOS_GMAIL_ACCESS_TOKEN: 'ya29.mock-105' }, fetchImpl: mockFetch },
+    );
+    assert.equal(syncCmd.accepted, true);
+    assert.ok(
+      orchA.getState().agencyDeals.some((d) => d.dealId === created3.deal.dealId),
+      'Telegram /sync must reload SQLite so newly inserted deals are visible immediately',
+    );
+  } finally {
+    storageA.close();
+    storageB.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('106. CLI Flag Safety: pipeline discover Accepts --name/--doctor/--owner Aliases & Rejects Unknown Flags Without Niche Leakage', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-cli-flags-'));
+  const dbPath = path.join(dir, 'corpos.sqlite');
+  try {
+    const cliEnv = { ...process.env, CORPOS_DB_PATH: dbPath, CORPOS_OFFLINE_ONLY: '1' };
+
+    // 1. Valid discovery using --name and --doctor aliases
+    const goodRun = spawnSync(
+      process.execPath,
+      [
+        'cli.mjs',
+        'pipeline',
+        'discover',
+        'dental clinic website',
+        '--name',
+        'Sparkle Dental Care',
+        '--doctor',
+        'Dr. Amit Kulkarni',
+        '--email',
+        'test@example.com',
+      ],
+      { env: cliEnv, encoding: 'utf8', timeout: 15000 },
+    );
+    assert.equal(goodRun.status, 0, `Expected CLI success, got stderr: ${goodRun.stderr}`);
+
+    const verifyStorage = new SqliteStorageAdapter(dbPath);
+    try {
+      await verifyStorage.init();
+      const deals = verifyStorage.getState().agencyDeals;
+      assert.equal(deals.length, 1);
+      assert.equal(deals[0].clientName, 'Sparkle Dental Care');
+      assert.equal(deals[0].contactName, 'Dr. Amit Kulkarni');
+      assert.equal(deals[0].contactEmail, 'test@example.com');
+      assert.equal(deals[0].niche, 'dental clinic website');
+      assert.doesNotMatch(deals[0].niche, /--name|--doctor|--email/);
+    } finally {
+      verifyStorage.close();
+    }
+
+    // 2. Unknown --flag must fail cleanly instead of leaking into niche
+    const badFlagRun = spawnSync(
+      process.execPath,
+      ['cli.mjs', 'pipeline', 'discover', 'dental clinic website', '--unknown-flag', 'oops'],
+      { env: cliEnv, encoding: 'utf8', timeout: 15000 },
+    );
+    assert.notEqual(badFlagRun.status, 0);
+    assert.match(badFlagRun.stderr + badFlagRun.stdout, /Unknown option "--unknown-flag"/i);
+
+    // 3. Missing value after known flag must fail cleanly
+    const missingValRun = spawnSync(
+      process.execPath,
+      ['cli.mjs', 'pipeline', 'discover', 'dental clinic website', '--name'],
+      { env: cliEnv, encoding: 'utf8', timeout: 15000 },
+    );
+    assert.notEqual(missingValRun.status, 0);
+    assert.match(missingValRun.stderr + missingValRun.stdout, /Missing value for "--name"/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('107. Zoya (#37) Client-Eye Content & Common-Sense QA Rejects Leaked Labels, CLI Flags, Places in Services & Truncated Words, and Web Studio Sanitizes Dirty Inputs', async () => {
+  // 1. Build a clean baseline website to test targeted defect injections
+  const cleanBuild = buildWebsiteWithWebStudio({
+    deal: {
+      dealId: 'deal-zoya-107',
+      clientName: 'Sparkle Dental Care',
+      contactName: 'Dr. Amit Kulkarni',
+      contactEmail: 'sparkle@example.com',
+      niche: 'Dental Clinic',
+    },
+    clientBrief: {
+      business_name: 'Sparkle Dental Care',
+      owner_name: 'Dr. Amit Kulkarni',
+      owner_qualification: 'BDS MDS',
+      whatsapp_number: '919876543210',
+      services: ['Root Canal', 'Teeth Whitening', 'Braces', 'Dental Implants'],
+      business_timings: 'Mon-Sat 10:00 AM to 8:00 PM',
+      address: 'Shop 12, Kalewadi Main Road, Pimpri-Chinchwad, Pune',
+      brand_colors: 'Clean White and Teal',
+    },
+    mode: 'preview',
+    whatsappPhone: '919876543210',
+  });
+  assert.equal(cleanBuild.qa.passed, true, `Expected clean build QA pass, got: ${cleanBuild.qa.defects.join(', ')}`);
+  assert.equal(cleanBuild.qa.score, 100);
+  assert.ok(cleanBuild.html.includes('Dr. Amit Kulkarni'));
+
+  // 2. Inject Kalewadi Main Road inside a .service-card h3 -> Zoya MUST fail with PLACE_IN_SERVICES
+  const placeInServiceHtml = cleanBuild.html.replace(
+    '<h3>Root Canal</h3>',
+    '<h3>Kalewadi Main Road</h3>',
+  );
+  const qaPlace = runExecutableHtmlQa(placeInServiceHtml, {
+    mode: 'preview',
+    whatsappNumber: '919876543210',
+  });
+  assert.equal(qaPlace.passed, false);
+  assert.ok(qaPlace.defects.includes('PLACE_IN_SERVICES'));
+
+  // 3. Inject --name in <title> -> Zoya MUST fail with CLI_FLAG_LEAK
+  const cliLeakHtml = cleanBuild.html.replace(
+    /<title>([\s\S]*?)<\/title>/i,
+    '<title>Sparkle Dental --name Sparkle | Dental Clinic</title>',
+  );
+  const qaCli = runExecutableHtmlQa(cliLeakHtml, {
+    mode: 'preview',
+    whatsappNumber: '919876543210',
+  });
+  assert.equal(qaCli.passed, false);
+  assert.ok(qaCli.defects.includes('CLI_FLAG_LEAK'));
+
+  // 4. Inject leaked Address: and truncated "Colors: Cle" into Working Hours info-row-val -> Zoya MUST fail with FIELD_LABEL_LEAK & TRUNCATED_WORD_LEAK
+  const labelAndTruncHtml = cleanBuild.html.replace(
+    'Mon-Sat 10:00 AM to 8:00 PM',
+    'Mon-Sat 10:00 AM to 8:00 PM Address: Shop 12 Colors: Cle',
+  );
+  const qaLabelTrunc = runExecutableHtmlQa(labelAndTruncHtml, {
+    mode: 'preview',
+    whatsappNumber: '919876543210',
+  });
+  assert.equal(qaLabelTrunc.passed, false);
+  assert.ok(qaLabelTrunc.defects.includes('FIELD_LABEL_LEAK'));
+  assert.ok(qaLabelTrunc.defects.includes('TRUNCATED_WORD_LEAK'));
+
+  // 5. Defensive sanitization inside buildWebsiteWithWebStudio neutralizes dirty inputs into a 100/100 passing page
+  const dirtyBuild = buildWebsiteWithWebStudio({
+    deal: {
+      dealId: 'deal-dirty-107',
+      clientName: 'Sparkle Dental Care',
+      contactName: 'Dr. Amit Kulkarni',
+      contactEmail: 'sparkle@example.com',
+      niche: 'dental clinic website --name Sparkle --email test@example.com',
+    },
+    clientBrief: {
+      business_name: 'Sparkle Dental Care',
+      owner_name: 'Dr. Amit Kulkarni',
+      owner_qualification: 'BDS MDS',
+      whatsapp_number: '919876543210',
+      services: [
+        'Root Canal',
+        'Kalewadi Main Road',
+        'Shop 12, Pimpri-Chinchwad, Pune',
+        'Dr. Amit Kulkarni',
+        'Teeth Whitening',
+      ],
+      business_timings: 'Mon-Sat 10:00 AM to 8:00 PM Address: Shop 12 Colors: Cle',
+      address: 'Shop 12, Kalewadi Main Road, Pimpri-Chinchwad, Pune Colors: Clean White and Teal Logo/Photos: Clean icons',
+      brand_colors: 'Clean White and Teal',
+    },
+    mode: 'preview',
+    whatsappPhone: '919876543210',
+  });
+  assert.equal(
+    dirtyBuild.qa.passed,
+    true,
+    `Expected defensive sanitization to produce 100/100 QA, got defects: ${dirtyBuild.qa.defects.join(', ')}`,
+  );
+  assert.equal(dirtyBuild.qa.score, 100);
+  assert.doesNotMatch(dirtyBuild.html, /--name|--email|Colors:\s*Cle|Logo\/Photos:/i);
+  assert.equal(
+    dirtyBuild.copySpec.services.some((s) => /Kalewadi|Pimpri|Shop 12|Amit Kulkarni/i.test(s.title)),
+    false,
+  );
+});
+
 
 
 

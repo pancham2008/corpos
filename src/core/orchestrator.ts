@@ -1873,4 +1873,16 @@ export class CorpOSOrchestrator {
       degradedOffline: anyDegradedOffline,
     };
   }
+
+  /**
+   * Refreshes the orchestrator's cached storage state from disk (e.g. SQLite WAL)
+   * so long-running agency runners and Telegram bots immediately observe writes
+   * committed by other CLI processes.
+   */
+  reloadFromStorage(): PersistedCorpState {
+    if (typeof this.storage.reloadFromDisk === 'function') {
+      return this.storage.reloadFromDisk();
+    }
+    return this.storage.getState();
+  }
 }
