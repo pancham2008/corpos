@@ -45,6 +45,16 @@ import {
 import { buildCompanyBrainContext } from '../core/companyBrain.ts';
 import { generateId, nowIso, sha256Hex } from '../core/crypto.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
+import {
+  AGENCY_POSITIONING_TAGLINE,
+  FREE_HOSTING_DOMAIN_NOTE,
+  evaluateNegotiationOffer,
+  extractRequestedPriceInr,
+  formatInr,
+  getPricingService,
+  type AgencyServiceId,
+  type NegotiationEvaluation,
+} from '../core/pricingCatalog.ts';
 import { scanForSecrets } from '../core/security.ts';
 import type {
   AgencyActionName,
@@ -1334,10 +1344,13 @@ export function draftIndianSmbObjectionReply(input: {
   samples: SampleProject[];
   companyBrain?: CompanyBrainEntry[];
   delayDays?: number | null;
+  requestedPriceInr?: number | null;
+  serviceId?: AgencyServiceId;
 }): {
   subject: string;
   body: string;
   sampleProject: SampleProject | null;
+  negotiation?: NegotiationEvaluation | null;
 } {
   const { deal, objectionType, samples } = input;
   const firstName = firstNameOf(deal.contactName);
@@ -1349,22 +1362,65 @@ export function draftIndianSmbObjectionReply(input: {
 
   switch (objectionType) {
     case 'OBJECTION_PRICE': {
+      const serviceId: AgencyServiceId = input.serviceId ?? 'boutique_website';
+      const boutique = getPricingService(serviceId) ?? getPricingService('boutique_website')!;
+      const starterLanding = getPricingService('landing_page')!;
+      const negotiation =
+        typeof input.requestedPriceInr === 'number' &&
+        Number.isFinite(input.requestedPriceInr)
+          ? evaluateNegotiationOffer(boutique.serviceId, input.requestedPriceInr, {
+              clientName: client,
+              dealId: deal.dealId,
+            })
+          : null;
+
       const subject = normalizeSubjectLength(`starter option for ${client.split(/\s+/)[0]}`);
+
+      if (negotiation && negotiation.decision === 'AUTO_APPROVED_DISCOUNT') {
+        const body = [
+          `Hi ${firstName},`,
+          '',
+          negotiation.ananyaScript,
+          '',
+          `We also offer a Starter ${starterLanding.serviceName} at ₹${formatInr(starterLanding.standardQuoteInr)} with Zero-Risk Preview First if you want to start even leaner.`,
+          '',
+          'Warm regards,',
+          'Ananya',
+        ].join('\n');
+        return { subject, body, sampleProject: matchedSample, negotiation };
+      }
+
+      if (negotiation && negotiation.decision === 'REQUIRES_OWNER_APPROVAL') {
+        const body = [
+          `Hi ${firstName},`,
+          '',
+          negotiation.ananyaScript,
+          '',
+          `Alternatively, our Starter ${starterLanding.serviceName} starts at ₹${formatInr(starterLanding.standardQuoteInr)} with Zero-Risk Preview First.`,
+          '',
+          'Warm regards,',
+          'Ananya',
+        ].join('\n');
+        return { subject, body, sampleProject: matchedSample, negotiation };
+      }
+
+      const sameDayFloor = boutique.hardFloorInr;
       const body = [
         `Hi ${firstName},`,
         '',
         `Totally understand — keeping budgets practical matters for every growing business like ${client}.`,
+        `Because we operate as a ${AGENCY_POSITIONING_TAGLINE}, our Founding Client pricing is already 90% below typical Pune/India agencies (${boutique.marketRefLabel} market reference).`,
         '',
         `We offer two flexible ways to keep this completely risk-free:`,
-        `1. Starter Package (₹7,500): A clean, fast mobile website with 1-click WhatsApp booking and zero monthly SaaS fees.`,
-        `2. Zero-Risk Preview First: We build a custom preview for ${client} upfront, and you only pay if you love the preview.`,
+        `1. ${boutique.serviceName} (₹${formatInr(boutique.standardQuoteInr)} Standard Quote — unlock our Same-Day Confirmation Discount to ₹${formatInr(sameDayFloor)}) or Starter ${starterLanding.serviceName} (₹${formatInr(starterLanding.standardQuoteInr)}): fast mobile website with 1-click WhatsApp booking (${FREE_HOSTING_DOMAIN_NOTE}).`,
+        `2. Zero-Risk Preview First: We build a custom live preview for ${client} upfront, and you only pay if you love the preview.`,
         '',
-        `Would either the ₹7,500 Starter Package or a zero-risk preview first feel comfortable for you?`,
+        `Would you like to lock in the Same-Day Confirmation Discount at ₹${formatInr(sameDayFloor)} or see a zero-risk live preview first?`,
         '',
         'Warm regards,',
         'Ananya',
       ].join('\n');
-      return { subject, body, sampleProject: matchedSample };
+      return { subject, body, sampleProject: matchedSample, negotiation };
     }
 
     case 'OBJECTION_ALREADY_HAVE': {
@@ -2192,12 +2248,17 @@ export async function processClientReply(
   ) {
     const objectionType = classification.intent;
     const samples = orchestrator.getState().sampleProjects || [];
+    const requestedPriceInr =
+      objectionType === 'OBJECTION_PRICE'
+        ? extractRequestedPriceInr(replyText)
+        : null;
     const drafted = draftIndianSmbObjectionReply({
       deal,
       objectionType,
       samples,
       companyBrain: orchestrator.getState().companyBrain || [],
       delayDays: classification.delayDays,
+      requestedPriceInr,
     });
 
     const isTiming = objectionType === 'OBJECTION_TIMING';
@@ -2253,6 +2314,8 @@ export async function processClientReply(
         matchedSignals: classification.matchedSignals,
         snoozeUntil,
         sampleAttachedId: drafted.sampleProject?.sampleId ?? null,
+        requestedPriceInr,
+        negotiationDecision: drafted.negotiation?.decision ?? null,
         draftPreview: drafted.body.slice(0, 260),
       },
       ts,
@@ -2266,25 +2329,47 @@ export async function processClientReply(
     });
 
     const env = readEnv(options);
-    const replyMarkup = buildObjectionApprovalKeyboard(updated.dealId);
-    const ownerPrompt = [
-      `Client Objection Detected — ${objectionType} (${updated.dealId})`,
-      `Client: ${updated.clientName} (${updated.contactName} <${updated.contactEmail}>)`,
-      snoozeUntil ? `Snoozed Until: ${snoozeUntil}` : '',
-      drafted.sampleProject
-        ? `Sample Matched: ${drafted.sampleProject.title}`
-        : '',
-      `Ananya's Drafted Reply:`,
-      drafted.body,
-      '',
-      `Tap [✅ Approve & Send Objection Reply] to send via Gmail.`,
-    ]
-      .filter(Boolean)
-      .join('\n');
+    const belowFloorEscalation = Boolean(
+      drafted.negotiation?.requiresOwnerApproval &&
+        drafted.negotiation.ownerApprovalCardText &&
+        drafted.negotiation.ownerApprovalKeyboard,
+    );
+
+    if (belowFloorEscalation && drafted.negotiation) {
+      await orchestrator.appendAudit({
+        actorId: 'sales-portfolio',
+        eventType: 'PRICING_BELOW_FLOOR_ESCALATED',
+        targetId: updated.dealId,
+        outcome: 'PAUSED',
+        details: `Below-Floor Discount Request on ${updated.dealId}: requested ₹${drafted.negotiation.requestedInr} < hard floor ₹${drafted.negotiation.hardFloorInr} (${drafted.negotiation.serviceId}). Escalated via ASI09 1-Click Telegram Owner Approval.`,
+      });
+    }
+
+    const replyMarkup = belowFloorEscalation && drafted.negotiation?.ownerApprovalKeyboard
+      ? drafted.negotiation.ownerApprovalKeyboard
+      : buildObjectionApprovalKeyboard(updated.dealId);
+    const ownerPrompt = belowFloorEscalation && drafted.negotiation?.ownerApprovalCardText
+      ? `${drafted.negotiation.ownerApprovalCardText}\n\nAnanya's Hold Draft:\n${drafted.body}`
+      : [
+          `Client Objection Detected — ${objectionType} (${updated.dealId})`,
+          `Client: ${updated.clientName} (${updated.contactName} <${updated.contactEmail}>)`,
+          snoozeUntil ? `Snoozed Until: ${snoozeUntil}` : '',
+          drafted.sampleProject
+            ? `Sample Matched: ${drafted.sampleProject.title}`
+            : '',
+          `Ananya's Drafted Reply:`,
+          drafted.body,
+          '',
+          `Tap [✅ Approve & Send Objection Reply] to send via Gmail.`,
+        ]
+          .filter(Boolean)
+          .join('\n');
 
     const telegramNotified = await maybeNotifyOwnerTelegram(
       orchestrator,
-      `Objection Reply Ready — ${objectionType} (${updated.clientName})`,
+      belowFloorEscalation
+        ? `Below-Floor Discount Request — ${updated.clientName}`
+        : `Objection Reply Ready — ${objectionType} (${updated.clientName})`,
       ownerPrompt,
       replyMarkup,
       env,
@@ -2295,7 +2380,9 @@ export async function processClientReply(
       ok: true,
       deal: updated,
       action: 'reply',
-      message: `Ananya classified ${objectionType} on ${updated.dealId}${snoozeUntil ? ` (snoozed until ${snoozeUntil})` : ''} and drafted reply awaiting Owner 1-Click approval.`,
+      message: belowFloorEscalation
+        ? `Below-Floor Discount Request escalated for ${updated.dealId} (ASI09 Owner 1-Click Approval required).`
+        : `Ananya classified ${objectionType} on ${updated.dealId}${snoozeUntil ? ` (snoozed until ${snoozeUntil})` : ''} and drafted reply awaiting Owner 1-Click approval.`,
       ownerPrompt,
       replyMarkup,
       sampleProject: drafted.sampleProject,

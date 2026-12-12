@@ -15,7 +15,9 @@ import { dispatchFollowupsDueAlerts } from '../business/agencyPipeline.ts';
 import type { BlackboardMeetingEngine } from '../core/meetings.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import {
+  collectAuthSystemHealth,
   runSelfHealingCycle,
+  type AuthSystemHealthReport,
   type SelfHealingReport,
 } from '../core/selfHealing.ts';
 import {
@@ -75,6 +77,7 @@ export interface RunAgencyCycleResult {
   edgeDrain: EdgeDrainReport | null;
   telegramPoll: WatchTelegramLoopResult | null;
   maintenanceRan: boolean;
+  gmailAuthHealth?: AuthSystemHealthReport | null;
   gmailSync: GmailReplySyncReport | null;
   followupsDueCount: number;
   followupsTelegramSent: number;
@@ -150,8 +153,9 @@ export async function runAgencyOnce(
 
   // 1. Drain Cloudflare Worker D1 queue if configured
   let edgeDrain: EdgeDrainReport | null = null;
+  const offlineBlocked = env.CORPOS_OFFLINE_ONLY === '1' && !fetchImpl;
   const edgeCfg = getEdgeDrainConfig(env);
-  if (!haltedByKillSwitch && edgeCfg.configured) {
+  if (!haltedByKillSwitch && edgeCfg.configured && !offlineBlocked) {
     try {
       edgeDrain = await drainEdgeEvents(orchestrator, meetings, {
         env,
@@ -171,7 +175,6 @@ export async function runAgencyOnce(
   // 2. Vikrant Telegram long-poll (1 cycle) if configured
   let telegramPoll: WatchTelegramLoopResult | null = null;
   const hasTelegram = Boolean((env.CORPOS_TELEGRAM_BOT_TOKEN || '').trim());
-  const offlineBlocked = env.CORPOS_OFFLINE_ONLY === '1' && !fetchImpl;
   if (!options.signal?.aborted && hasTelegram && !offlineBlocked) {
     try {
       telegramPoll = await watchTelegramLoop(orchestrator, meetings, {
@@ -192,7 +195,8 @@ export async function runAgencyOnce(
     }
   }
 
-  // 3. Periodic Maintenance: Gmail Sync + Kabir Follow-Ups Due + Self-Healing Ops + Academy IST Auto-Training
+  // 3. Periodic Maintenance: Gmail OAuth Health + Gmail Sync + Kabir Follow-Ups Due + Self-Healing Ops + Academy IST Auto-Training
+  let gmailAuthHealth: AuthSystemHealthReport | null = null;
   let gmailSync: GmailReplySyncReport | null = null;
   let followupsDueCount = 0;
   let followupsTelegramSent = 0;
@@ -201,6 +205,14 @@ export async function runAgencyOnce(
   let academyResult: AcademyRotationRunResult | null = null;
 
   if (!options.signal?.aborted && runMaintenance) {
+    try {
+      gmailAuthHealth = await collectAuthSystemHealth(orchestrator, env);
+    } catch (err) {
+      errors.push(
+        `Auth health check error: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
     if (!haltedByKillSwitch && hasGmailAuthConfig(env) && !offlineBlocked) {
       try {
         gmailSync = await syncGmailReplies(orchestrator, {
@@ -269,6 +281,7 @@ export async function runAgencyOnce(
     edgeDrain,
     telegramPoll,
     maintenanceRan: runMaintenance,
+    gmailAuthHealth,
     gmailSync,
     followupsDueCount,
     followupsTelegramSent,
@@ -279,6 +292,23 @@ export async function runAgencyOnce(
   };
   options.onCycleComplete?.(result);
   return result;
+}
+
+/**
+ * Bounded single-cycle ₹0/month Cloud Pulse runner (`node cli.mjs cloud-pulse` / `run-agency --once`).
+ * Always executes exactly 1 cycle and resolves cleanly with zero infinite polling loops.
+ */
+export async function runCloudPulse(
+  orchestrator: CorpOSOrchestrator,
+  meetings: BlackboardMeetingEngine,
+  options: Omit<RunAgencyOptions, 'once' | 'maxCycles'> = {},
+): Promise<RunAgencyLoopResult> {
+  return runAgencyLoop(orchestrator, meetings, {
+    ...options,
+    once: true,
+    maxCycles: 1,
+    pollTimeoutSec: 0,
+  });
 }
 
 /**

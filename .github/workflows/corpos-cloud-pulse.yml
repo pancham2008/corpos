@@ -1,0 +1,46 @@
+name: CorpOS 24x7 Cloud Pulse
+
+on:
+  schedule:
+    # Runs every 30 minutes (₹0/month GitHub Actions free tier)
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: corpos-cloud-pulse
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  cloud-pulse:
+    name: CorpOS Bounded Single-Cycle Operational Pulse
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 (pure Node built-ins, zero external packages)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run CorpOS Cloud Pulse (single bounded cycle)
+        env:
+          CORPOS_GMAIL_CLIENT_ID: ${{ secrets.CORPOS_GMAIL_CLIENT_ID }}
+          CORPOS_GMAIL_CLIENT_SECRET: ${{ secrets.CORPOS_GMAIL_CLIENT_SECRET }}
+          CORPOS_GMAIL_REFRESH_TOKEN: ${{ secrets.CORPOS_GMAIL_REFRESH_TOKEN }}
+          CORPOS_TELEGRAM_BOT_TOKEN: ${{ secrets.CORPOS_TELEGRAM_BOT_TOKEN }}
+          CORPOS_TELEGRAM_CHAT_ID: ${{ secrets.CORPOS_TELEGRAM_CHAT_ID }}
+          CORPOS_MONID_KEY: ${{ secrets.CORPOS_MONID_KEY }}
+          CORPOS_GEMINI_API_KEY: ${{ secrets.CORPOS_GEMINI_API_KEY }}
+          CORPOS_GROQ_API_KEY: ${{ secrets.CORPOS_GROQ_API_KEY }}
+          CORPOS_OPENROUTER_API_KEY: ${{ secrets.CORPOS_OPENROUTER_API_KEY }}
+          CORPOS_UPI_ID: ${{ secrets.CORPOS_UPI_ID }}
+          CORPOS_PAYEE_NAME: ${{ secrets.CORPOS_PAYEE_NAME }}
+          CORPOS_CF_EDGE_URL: ${{ secrets.CORPOS_CF_EDGE_URL }}
+          CORPOS_CF_EDGE_SECRET: ${{ secrets.CORPOS_CF_EDGE_SECRET }}
+        run: node cli.mjs run-agency --once

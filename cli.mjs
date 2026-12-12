@@ -91,7 +91,14 @@ import { discoverProspectsFromMap } from './src/agency/prospectFinder.ts';
 import { auditProspectWebsite } from './src/agency/websiteAuditor.ts';
 import { generateMondayDigest } from './src/agency/mondayDigest.ts';
 import { syncGmailReplies } from './src/agency/gmailSync.ts';
-import { runAgencyLoop } from './src/agency/runAgency.ts';
+import { runAgencyLoop, runCloudPulse } from './src/agency/runAgency.ts';
+import {
+  evaluateNegotiationOffer,
+  formatInr,
+  formatPricingRateCard,
+  getPricingService,
+} from './src/core/pricingCatalog.ts';
+import { prepareOutreachForLeadOrDeal } from './src/agency/omnichannelOutreach.ts';
 import {
   approveSopUpgrade,
   listSopUpgradeProposals,
@@ -138,10 +145,13 @@ function resolveDbPath(override, env = process.env) {
 }
 
 function printHelp() {
-  console.log(`CorpOS v4.6.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 41 Agents, L0–L5 Policy Engine)
+  console.log(`CorpOS v4.7.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 41 Agents, L0–L5 Policy Engine)
 Usage:
   node cli.mjs init
   node cli.mjs status
+  node cli.mjs pricing [quote <service_id> [requested_inr]]
+  node cli.mjs outreach prepare <lead_or_deal_id> [--send-telegram] [--service <service_id>] [--lang marathi|hinglish|english]
+  node cli.mjs cloud-pulse
   node cli.mjs agent sop <agent_id>
   node cli.mjs agent audit-sops
   node cli.mjs academy schedule
@@ -1820,8 +1830,98 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       );
     }
 
-    if (cmd === 'run-agency') {
-      const once = positionalArgs.includes('--once');
+    if (cmd === 'pricing') {
+      const sub = (positionalArgs[0] || '').toLowerCase();
+      if (sub === 'quote') {
+        const serviceId = positionalArgs[1];
+        const requestedRaw = positionalArgs[2];
+        if (!serviceId) {
+          throw new Error(
+            'Usage: node cli.mjs pricing quote <service_id> [requested_inr]',
+          );
+        }
+        const svc = getPricingService(serviceId);
+        if (!svc) {
+          throw new Error(`Unknown pricing service_id: "${serviceId}"`);
+        }
+        const requestedInr =
+          requestedRaw !== undefined && Number.isFinite(Number(requestedRaw))
+            ? Number(requestedRaw)
+            : svc.standardQuoteInr;
+        const evalRes = evaluateNegotiationOffer(svc.serviceId, requestedInr);
+        console.log(`=== CorpOS Pricing Negotiation Evaluation ===`);
+        console.log(`Service:      ${evalRes.serviceName} (${evalRes.serviceId})`);
+        console.log(
+          `Standard:     ₹${formatInr(evalRes.standardQuoteInr)} | Hard Floor: ₹${formatInr(evalRes.hardFloorInr)} | Requested: ₹${formatInr(evalRes.requestedInr)}`,
+        );
+        console.log(`Decision:     ${evalRes.decision}`);
+        console.log(`Script:\n${evalRes.counterOfferScript}`);
+        if (evalRes.ownerApprovalCardText) {
+          console.log(`\n${evalRes.ownerApprovalCardText}`);
+        }
+        return;
+      }
+      console.log(formatPricingRateCard());
+      return;
+    }
+
+    if (cmd === 'outreach') {
+      const sub = (positionalArgs[0] || '').toLowerCase();
+      if (sub !== 'prepare') {
+        throw new Error(
+          'Usage: node cli.mjs outreach prepare <lead_or_deal_id> [--send-telegram] [--service <service_id>] [--lang marathi|hinglish|english]',
+        );
+      }
+      const rest = positionalArgs.slice(1);
+      const { value: serviceFlag, remaining: afterService } = extractFlagValue(
+        rest,
+        '--service',
+      );
+      const { value: langFlag, remaining: afterLang } = extractFlagValue(
+        afterService,
+        '--lang',
+      );
+      const sendTelegram = afterLang.includes('--send-telegram');
+      const leadOrDealId = afterLang.find((a) => !a.startsWith('--'));
+      if (!leadOrDealId) {
+        throw new Error(
+          'Usage: node cli.mjs outreach prepare <lead_or_deal_id> [--send-telegram]',
+        );
+      }
+      const outRes = await prepareOutreachForLeadOrDeal(
+        orchestrator,
+        leadOrDealId,
+        {
+          env,
+          fetchImpl,
+          sendTelegram,
+          serviceId: serviceFlag || undefined,
+          language: langFlag || undefined,
+        },
+      );
+      if (!outRes.ok || !outRes.plan) {
+        console.log(
+          outRes.plan?.telegramCardText ||
+            `Omnichannel outreach error: ${outRes.error}`,
+        );
+        process.exitCode = 1;
+        return;
+      }
+      console.log(outRes.plan.telegramCardText);
+      if (outRes.plan.wa_me_url) {
+        console.log(`WhatsApp Link: ${outRes.plan.wa_me_url}`);
+      }
+      if (outRes.plan.social_url) {
+        console.log(`Social Profile: ${outRes.plan.social_url}`);
+      }
+      console.log(
+        `Channel: ${outRes.plan.primary_channel} | Target: ${outRes.targetType}:${outRes.targetId} | Telegram Sent: ${outRes.telegramSent}`,
+      );
+      return;
+    }
+
+    if (cmd === 'run-agency' || cmd === 'cloud-pulse') {
+      const once = cmd === 'cloud-pulse' || positionalArgs.includes('--once');
       const controller = new AbortController();
       const onSignal = () => {
         console.log('\nStopping CorpOS Unified Agency Runner gracefully...');
@@ -1831,26 +1931,30 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         process.once('SIGINT', onSignal);
         process.once('SIGTERM', onSignal);
         console.log(
-          '=== CorpOS v4.6.0 Unified Zero-Bash Agency Runner (41 Specialists) ===',
+          '=== CorpOS v4.7.0 Unified Zero-Bash Agency Runner (41 Specialists) ===',
         );
         console.log(
           'Running Edge D1 Drain + Vikrant Telegram Long-Poll + 5-min Gmail/Follow-Up/Self-Heal Maintenance. Press Ctrl+C to stop.',
         );
       }
       try {
-        const res = await runAgencyLoop(orchestrator, meetings, {
-          once,
-          env,
-          fetchImpl,
-          signal: controller.signal,
-          onCycleComplete: (cycle) => {
-            if (!once) {
-              console.log(
-                `[${cycle.ranAt}] Cycle #${cycle.cycleNumber}: edge=${cycle.edgeDrain?.processedCount ?? 0} telegram=${cycle.telegramPoll?.processed.length ?? 0} gmail=${cycle.gmailSync?.processed.length ?? 0} followups=${cycle.followupsDueCount} healedDeals=${cycle.selfHeal?.recoveredDeals.length ?? 0} academyTrained=${cycle.academyTrained}`,
-              );
-            }
-          },
-        });
+        const res = once
+          ? await runCloudPulse(orchestrator, meetings, {
+              env,
+              fetchImpl,
+              signal: controller.signal,
+            })
+          : await runAgencyLoop(orchestrator, meetings, {
+              once: false,
+              env,
+              fetchImpl,
+              signal: controller.signal,
+              onCycleComplete: (cycle) => {
+                console.log(
+                  `[${cycle.ranAt}] Cycle #${cycle.cycleNumber}: edge=${cycle.edgeDrain?.processedCount ?? 0} telegram=${cycle.telegramPoll?.processed.length ?? 0} gmail=${cycle.gmailSync?.processed.length ?? 0} followups=${cycle.followupsDueCount} healedDeals=${cycle.selfHeal?.recoveredDeals.length ?? 0} academyTrained=${cycle.academyTrained}`,
+                );
+              },
+            });
         console.log(
           `=== CorpOS Agency Runner Summary (${res.stoppedReason}) ===`,
         );

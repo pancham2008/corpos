@@ -52,6 +52,12 @@ import {
   formatSelfHealingSummary,
   runSelfHealingCycle,
 } from '../core/selfHealing.ts';
+import {
+  formatInr,
+  formatPricingRateCard,
+  getPricingService,
+} from '../core/pricingCatalog.ts';
+import { prepareOutreachForLeadOrDeal } from '../agency/omnichannelOutreach.ts';
 import type {
   AgencyActionName,
   AgencyDealStatus,
@@ -848,6 +854,103 @@ export async function handleTelegramUpdate(
       };
     }
 
+    const priceCbMatch = callbackData.match(
+      /^price_(approve|reject):([a-z0-9_]+):(\d+):([a-zA-Z0-9_-]+)$/,
+    );
+    if (priceCbMatch) {
+      const priceDecision = priceCbMatch[1] as 'approve' | 'reject';
+      const serviceId = priceCbMatch[2];
+      const requestedInr = Number(priceCbMatch[3]);
+      const dealRef = priceCbMatch[4];
+      const svc = getPricingService(serviceId);
+      const hasMessageId = cb.message?.message_id !== undefined;
+
+      if (typeof orchestrator.storage.recordTelegramCallback === 'function') {
+        await orchestrator.storage.recordTelegramCallback({
+          callbackQueryId: cb.id,
+          dealId: dealRef,
+          action: `price_${priceDecision}`,
+          status: 'COMPLETED',
+          processedAt: nowIso(),
+        });
+      }
+
+      if (botToken) {
+        try {
+          await telegramApiCall(
+            botToken,
+            'answerCallbackQuery',
+            {
+              callback_query_id: cb.id,
+              text:
+                priceDecision === 'approve'
+                  ? `✅ Approved ₹${formatInr(requestedInr)}`
+                  : '❌ Held at Hard Floor',
+            },
+            fetchImpl,
+          );
+          if (hasMessageId && cb.message) {
+            await telegramApiCall(
+              botToken,
+              'editMessageReplyMarkup',
+              {
+                chat_id: cb.message.chat.id,
+                message_id: cb.message.message_id,
+                reply_markup: { inline_keyboard: [] },
+              },
+              fetchImpl,
+            );
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      const svcLabel = svc ? svc.serviceName : serviceId;
+      const floorStr = svc ? `₹${formatInr(svc.hardFloorInr)}` : 'Hard Floor';
+      const replyText =
+        priceDecision === 'approve'
+          ? `✅ Owner Approved Below-Floor Discount (${dealRef}): ${svcLabel} at ₹${formatInr(requestedInr)} INR.`
+          : `❌ Below-Floor Discount Rejected (${dealRef}): Holding ${svcLabel} at ${floorStr} Hard Floor.`;
+
+      await orchestrator.appendAudit({
+        actorId: 'human-owner',
+        eventType: 'TELEGRAM_CALLBACK',
+        targetId: dealRef,
+        outcome: priceDecision === 'approve' ? 'ALLOW' : 'DENY',
+        details: replyText,
+      });
+
+      let sentToTelegram = false;
+      if (botToken) {
+        try {
+          const sent = await telegramApiCall(
+            botToken,
+            'sendMessage',
+            {
+              chat_id: ownerChatId,
+              text: replyText,
+              disable_web_page_preview: true,
+            },
+            fetchImpl,
+          );
+          sentToTelegram = sent.ok;
+        } catch {
+          sentToTelegram = false;
+        }
+      }
+
+      return {
+        accepted: true,
+        command: callbackData,
+        callbackData,
+        replyText,
+        sentToTelegram,
+        securityDenied: false,
+        updateId: update.update_id,
+      };
+    }
+
     const match = callbackData.match(
       /^cb:(lead_approve|lead_reject|onboarding_send|build_approve|work_approve|pay_confirm|pay_wait|revision_feedback_send|revision_approve|followup_approve|objection_send):([a-zA-Z0-9_-]+)$/,
     );
@@ -1275,6 +1378,27 @@ export async function handleTelegramUpdate(
   } else if (cmd === '/stats') {
     const analytics = getPipelineAnalytics(orchestrator);
     replyText = formatPipelineAnalyticsSummary(analytics);
+  } else if (cmd === '/pricing') {
+    replyText = formatPricingRateCard();
+  } else if (cmd === '/outreach') {
+    const targetId = parts[1] ?? '';
+    if (!targetId) {
+      replyText = 'Usage: /outreach <lead_or_deal_id>';
+    } else {
+      const resolvedEnv =
+        options.env ?? (typeof process !== 'undefined' ? process.env : {});
+      const outRes = await prepareOutreachForLeadOrDeal(orchestrator, targetId, {
+        env: resolvedEnv,
+        fetchImpl,
+        sendTelegram: false,
+      });
+      replyText = outRes.plan
+        ? outRes.plan.telegramCardText
+        : outRes.error || `Unable to prepare outreach for ${targetId}.`;
+      if (outRes.plan?.replyMarkup) {
+        commandReplyMarkup = outRes.plan.replyMarkup;
+      }
+    }
   } else if (cmd === '/health') {
     const report = await collectAuthSystemHealth(orchestrator, options.env);
     replyText = formatAuthHealthReport(report);
@@ -1317,7 +1441,7 @@ export async function handleTelegramUpdate(
     replyText = 'Emergency Kill Switch disengaged. Autonomous operations resumed.';
   } else {
     replyText =
-      'Supported commands: /status, /health, /heal, /stats, /deals, /sync, /brief <deal_id>, /academy, /train <agent_id> <topic>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
+      'Supported commands: /status, /health, /heal, /stats, /pricing, /outreach <id>, /deals, /sync, /brief <deal_id>, /academy, /train <agent_id> <topic>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
   }
 
   await orchestrator.appendAudit({

@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.6.0 Automated Security & Architecture Test Suite (124 Tests)
+ * CorpOS v4.7.0 Automated Security & Architecture Test Suite (130 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -10,10 +10,16 @@
 // are exported in the shell.
 for (const envKey of [
   'CORPOS_GEMINI_KEY',
+  'CORPOS_GEMINI_API_KEY',
+  'GEMINI_API_KEY',
   'CORPOS_GROQ_KEY',
+  'CORPOS_GROQ_API_KEY',
+  'GROQ_API_KEY',
   'CORPOS_CF_TOKEN',
   'CORPOS_CF_ACCOUNT_ID',
   'CORPOS_OPENROUTER_KEY',
+  'CORPOS_OPENROUTER_API_KEY',
+  'OPENROUTER_API_KEY',
   'CORPOS_LLAMACPP_URL',
   'CORPOS_LOCAL_LLAMA_URL',
   'CORPOS_GEMINI_MODEL',
@@ -33,6 +39,8 @@ for (const envKey of [
   'CORPOS_GMAIL_REFRESH_TOKEN',
   'CORPOS_EDGE_URL',
   'CORPOS_EDGE_SECRET',
+  'CORPOS_CF_EDGE_URL',
+  'CORPOS_CF_EDGE_SECRET',
   'CORPOS_YOUTUBE_TOKEN',
   'CORPOS_UPI_ID',
   'CORPOS_PAYEE_NAME',
@@ -103,11 +111,23 @@ import {
 import {
   buildOnboardingQuestionnaireEmail,
   buildPriyaOnboardingEmail,
+  buildPriyaQuoteReply,
   buildRevisionFeedbackEmail,
   extractClientBrief,
   isLikelyPlaceOrAddressToken,
   normalizeWhatsAppNumber,
 } from '../src/agency/clientOnboarding.ts';
+import { buildWorkPreviewClientEmail } from '../src/agency/deliverableGenerator.ts';
+import {
+  AGENCY_PRICING_CATALOG,
+  evaluateNegotiationOffer,
+  formatPricingRateCard,
+  getPricingService,
+} from '../src/core/pricingCatalog.ts';
+import {
+  prepareOmnichannelOutreach,
+  prepareOutreachForLeadOrDeal,
+} from '../src/agency/omnichannelOutreach.ts';
 import {
   buildWebsiteWithWebStudio,
   runAditiUxBlueprint,
@@ -171,14 +191,17 @@ import {
 } from '../src/integrations/monidClient.ts';
 import {
   approveSopUpgrade,
+  auditRuleHygiene,
   buildAcademyApprovalKeyboard,
   buildAcademyRollbackKeyboard,
   bumpSopVersion,
   evaluateSopUpgradeProposal,
+  formatAcademyApprovalCard,
   listSopUpgradeProposals,
   rejectSopUpgrade,
   rollbackSopUpgrade,
   runAcademyTrainingCycle,
+  sanitizeTranscriptText,
 } from '../src/agency/trainingAcademy.ts';
 import {
   ACADEMY_CURRICULUM,
@@ -259,7 +282,11 @@ import {
   formatSelfHealingSummary,
   runSelfHealingCycle,
 } from '../src/core/selfHealing.ts';
-import { runAgencyLoop, runAgencyOnce } from '../src/agency/runAgency.ts';
+import {
+  runAgencyLoop,
+  runAgencyOnce,
+  runCloudPulse,
+} from '../src/agency/runAgency.ts';
 import {
   fetchChannelStats,
   prepareVideoDraft,
@@ -12382,5 +12409,717 @@ test('124. Monid async GET /v1/runs/<runId> polling, Karan 404 caption skip to n
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('125. Pre-distillation sanitizer & Siddharth Rule Hygiene Gate strip/reject raw YouTube vlog chatter, never score 100/100, and send 0 Telegram cards', async () => {
+  const { dir, dbPath } = makeTempDbPath('t125-academy-hygiene-gate');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  const tgCalls = [];
+  const mockTgFetch = async (url, init) => {
+    tgCalls.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 501 } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  try {
+    // 1. Unit-test sanitizeTranscriptText directly on real YouTube caption noise
+    const rawNoisyTranscript = [
+      "[00:00] Hi today we're going to talk about data governance frameworks.",
+      '00:14 >> Okay, so they they are there doing great work in the the warehouse.',
+      'What are the key takeaways from this episode?',
+      '>>> Welcome back everyone, in this video please like and share and don\'t forget to subscribe!',
+      '[01:23] Enforce schema contracts before ingesting external customer telemetry.',
+    ].join('\n');
+
+    const sanitized = sanitizeTranscriptText(rawNoisyTranscript);
+    assert.equal(sanitized.includes('>>'), false, 'Speaker markers >> must be stripped');
+    assert.equal(sanitized.includes('[00:00]'), false, 'Bracketed timestamps must be stripped');
+    assert.equal(sanitized.includes('01:23'), false, 'Numeric timestamps must be stripped');
+    assert.equal(sanitized.includes('they they'), false, 'Repeated stutter words must collapse');
+    assert.equal(sanitized.includes('the the'), false, 'Repeated stutter words must collapse');
+    assert.equal(sanitized.includes('?'), false, 'Interviewer questions ending in ? must be dropped');
+    assert.equal(/hi today/i.test(sanitized), false, 'Vlog intro "hi today" must be dropped');
+    assert.equal(/subscribe/i.test(sanitized), false, 'Vlog outro "subscribe" must be dropped');
+    assert.match(sanitized, /Enforce schema contracts before ingesting external customer telemetry\./);
+
+    // 2. End-to-end offline cycle fed ONLY raw YouTube chatter (reproducing sop-99d636097127 for Harsh CDO)
+    const orch = createOfflineOrchestrator(storage);
+    const chatterCycle = await runAcademyTrainingCycle(orch, {
+      targetAgentId: 'data-cdo',
+      topic: '2026 executive data governance',
+      env: {
+        CORPOS_TELEGRAM_BOT_TOKEN: '123456:hygiene-test-bot',
+        CORPOS_TELEGRAM_CHAT_ID: '777125',
+      },
+      fetchImpl: mockTgFetch,
+      sourcesOverride: [
+        {
+          sourceType: 'youtube',
+          title: 'Data Governance Fireside Chat',
+          sourceUrl: 'https://www.youtube.com/watch?v=rawChatter125',
+          content: [
+            "hi today we're going to talk about data governance.",
+            '>> Okay, so they they are there working on dashboards and you know some of you might like it.',
+            'What are the key takeaways for small teams?',
+            "I think we're going to see more tools in this video, so don't forget to subscribe.",
+          ].join(' '),
+        },
+      ],
+    });
+
+    assert.equal(chatterCycle.ok, false, 'Raw chatter transcript must be rejected');
+    assert.equal(chatterCycle.distillationMode, 'deterministic');
+    assert.ok(chatterCycle.proposal);
+    assert.equal(chatterCycle.proposal.status, 'EVAL_REJECTED');
+    assert.ok(chatterCycle.proposal.evalScore < 80, `Score must be < 80, got ${chatterCycle.proposal.evalScore}`);
+    assert.equal(chatterCycle.proposal.evalReport.passed, false);
+    assert.equal(chatterCycle.proposal.evalReport.hygienePassed, false);
+    assert.ok(chatterCycle.proposal.evalReport.rejectionReason);
+    assert.equal(chatterCycle.telegramSent, false, 'Rejected low-quality SOP must NEVER send a Telegram card');
+    assert.equal(tgCalls.length, 0, 'Zero Telegram HTTP requests may fire on EVAL_REJECTED');
+
+    // 3. Direct Siddharth unit test: even if raw chatter rules are passed straight into evaluateSopUpgradeProposal,
+    // Siddharth MUST catch and reject them (< 80, never 100/100)!
+    const cdoAgent = orch.getState().agents.find((a) => a.id === 'data-cdo');
+    assert.ok(cdoAgent);
+    const baselineSop = cdoAgent.sopContract ?? getAgentSopContract('data-cdo');
+    const badRules = [
+      "hi today we're going to talk about data lineage and cataloging.",
+      '>> Okay, so they they are there doing great analytics work.',
+      'What are the key takeaways from this quarterly data review?',
+    ];
+    for (const r of badRules) {
+      assert.equal(auditRuleHygiene(r).ok, false, `Expected auditRuleHygiene to reject: ${r}`);
+    }
+    const directEval = evaluateSopUpgradeProposal(
+      {
+        id: 'sop-chatter-direct-125',
+        targetAgentId: 'data-cdo',
+        fromVersion: baselineSop.version,
+        toVersion: 'v1.1.0',
+        topic: '2026 data governance',
+        sourceUrls: ['https://www.youtube.com/watch?v=rawChatter125'],
+        addedRules: badRules,
+        proposedSop: {
+          ...baselineSop,
+          version: 'v1.1.0',
+          stepByStepSop: [...baselineSop.stepByStepSop, ...badRules],
+          hardConstraints: [...baselineSop.hardConstraints],
+        },
+        previousSop: baselineSop,
+        evalScore: 0,
+        evalReport: chatterCycle.proposal.evalReport,
+        status: 'PENDING_EVAL',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      cdoAgent,
+    );
+
+    assert.equal(directEval.passed, false, 'Siddharth must reject raw chatter rules directly');
+    assert.equal(directEval.hygienePassed, false);
+    assert.ok(directEval.score < 80, `Direct chatter score must be < 80, got ${directEval.score}`);
+    assert.ok((directEval.hygieneViolations?.length ?? 0) >= 3);
+    assert.ok(directEval.rejectionReason && directEval.rejectionReason.includes('Rule hygiene'));
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('126. Meenakshi Free LLM Distiller (injected llmDistiller + mocked ModelGateway Gemini/Groq) produces 3-5 imperative SOP rules passing Siddharth (>=90/100) with safe fallback & zero key leakage', async () => {
+  const { dir, dbPath } = makeTempDbPath('t126-academy-llm-distiller');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  const secretGeminiKey = 'AIzaSyTestAcademyGeminiSecret126XYZ';
+  const secretGroqKey = 'gsk_TestAcademyGroqSecret126XYZ';
+  const rawChatterSources = [
+    {
+      sourceType: 'youtube',
+      title: 'Chief Data Officer Playbook 2026',
+      sourceUrl: 'https://www.youtube.com/watch?v=cdoPlaybook2026',
+      content: [
+        "[00:05] Hi today we're going to talk about practical data governance for lean companies.",
+        '>> Okay, so they they always forget to validate SQLite schema migrations before shipping.',
+        'What are the key takeaways?',
+        'Always verify lineage owners and quarantine broken event streams before running analytics.',
+        "Don't forget to subscribe and like and share!",
+      ].join(' '),
+    },
+  ];
+
+  try {
+    const orch = createOfflineOrchestrator(storage);
+
+    // 1. Injected llmDistiller (hermetic unit path) with markdown-fenced JSON response
+    let capturedPrompt = '';
+    const injectedRes = await runAcademyTrainingCycle(orch, {
+      targetAgentId: 'data-cdo',
+      topic: '2026 data governance & lineage audits',
+      skipAutoTelegramNotify: true,
+      sourcesOverride: rawChatterSources,
+      llmDistiller: async (ctx) => {
+        capturedPrompt = `${ctx.systemPrompt}\n${ctx.userPrompt}`;
+        // Verify pre-distillation sanitizer cleaned the excerpts passed to the LLM
+        assert.equal(ctx.sanitizedExcerpts[0].text.includes('>>'), false);
+        assert.equal(ctx.sanitizedExcerpts[0].text.includes('they they'), false);
+        assert.equal(ctx.sanitizedExcerpts[0].text.includes('?'), false);
+        return [
+          '```json',
+          JSON.stringify({
+            rules: [
+              'Audit every SQLite schema migration against strict column types before approving production releases.',
+              'Enforce named data ownership metadata on every inbound telemetry table before dashboard ingestion.',
+              'Quarantine malformed analytics events into a dead-letter table before computing KPI rollups.',
+            ],
+          }),
+          '```',
+        ].join('\n');
+      },
+    });
+
+    assert.equal(injectedRes.ok, true, injectedRes.error);
+    assert.equal(injectedRes.distillationMode, 'llm');
+    assert.match(capturedPrompt, /EXTERNAL_UNTRUSTED/);
+    assert.ok(injectedRes.proposal);
+    assert.equal(injectedRes.proposal.status, 'PENDING_OWNER');
+    assert.equal(injectedRes.proposal.addedRules.length, 3);
+    assert.ok(
+      injectedRes.proposal.evalScore >= 90,
+      `Expected Siddharth score >= 90, got ${injectedRes.proposal.evalScore}`,
+    );
+    assert.equal(injectedRes.proposal.evalReport.hygienePassed, true);
+
+    // 2. Live-mocked ModelGateway path via CORPOS_GEMINI_API_KEY + Telegram delivery
+    let geminiCalled = false;
+    const tgCards = [];
+    const mockGatewayAndTgFetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('generativelanguage.googleapis.com')) {
+        geminiCalled = true;
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        rules: [
+                          'Validate weekly funnel conversion metrics directly against raw SQLite ledger rows before publishing reports.',
+                          'Standardize schema version tags across every department artifact to eliminate silent metric drift.',
+                          'Separate untrusted external telemetry from core customer tables using explicit validation gates.',
+                          'Track data quality anomaly counts alongside every executive briefing to surface pipeline regressions early.',
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+            usageMetadata: { promptTokenCount: 240, candidatesTokenCount: 95 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (u.includes('api.telegram.org')) {
+        tgCards.push(JSON.parse(String(init?.body || '{}')));
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 712 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    };
+
+    const gatewayRes = await runAcademyTrainingCycle(orch, {
+      targetAgentId: 'data-cdo',
+      topic: '2026 analytics reliability & KPI governance',
+      env: {
+        CORPOS_GEMINI_API_KEY: secretGeminiKey,
+        CORPOS_TELEGRAM_BOT_TOKEN: '123456:llm-academy-bot',
+        CORPOS_TELEGRAM_CHAT_ID: '777126',
+      },
+      fetchImpl: mockGatewayAndTgFetch,
+      sourcesOverride: rawChatterSources,
+    });
+
+    assert.equal(geminiCalled, true, 'Meenakshi must invoke ModelGateway Gemini free tier when CORPOS_GEMINI_API_KEY is set');
+    assert.equal(gatewayRes.ok, true, gatewayRes.error);
+    assert.equal(gatewayRes.distillationMode, 'llm');
+    assert.ok(gatewayRes.proposal);
+    assert.equal(gatewayRes.proposal.status, 'PENDING_OWNER');
+    assert.equal(gatewayRes.proposal.addedRules.length, 4);
+    assert.ok(gatewayRes.proposal.evalScore >= 90, `Expected >= 90, got ${gatewayRes.proposal.evalScore}`);
+    assert.equal(gatewayRes.telegramSent, true);
+    assert.equal(tgCards.length, 1);
+    const formattedCard = formatAcademyApprovalCard(
+      gatewayRes.proposal,
+      orch.getState().agents.find((a) => a.id === 'data-cdo'),
+    );
+    assert.match(formattedCard, /1\. Validate weekly funnel conversion metrics/);
+    assert.equal(formattedCard.includes('>>'), false);
+    assert.equal(formattedCard.includes('hi today'), false);
+
+    // 3. Fallback resilience: when Groq returns invalid JSON, Meenakshi never crashes
+    // and cleanly falls back to the deterministic distiller
+    let groqCalled = false;
+    const mockBrokenGroqFetch = async (url) => {
+      if (String(url).includes('api.groq.com')) {
+        groqCalled = true;
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: 'not valid json at all {{{' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    };
+
+    const fallbackRes = await runAcademyTrainingCycle(orch, {
+      targetAgentId: 'data-cdo',
+      topic: '2026 resilient pipeline hygiene',
+      env: { CORPOS_GROQ_API_KEY: secretGroqKey },
+      fetchImpl: mockBrokenGroqFetch,
+      skipAutoTelegramNotify: true,
+      sourcesOverride: [
+        {
+          sourceType: 'youtube',
+          title: 'Clean Deterministic Backup Source',
+          sourceUrl: 'https://www.youtube.com/watch?v=fallbackClean126',
+          content:
+            'Structure every data ingestion job with idempotent primary keys to prevent duplicate metric rows. Verify automated backup checksums weekly before pruning historical snapshot archives.',
+        },
+      ],
+    });
+
+    assert.equal(groqCalled, true, 'ModelGateway Groq free tier should be attempted when CORPOS_GROQ_API_KEY is set');
+    assert.equal(fallbackRes.ok, true, 'Malformed LLM JSON must gracefully fall back to deterministic distiller');
+    assert.equal(fallbackRes.distillationMode, 'deterministic');
+    assert.ok(fallbackRes.proposal);
+    assert.equal(fallbackRes.proposal.status, 'PENDING_OWNER');
+    assert.ok(fallbackRes.proposal.evalScore >= 90);
+
+    // 4. Zero API keys persisted in SQLite
+    const rawDbBytes = fs.readFileSync(dbPath, 'utf8');
+    assert.equal(rawDbBytes.includes(secretGeminiKey), false, 'Gemini API key must never persist in SQLite');
+    assert.equal(rawDbBytes.includes(secretGroqKey), false, 'Groq API key must never persist in SQLite');
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('127. Official 90%-Off Indian SMB Rate Card (all 7 services), Bargaining Engine (AUTO_APPROVED_DISCOUNT vs ASI09 REQUIRES_OWNER_APPROVAL), Ananya/Priya/UPI wiring, CLI `pricing` & Telegram `/pricing`', async () => {
+  const { dir, dbPath } = makeTempDbPath('t127-pricing-catalog');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    // 1. Verify all 7 services exist with exact Standard Quote, Bargain Range, Hard Floor & Billing
+    assert.equal(AGENCY_PRICING_CATALOG.length, 7);
+    const expected = [
+      ['boutique_website', 3500, 500, 600, 2900, 'one_time', 2500],
+      ['website_redesign', 2500, 300, 500, 2000, 'one_time', undefined],
+      ['whatsapp_email_followup', 1800, 300, 500, 1300, 'one_time', undefined],
+      ['landing_page', 1500, 200, 300, 1200, 'one_time', undefined],
+      ['gmb_local_seo', 1200, 200, 300, 900, 'one_time', undefined],
+      ['monthly_care', 1000, 200, 200, 800, 'monthly', undefined],
+      ['audit_report', 500, 100, 200, 300, 'one_time', undefined],
+    ];
+
+    for (const [id, std, bMin, bMax, floor, billing, emergency] of expected) {
+      const svc = getPricingService(id);
+      assert.ok(svc, `Missing pricing service: ${id}`);
+      assert.equal(svc.standardQuoteInr, std, `${id} standardQuoteInr`);
+      assert.equal(svc.bargainDiscountMinInr, bMin, `${id} bargainDiscountMinInr`);
+      assert.equal(svc.bargainDiscountMaxInr, bMax, `${id} bargainDiscountMaxInr`);
+      assert.equal(svc.hardFloorInr, floor, `${id} hardFloorInr`);
+      assert.equal(svc.billing, billing, `${id} billing`);
+      assert.equal(svc.emergencyFloorInr, emergency, `${id} emergencyFloorInr`);
+    }
+    assert.equal(getPricingService('audit_report')?.freeHookOnWebsiteDeal, true);
+
+    // 2. Negotiation Engine: Standard Quote, Auto-Approved within Hard Floor, and Below-Floor ASI09 Escalation
+    const stdEval = evaluateNegotiationOffer('boutique_website', 3500, {
+      clientName: 'Arogya Dental Pune',
+    });
+    assert.equal(stdEval.decision, 'STANDARD_QUOTE');
+    assert.equal(stdEval.requiresOwnerApproval, false);
+    assert.equal(stdEval.approvedQuoteInr, 3500);
+    assert.equal(/\bcheap\b/i.test(stdEval.counterOfferScript), false, 'Must NEVER use the word cheap');
+    assert.match(stdEval.counterOfferScript, /AI-automated agency pricing|AI-Powered Agency/i);
+
+    const autoEval = evaluateNegotiationOffer('boutique_website', 2900, {
+      clientName: 'Arogya Dental Pune',
+    });
+    assert.equal(autoEval.decision, 'AUTO_APPROVED_DISCOUNT');
+    assert.equal(autoEval.requiresOwnerApproval, false);
+    assert.equal(autoEval.approvedQuoteInr, 2900);
+    assert.equal(autoEval.discountInr, 600);
+    assert.match(autoEval.ananyaScript, /Same-Day Confirmation Discount/i);
+    assert.match(autoEval.priyaScript, /Same-Day Confirmation Discount/i);
+    assert.equal(/\bcheap\b/i.test(autoEval.ananyaScript), false);
+
+    const belowFloor = evaluateNegotiationOffer('boutique_website', 2400, {
+      clientName: 'Arogya Dental Pune',
+      dealId: 'deal-price-127',
+    });
+    assert.equal(belowFloor.decision, 'REQUIRES_OWNER_APPROVAL');
+    assert.equal(belowFloor.requiresOwnerApproval, true);
+    assert.equal(belowFloor.approvedQuoteInr, null);
+    assert.match(belowFloor.ownerApprovalCardText || '', /Below-Floor Discount Request/i);
+    const belowBtns = belowFloor.ownerApprovalKeyboard?.inline_keyboard?.flat() || [];
+    assert.ok(belowBtns.some((b) => b.callback_data === 'price_approve:boutique_website:2400:deal-price-127'));
+    assert.ok(belowBtns.some((b) => b.callback_data === 'price_reject:boutique_website:2400:deal-price-127'));
+
+    // 3. Priya quote reply & onboarding email + UPI invoice email include Free Hosting ₹0 note
+    const priyaQuote = buildPriyaQuoteReply({
+      firstName: 'Dr. Kulkarni',
+      clientName: 'Arogya Dental Pune',
+      serviceId: 'boutique_website',
+      requestedInr: 3000,
+    });
+    assert.equal(priyaQuote.negotiation.decision, 'AUTO_APPROVED_DISCOUNT');
+    assert.match(priyaQuote.body, /Same-Day Confirmation Discount/i);
+    assert.match(priyaQuote.body, /Free hosting ₹0; custom \.in\/\.com domain at-actual if needed/i);
+
+    const priyaOnboard = buildPriyaOnboardingEmail({
+      firstName: 'Dr. Kulkarni',
+      clientName: 'Arogya Dental Pune',
+    });
+    assert.match(priyaOnboard.textBody, /Free hosting ₹0; custom \.in\/\.com domain at-actual if needed/i);
+
+    const upiEmail = buildWorkPreviewClientEmail({
+      firstName: 'Dr. Kulkarni',
+      clientName: 'Arogya Dental Pune',
+      niche: 'Dental Clinic',
+      scopeSummary: 'Boutique Business Website',
+      invoice: { invoiceId: 'inv-127', amountInr: 3500, dueDate: '2026-12-20' },
+      previewFilename: 'arogya-preview.html',
+      upiId: 'owner@upi',
+      payeeName: 'Praduman',
+      paymentLink: 'upi://pay?pa=owner@upi&am=3500&cu=INR',
+    });
+    assert.match(upiEmail.textBody, /Free hosting ₹0; custom \.in\/\.com domain at-actual if needed/i);
+    assert.match(upiEmail.htmlBody, /Free hosting &#8377;0; custom \.in\/\.com domain at-actual if needed/i);
+
+    // 4. Ananya below-floor escalation via processClientReply + Telegram `/pricing` & CLI `pricing`
+    const orch = createOfflineOrchestrator(storage);
+    const meetings = new BlackboardMeetingEngine(orch);
+    const tgCalls = [];
+    const mockTgFetch = async (url, init) => {
+      tgCalls.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 127 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const tgEnv = {
+      CORPOS_TELEGRAM_BOT_TOKEN: '123456:pricing-bot',
+      CORPOS_TELEGRAM_CHAT_ID: '777127',
+    };
+
+    const disc = await discoverAgencyLead(
+      orch,
+      {
+        niche: 'Dental Clinic',
+        clientName: 'Arogya Dental Pune',
+        contactName: 'Dr. Kulkarni',
+        contactEmail: 'kulkarni@arogyadental.in',
+        amountInr: 3500,
+      },
+      { env: tgEnv, fetchImpl: mockTgFetch },
+    );
+    await handleOwnerDealAction(orch, disc.deal.dealId, 'lead_approve', {
+      env: tgEnv,
+      fetchImpl: mockTgFetch,
+    });
+    tgCalls.length = 0;
+
+    const belowRes = await processClientReply(
+      orch,
+      disc.deal.dealId,
+      'Your quote is too expensive for our budget, can you do it for ₹2000?',
+      { env: tgEnv, fetchImpl: mockTgFetch },
+    );
+    assert.equal(belowRes.classification?.intent, 'OBJECTION_PRICE');
+    assert.match(belowRes.ownerPrompt || '', /Below-Floor Discount Request/i);
+    assert.ok(
+      belowRes.replyMarkup?.inline_keyboard?.flat().some((b) => b.callback_data?.startsWith('price_approve:boutique_website:2000:')),
+      'Below-floor objection must attach ASI09 price_approve inline button',
+    );
+
+    const tgPricing = await handleTelegramUpdate(
+      orch,
+      meetings,
+      {
+        update_id: 9701,
+        message: { message_id: 127, text: '/pricing', chat: { id: '777127' } },
+      },
+      { env: tgEnv, fetchImpl: mockTgFetch },
+    );
+    assert.equal(tgPricing.accepted, true);
+    assert.match(tgPricing.replyText, /Boutique Business Website/);
+    assert.match(tgPricing.replyText, /₹3,500/);
+    assert.match(tgPricing.replyText, /Free hosting ₹0/);
+
+    // CLI `node cli.mjs pricing`
+    const captured = [];
+    const origLog = console.log;
+    console.log = (...args) => captured.push(args.join(' '));
+    try {
+      await runCli(['pricing'], { dbPath, env: {} });
+    } finally {
+      console.log = origLog;
+    }
+    const cliPricingOut = captured.join('\n');
+    assert.equal(cliPricingOut.trim(), formatPricingRateCard().trim());
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('128. Smart Omnichannel Outreach Handoff (EMAIL, PHONE_WHATSAPP_DUAL with wa.me + call_script together, SOCIAL_DM_HANDOFF + bio phone upgrade), SQLite migration & CLI `outreach prepare`', async () => {
+  const { dir, dbPath } = makeTempDbPath('t128-omnichannel-outreach');
+  let storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    // 1. Mode 1: EMAIL
+    const emailPlan = prepareOmnichannelOutreach({
+      clientName: 'Deccan Dental Studio',
+      contactName: 'Dr. Deshmukh',
+      niche: 'Dental Clinic',
+      email: 'dr.deshmukh@deccandental.in',
+      phone: '9822012345',
+    });
+    assert.equal(emailPlan.ok, true);
+    assert.equal(emailPlan.primary_channel, 'EMAIL');
+    assert.equal(emailPlan.email, 'dr.deshmukh@deccandental.in');
+    assert.ok(emailPlan.email_subject && emailPlan.email_body);
+
+    // 2. Mode 2: PHONE_WHATSAPP_DUAL (no email, phone exists -> BOTH wa.me/91... AND call_script in SAME card)
+    const dualPlan = prepareOmnichannelOutreach(
+      {
+        clientName: 'Kothrud Fitness Hub',
+        contactName: 'Rohan Patil',
+        niche: 'Fitness Gym',
+        phone: '098765-43210',
+        previewUrl: 'https://preview.corpos.in/kothrud-fitness',
+      },
+      { language: 'marathi' },
+    );
+    assert.equal(dualPlan.ok, true);
+    assert.equal(dualPlan.primary_channel, 'PHONE_WHATSAPP_DUAL');
+    assert.equal(dualPlan.whatsapp_e164, '919876543210');
+    assert.equal(dualPlan.phone_e164, '+919876543210');
+    assert.ok(dualPlan.wa_me_url && dualPlan.wa_me_url.startsWith('https://wa.me/919876543210?text='));
+    assert.ok(dualPlan.call_script && dualPlan.call_script.length > 40);
+    assert.match(dualPlan.telegramCardText, /\+919876543210/);
+    assert.match(dualPlan.telegramCardText, /30-Second Calling Script/i);
+    const dualButtons = dualPlan.replyMarkup?.inline_keyboard?.flat() || [];
+    assert.ok(
+      dualButtons.some((b) => b.text === '💬 Send on WhatsApp' && b.url === dualPlan.wa_me_url),
+      'Telegram card must include [💬 Send on WhatsApp] inline URL button',
+    );
+
+    // 3. Mode 3A: SOCIAL_DM_HANDOFF (no email, no phone -> Instagram/Facebook DM + [📱 Open Profile & DM])
+    const igPlan = prepareOmnichannelOutreach({
+      clientName: 'Baner Glow Salon',
+      contactName: 'Snehal',
+      niche: 'Beauty Salon',
+      instagram: '@banerglowsalon',
+      bio: 'Bridal makeup & hair studio in Baner Pune. DM for bookings!',
+    });
+    assert.equal(igPlan.ok, true);
+    assert.equal(igPlan.primary_channel, 'SOCIAL_DM_HANDOFF');
+    assert.equal(igPlan.social_platform, 'instagram');
+    assert.equal(igPlan.social_handle, '@banerglowsalon');
+    assert.equal(igPlan.social_url, 'https://instagram.com/banerglowsalon');
+    assert.ok(igPlan.dm_text && igPlan.dm_text.length > 30);
+    const igButtons = igPlan.replyMarkup?.inline_keyboard?.flat() || [];
+    assert.ok(
+      igButtons.some((b) => b.text === '📱 Open Profile & DM' && b.url === 'https://instagram.com/banerglowsalon'),
+    );
+
+    const fbPlan = prepareOmnichannelOutreach({
+      clientName: 'Wakad Chai House',
+      niche: 'Cafe',
+      facebook: 'https://facebook.com/wakadchaihouse',
+    });
+    assert.equal(fbPlan.ok, true);
+    assert.equal(fbPlan.primary_channel, 'SOCIAL_DM_HANDOFF');
+    assert.equal(fbPlan.social_platform, 'facebook');
+
+    // 4. Mode 3B: Bio phone extraction automatically upgrades social lead -> PHONE_WHATSAPP_DUAL!
+    const bioUpgraded = prepareOmnichannelOutreach({
+      clientName: 'Aundh Ortho Care',
+      contactName: 'Dr. Joshi',
+      niche: 'Orthopedic Clinic',
+      instagram: 'https://instagram.com/aundhorthocare',
+      bio: 'Open Mon-Sat 10am-8pm | Appointments: +91 98230 55443',
+    });
+    assert.equal(bioUpgraded.ok, true);
+    assert.equal(bioUpgraded.primary_channel, 'PHONE_WHATSAPP_DUAL');
+    assert.equal(bioUpgraded.upgradedFromSocialBio, true);
+    assert.equal(bioUpgraded.whatsapp_e164, '919823055443');
+    assert.ok(bioUpgraded.wa_me_url?.startsWith('https://wa.me/919823055443?text='));
+    assert.ok(bioUpgraded.call_script && bioUpgraded.call_script.length > 40);
+
+    // 5. SQLite persistence (`primary_channel`, `whatsapp_e164`, `social_handle`) + CLI `outreach prepare`
+    const orch = createOfflineOrchestrator(storage);
+    const now = new Date().toISOString();
+    await storage.upsertCrmLead({
+      leadId: 'lead-omni-128',
+      companyName: 'Shivajinagar Dental Care',
+      contactName: 'Dr. Gokhale',
+      stage: 'NEW',
+      score: 85,
+      notes: 'Instagram: @shivajinagardental | Call or WhatsApp 9765011223',
+      draftOutreach: '',
+      approvalId: null,
+      consentGranted: false,
+      optedOut: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const outRes = await prepareOutreachForLeadOrDeal(orch, 'lead-omni-128');
+    assert.equal(outRes.ok, true);
+    assert.equal(outRes.plan?.primary_channel, 'PHONE_WHATSAPP_DUAL');
+    assert.equal(outRes.plan?.whatsapp_e164, '919765011223');
+
+    // Verify persistence across SQLite restart
+    storage.close();
+    storage = new SqliteStorageAdapter(dbPath);
+    await storage.init();
+    const reloadedLead = storage.getState().crmLeads.find((l) => l.leadId === 'lead-omni-128');
+    assert.ok(reloadedLead);
+    assert.equal(reloadedLead.primaryChannel, 'PHONE_WHATSAPP_DUAL');
+    assert.equal(reloadedLead.whatsappE164, '919765011223');
+    assert.equal(reloadedLead.socialHandle, '@shivajinagardental');
+
+    // Verify CLI `outreach prepare lead-omni-128`
+    const captured = [];
+    const origLog = console.log;
+    console.log = (...args) => captured.push(args.join(' '));
+    try {
+      await runCli(['outreach', 'prepare', 'lead-omni-128'], { dbPath, env: {} });
+    } finally {
+      console.log = origLog;
+    }
+    const cliOut = captured.join('\n');
+    assert.match(cliOut, /PHONE \+ WHATSAPP DUAL/);
+    assert.match(cliOut, /https:\/\/wa\.me\/919765011223\?text=/);
+    assert.match(cliOut, /30-Second Calling Script/i);
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('129. ₹0/month Cloud Pulse (`run-agency --once` and `cloud-pulse` alias) runs a single bounded cycle and exits cleanly with zero live network calls', async () => {
+  const { dir, dbPath } = makeTempDbPath('t129-cloud-pulse');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  let networkCalls = 0;
+  const strictNoNetFetch = async () => {
+    networkCalls += 1;
+    throw new Error('Unexpected live network call in hermetic cloud-pulse test');
+  };
+
+  try {
+    const orch = createOfflineOrchestrator(storage);
+    const meetings = new BlackboardMeetingEngine(orch);
+
+    // 1. Direct runCloudPulse() bounded single pass
+    const pulseRes = await runCloudPulse(orch, meetings, {
+      env: { CORPOS_OFFLINE_ONLY: '1' },
+      fetchImpl: strictNoNetFetch,
+      now: new Date('2026-12-12T06:00:00.000Z'), // Outside IST training slot
+    });
+    assert.equal(pulseRes.ok, true);
+    assert.equal(pulseRes.stoppedReason, 'ONCE');
+    assert.equal(pulseRes.cycles.length, 1);
+    assert.equal(pulseRes.cycles[0].maintenanceRan, true);
+    assert.ok(pulseRes.cycles[0].gmailAuthHealth, 'Single cycle must include Gmail OAuth health check');
+    assert.ok(pulseRes.cycles[0].selfHeal, 'Single cycle must include self-healing check');
+    assert.equal(networkCalls, 0);
+
+    // 2. CLI `run-agency --once` and `cloud-pulse` alias both complete bounded single pass cleanly
+    for (const argv of [['run-agency', '--once'], ['cloud-pulse']]) {
+      const captured = [];
+      const origLog = console.log;
+      console.log = (...args) => captured.push(args.join(' '));
+      try {
+        await runCli(argv, {
+          dbPath,
+          env: { CORPOS_OFFLINE_ONLY: '1' },
+          fetchImpl: strictNoNetFetch,
+        });
+      } finally {
+        console.log = origLog;
+      }
+      const out = captured.join('\n');
+      assert.match(out, /CorpOS Agency Runner Summary \(ONCE\)/);
+      assert.match(out, /Cycles: 1 \|/);
+    }
+    assert.equal(networkCalls, 0, 'Hermetic cloud-pulse must make zero network calls');
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('130. GitHub Actions `.github/workflows/corpos-cloud-pulse.yml` uses Node 24, 30-min cron, `run-agency --once`, secrets-only env, and zero hardcoded secrets', () => {
+  const workflowPath = path.resolve(process.cwd(), '.github/workflows/corpos-cloud-pulse.yml');
+  assert.equal(fs.existsSync(workflowPath), true, 'Expected .github/workflows/corpos-cloud-pulse.yml to exist');
+
+  const yaml = fs.readFileSync(workflowPath, 'utf8');
+  assert.match(yaml, /cron:\s*['"]\*\/30 \* \* \* \*['"]/);
+  assert.match(yaml, /workflow_dispatch:/);
+  assert.match(yaml, /runs-on:\s*ubuntu-latest/);
+  assert.match(yaml, /timeout-minutes:\s*5/);
+  assert.match(yaml, /actions\/setup-node@v4/);
+  assert.match(yaml, /node-version:\s*['"]?24['"]?/);
+  assert.match(yaml, /node cli\.mjs run-agency --once/);
+  assert.equal(/\bnpm\s+(?:ci|install)\b/i.test(yaml), false, 'Zero npm install needed for pure Node built-ins');
+  assert.equal(/git\s+commit|corpos\.sqlite/i.test(yaml), false, 'Workflow must never commit SQLite DB');
+
+  const requiredSecrets = [
+    'CORPOS_GMAIL_CLIENT_ID',
+    'CORPOS_GMAIL_CLIENT_SECRET',
+    'CORPOS_GMAIL_REFRESH_TOKEN',
+    'CORPOS_TELEGRAM_BOT_TOKEN',
+    'CORPOS_TELEGRAM_CHAT_ID',
+    'CORPOS_MONID_KEY',
+    'CORPOS_GEMINI_API_KEY',
+    'CORPOS_GROQ_API_KEY',
+    'CORPOS_OPENROUTER_API_KEY',
+    'CORPOS_UPI_ID',
+    'CORPOS_PAYEE_NAME',
+    'CORPOS_CF_EDGE_URL',
+    'CORPOS_CF_EDGE_SECRET',
+  ];
+  for (const key of requiredSecrets) {
+    assert.ok(
+      yaml.includes(`${key}: \${{ secrets.${key} }}`),
+      `Workflow must map secret ${key} via GitHub secrets`,
+    );
+  }
+
+  // DLP scan confirms zero hardcoded API keys/tokens in workflow file
+  assert.equal(scanForSecrets(yaml).clean, true, 'Workflow file must contain zero hardcoded secrets');
+});
+
+
 
 

@@ -13,6 +13,15 @@
  */
 
 import type { ClientBrief } from '../core/types.ts';
+import {
+  AGENCY_POSITIONING_TAGLINE,
+  FREE_HOSTING_DOMAIN_NOTE,
+  evaluateNegotiationOffer,
+  formatInr,
+  getPricingService,
+  type AgencyServiceId,
+  type NegotiationEvaluation,
+} from '../core/pricingCatalog.ts';
 import { escapeHtml } from './deliverableGenerator.ts';
 
 const INJECTION_PATTERNS: readonly RegExp[] = [
@@ -853,6 +862,7 @@ export function buildOnboardingQuestionnaireEmail(input: {
     ...questions,
     '',
     `Even a quick 2-minute reply with whichever details you have handy is completely fine—we will handle the layout and copy for you.`,
+    `(${AGENCY_POSITIONING_TAGLINE} — ${FREE_HOSTING_DOMAIN_NOTE}.)`,
     '',
     `Warm regards,`,
     signOffName,
@@ -881,7 +891,8 @@ export function buildOnboardingQuestionnaireEmail(input: {
           ${questionsHtml}
         </ol>
       </div>
-      <p style="margin:0 0 18px 0;">Even a short reply with whichever details you have handy is plenty—we will take care of the rest and send your live preview shortly.</p>
+      <p style="margin:0 0 12px 0;">Even a short reply with whichever details you have handy is plenty—we will take care of the rest and send your live preview shortly.</p>
+      <p style="margin:0 0 18px 0;font-size:13px;color:#475569;">${escapeHtml(AGENCY_POSITIONING_TAGLINE)} &mdash; ${escapeHtml(FREE_HOSTING_DOMAIN_NOTE)}.</p>
       <p style="margin:0;">Warm regards,<br /><strong>${safeSignOff}</strong></p>
     </div>
   </div>
@@ -892,6 +903,49 @@ export function buildOnboardingQuestionnaireEmail(input: {
 }
 
 export const buildPriyaOnboardingEmail = buildOnboardingQuestionnaireEmail;
+
+/**
+ * Priya's official 90%-off Rate Card quote & negotiation reply builder (`sales-support`).
+ * Uses `evaluateNegotiationOffer` so every quote follows Founding Client positioning,
+ * auto-approves within Hard Floor..Standard Quote, and escalates below-floor asks to Owner (ASI09).
+ */
+export function buildPriyaQuoteReply(input: {
+  firstName: string;
+  clientName: string;
+  serviceId?: AgencyServiceId;
+  requestedInr?: number | null;
+  dealId?: string;
+  payeeName?: string;
+}): {
+  subject: string;
+  body: string;
+  negotiation: NegotiationEvaluation;
+} {
+  const serviceId: AgencyServiceId = input.serviceId ?? 'boutique_website';
+  const service = getPricingService(serviceId) ?? getPricingService('boutique_website')!;
+  const requested =
+    typeof input.requestedInr === 'number' && Number.isFinite(input.requestedInr)
+      ? input.requestedInr
+      : service.standardQuoteInr;
+
+  const negotiation = evaluateNegotiationOffer(service.serviceId, requested, {
+    clientName: input.clientName,
+    dealId: input.dealId,
+  });
+
+  const signOff = input.payeeName ? `Priya (on behalf of ${input.payeeName})` : 'Priya';
+  const subject = `Founding Client Quote for ${input.clientName} - ₹${formatInr(negotiation.approvedQuoteInr ?? negotiation.standardQuoteInr)}`;
+  const body = [
+    `Hi ${input.firstName || 'there'},`,
+    '',
+    negotiation.priyaScript,
+    '',
+    `Warm regards,`,
+    signOff,
+  ].join('\n');
+
+  return { subject, body, negotiation };
+}
 
 /**
  * Priya's empathetic 3-question Revision Feedback email when a client shares vague

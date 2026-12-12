@@ -239,6 +239,9 @@ CREATE TABLE IF NOT EXISTS crm_leads (
   approval_id TEXT,
   consent_granted INTEGER NOT NULL DEFAULT 0,
   opted_out INTEGER NOT NULL DEFAULT 0,
+  primary_channel TEXT,
+  whatsapp_e164 TEXT,
+  social_handle TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 ) STRICT;
@@ -404,6 +407,9 @@ CREATE TABLE IF NOT EXISTS agency_deals (
   objection_type TEXT,
   objection_draft TEXT,
   gmail_thread_id TEXT,
+  primary_channel TEXT,
+  whatsapp_e164 TEXT,
+  social_handle TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 ) STRICT;
@@ -562,6 +568,15 @@ export class SqliteStorageAdapter {
       this.db.exec(
         'ALTER TABLE crm_leads ADD COLUMN opted_out INTEGER NOT NULL DEFAULT 0',
       );
+    }
+    if (!crmCols.has('primary_channel')) {
+      this.db.exec('ALTER TABLE crm_leads ADD COLUMN primary_channel TEXT');
+    }
+    if (!crmCols.has('whatsapp_e164')) {
+      this.db.exec('ALTER TABLE crm_leads ADD COLUMN whatsapp_e164 TEXT');
+    }
+    if (!crmCols.has('social_handle')) {
+      this.db.exec('ALTER TABLE crm_leads ADD COLUMN social_handle TEXT');
     }
 
     const sjRow = this.db
@@ -727,6 +742,16 @@ export class SqliteStorageAdapter {
     }
     if (!adColsV45.has('gmail_thread_id')) {
       this.db.exec('ALTER TABLE agency_deals ADD COLUMN gmail_thread_id TEXT');
+    }
+    // Idempotent v4.7 omnichannel outreach columns (never drops existing data)
+    if (!adColsV45.has('primary_channel')) {
+      this.db.exec('ALTER TABLE agency_deals ADD COLUMN primary_channel TEXT');
+    }
+    if (!adColsV45.has('whatsapp_e164')) {
+      this.db.exec('ALTER TABLE agency_deals ADD COLUMN whatsapp_e164 TEXT');
+    }
+    if (!adColsV45.has('social_handle')) {
+      this.db.exec('ALTER TABLE agency_deals ADD COLUMN social_handle TEXT');
     }
   }
 
@@ -1114,6 +1139,9 @@ export class SqliteStorageAdapter {
         approvalId: r.approval_id,
         consentGranted: Boolean(r.consent_granted),
         optedOut: Boolean(r.opted_out),
+        primaryChannel: r.primary_channel ?? null,
+        whatsappE164: r.whatsapp_e164 ?? null,
+        socialHandle: r.social_handle ?? null,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
       }));
@@ -1321,6 +1349,9 @@ export class SqliteStorageAdapter {
           objectionType: r.objection_type ?? null,
           objectionDraft: r.objection_draft ?? null,
           gmailThreadId: r.gmail_thread_id ?? null,
+          primaryChannel: r.primary_channel ?? null,
+          whatsappE164: r.whatsapp_e164 ?? null,
+          socialHandle: r.social_handle ?? null,
           createdAt: r.created_at,
           updatedAt: r.updated_at,
         };
@@ -1864,8 +1895,9 @@ export class SqliteStorageAdapter {
       .prepare(
         `INSERT INTO crm_leads (
           lead_id, company_name, contact_name, stage, score, notes,
-          draft_outreach, approval_id, consent_granted, opted_out, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          draft_outreach, approval_id, consent_granted, opted_out,
+          primary_channel, whatsapp_e164, social_handle, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(lead_id) DO UPDATE SET
           company_name = excluded.company_name,
           contact_name = excluded.contact_name,
@@ -1876,6 +1908,9 @@ export class SqliteStorageAdapter {
           approval_id = excluded.approval_id,
           consent_granted = excluded.consent_granted,
           opted_out = excluded.opted_out,
+          primary_channel = excluded.primary_channel,
+          whatsapp_e164 = excluded.whatsapp_e164,
+          social_handle = excluded.social_handle,
           updated_at = excluded.updated_at`,
       )
       .run(
@@ -1889,6 +1924,9 @@ export class SqliteStorageAdapter {
         lead.approvalId,
         lead.consentGranted ? 1 : 0,
         lead.optedOut ? 1 : 0,
+        lead.primaryChannel ?? null,
+        lead.whatsappE164 ?? null,
+        lead.socialHandle ?? null,
         lead.createdAt,
         lead.updatedAt,
       );
@@ -1897,6 +1935,9 @@ export class SqliteStorageAdapter {
         ...lead,
         consentGranted: Boolean(lead.consentGranted),
         optedOut: Boolean(lead.optedOut),
+        primaryChannel: lead.primaryChannel ?? null,
+        whatsappE164: lead.whatsappE164 ?? null,
+        socialHandle: lead.socialHandle ?? null,
       };
       const idx = this._cache.crmLeads.findIndex((l) => l.leadId === lead.leadId);
       if (idx >= 0) this._cache.crmLeads[idx] = normalized;
@@ -2254,8 +2295,9 @@ export class SqliteStorageAdapter {
           onboarding_status, client_brief_json, revision_count, revision_notes_json,
           lead_score, audit_json, last_contacted_at, snooze_until,
           objection_type, objection_draft, gmail_thread_id,
+          primary_channel, whatsapp_e164, social_handle,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(deal_id) DO UPDATE SET
           lead_id = excluded.lead_id,
           client_name = excluded.client_name,
@@ -2288,6 +2330,9 @@ export class SqliteStorageAdapter {
           objection_type = excluded.objection_type,
           objection_draft = excluded.objection_draft,
           gmail_thread_id = excluded.gmail_thread_id,
+          primary_channel = excluded.primary_channel,
+          whatsapp_e164 = excluded.whatsapp_e164,
+          social_handle = excluded.social_handle,
           updated_at = excluded.updated_at`,
       )
       .run(
@@ -2323,6 +2368,9 @@ export class SqliteStorageAdapter {
         deal.objectionType ?? null,
         deal.objectionDraft ?? null,
         deal.gmailThreadId ?? null,
+        deal.primaryChannel ?? null,
+        deal.whatsappE164 ?? null,
+        deal.socialHandle ?? null,
         deal.createdAt,
         deal.updatedAt,
       );

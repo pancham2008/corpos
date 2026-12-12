@@ -426,6 +426,7 @@ export function buildWorkPreviewClientEmail(input: {
     hasUpi ? `UPI ID: ${input.upiId}` : 'UPI / Bank Details: Reply to this email for transfer instructions.',
     `Invoice Reference: ${input.invoice.invoiceId} (Due: ${input.invoice.dueDate})`,
     hasUpi ? `Pay via UPI: ${input.paymentLink}` : '',
+    `Note: Free hosting ₹0; custom .in/.com domain at-actual if needed.`,
     '',
     `Once payment is confirmed, I will send over the clean production-ready website files right away.`,
     '',
@@ -502,6 +503,7 @@ export function buildWorkPreviewClientEmail(input: {
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;">
           ${paymentRowsHtml}
         </table>
+        <p style="margin:10px 0 0 0;font-size:12px;color:#475569;"><strong>Note:</strong> Free hosting &#8377;0; custom .in/.com domain at-actual if needed.</p>
         ${upiCtaHtml}
       </div>
 

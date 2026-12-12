@@ -64,8 +64,12 @@ export function getEdgeDrainConfig(
   envOverride?: Record<string, string | undefined>,
 ): { edgeUrl: string | null; edgeSecret: string | null; configured: boolean } {
   const env = resolveEnv(envOverride);
-  const rawUrl = String(env.CORPOS_EDGE_URL || '').trim().replace(/\/+$/, '');
-  const edgeSecret = String(env.CORPOS_EDGE_SECRET || '').trim() || null;
+  const rawUrl = String(env.CORPOS_EDGE_URL || env.CORPOS_CF_EDGE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const edgeSecret =
+    String(env.CORPOS_EDGE_SECRET || env.CORPOS_CF_EDGE_SECRET || '').trim() ||
+    null;
 
   let validUrl: string | null = null;
   if (rawUrl) {

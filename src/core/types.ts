@@ -306,6 +306,12 @@ export type CrmLeadStage =
   | 'OWNER_APPROVED'
   | 'CLOSED';
 
+export type OmnichannelPrimaryChannel =
+  | 'EMAIL'
+  | 'PHONE_WHATSAPP_DUAL'
+  | 'SOCIAL_DM_HANDOFF'
+  | 'NONE';
+
 export interface CrmLead {
   leadId: string;
   companyName: string;
@@ -317,6 +323,9 @@ export interface CrmLead {
   approvalId: string | null;
   consentGranted?: boolean;
   optedOut?: boolean;
+  primaryChannel?: OmnichannelPrimaryChannel | null;
+  whatsappE164?: string | null;
+  socialHandle?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -493,7 +502,9 @@ export type AuditEventType =
   | 'SOP_UPGRADED'
   | 'SOP_UPGRADE_REJECTED'
   | 'SOP_ROLLED_BACK'
-  | 'ACADEMY_ROTATION_RAN';
+  | 'ACADEMY_ROTATION_RAN'
+  | 'OMNICHANNEL_OUTREACH_PREPARED'
+  | 'PRICING_BELOW_FLOOR_ESCALATED';
 
 export interface AuditEntry {
   seq: number;
@@ -1270,6 +1281,9 @@ export interface AgencyDeal {
   objectionType?: ObjectionIntent | null;
   objectionDraft?: string | null;
   gmailThreadId?: string | null;
+  primaryChannel?: OmnichannelPrimaryChannel | null;
+  whatsappE164?: string | null;
+  socialHandle?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1542,6 +1556,9 @@ export interface SopEvalReport {
   missingOriginalConstraints: string[];
   addedRulesCount: number;
   invalidRules: string[];
+  hygienePassed?: boolean;
+  hygieneViolations?: string[];
+  rejectionReason?: string | null;
   reasons: string[];
   evaluatedAt: string;
 }
@@ -1622,6 +1639,7 @@ export interface AcademyTrainingCycleResult {
   capReached: boolean;
   telegramSent: boolean;
   replyMarkup?: TelegramInlineKeyboardMarkup;
+  distillationMode?: 'llm' | 'deterministic';
   summaryText: string;
   error?: string;
 }
