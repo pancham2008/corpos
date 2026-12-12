@@ -17,7 +17,11 @@
 import { nowIso } from '../core/crypto.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import { scanForSecrets } from '../core/security.ts';
-import type { StructuredWebsiteAudit, WebsiteAuditResult } from '../core/types.ts';
+import type {
+  SeoAuditFinding,
+  StructuredWebsiteAudit,
+  WebsiteAuditResult,
+} from '../core/types.ts';
 
 export const WEBSITE_AUDIT_TIMEOUT_MS = 8000;
 export const WEBSITE_AUDIT_MAX_BYTES = 50 * 1024; // 50 KB
@@ -369,6 +373,65 @@ function buildPainPointHook(signals: {
   return `Website ${gaps.join(' and ')} — adding a fast mobile + WhatsApp booking flow removes friction.`;
 }
 
+export const SCHEMA_JS_LIMITATION_NOTE =
+  'JS-rendered JSON-LD schema is unverified without browser/Rich Results Test.';
+
+/**
+ * Inspects static HTML (already capped <=50KB) for Technical & On-Page SEO signals.
+ * Critical Accuracy Rule: Plain fetch() HTML scraping CANNOT reliably detect
+ * JS-injected JSON-LD schema; absence in static HTML is marked UNVERIFIED_WITHOUT_BROWSER,
+ * NEVER falsely reported as "no schema found".
+ */
+function inspectStaticHtmlSeoSignals(rawHtml: string, cleanText: string): {
+  hasCanonical: boolean;
+  titleLength: number | null;
+  metaDescriptionLength: number | null;
+  h1Count: number;
+  missingImgAltCount: number;
+  hasStaticJsonLd: boolean;
+} {
+  const hasCanonical = /<link[^>]+rel=["']canonical["'][^>]*>/i.test(cleanText);
+  const titleMatch = cleanText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const titleText = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
+  const titleLength = titleMatch ? titleText.length : null;
+
+  const metaDescMatch =
+    cleanText.match(
+      /<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["'][^>]*>/i,
+    ) ||
+    cleanText.match(
+      /<meta[^>]+content=["']([^"']*)["'][^>]+name=["']description["'][^>]*>/i,
+    );
+  const metaDescriptionLength = metaDescMatch
+    ? metaDescMatch[1].replace(/\s+/g, ' ').trim().length
+    : null;
+
+  const h1Matches = cleanText.match(/<h1\b[^>]*>/gi);
+  const h1Count = h1Matches ? h1Matches.length : 0;
+
+  const imgTags = cleanText.match(/<img\b[^>]*>/gi) ?? [];
+  let missingImgAltCount = 0;
+  for (const tag of imgTags) {
+    if (!/\balt\s*=\s*["'][^"']+["']/i.test(tag)) {
+      missingImgAltCount += 1;
+    }
+  }
+
+  // Check rawHtml before script-stripping so valid static <script type="application/ld+json"> is detected
+  const hasStaticJsonLd = /<script[^>]+type=["']application\/ld\+json["'][^>]*>/i.test(
+    rawHtml,
+  );
+
+  return {
+    hasCanonical,
+    titleLength,
+    metaDescriptionLength,
+    h1Count,
+    missingImgAltCount,
+    hasStaticJsonLd,
+  };
+}
+
 /**
  * Kavya (sales-auditor) structured audit_json builder stored on agency_deals
  * and logged to deal_events (LEAD_AUDITED), then wired into Meera's outreach hook.
@@ -380,6 +443,12 @@ export function buildStructuredAuditJson(signals: {
   hasWhatsAppOrBookingCta: boolean;
   reachable?: boolean;
   ssrfBlocked?: boolean;
+  hasCanonical?: boolean;
+  titleLength?: number | null;
+  metaDescriptionLength?: number | null;
+  h1Count?: number;
+  missingImgAltCount?: number;
+  hasStaticJsonLd?: boolean;
 }): StructuredWebsiteAudit {
   if (!signals.hasWebsite) {
     return {
@@ -389,18 +458,139 @@ export function buildStructuredAuditJson(signals: {
       has_whatsapp_cta: false,
       pain_points: ['NO_WEBSITE'],
       primary_hook: 'Not showing up with a mobile-ready site or 1-click WhatsApp booking',
+      schema_status: 'NOT_APPLICABLE',
+      schema_note: 'No website URL listed; LocalBusiness schema should be included on the new site.',
+      seo_findings: [
+        {
+          impact: 'High',
+          tier: 'CRAWLABILITY',
+          evidence: 'No public website URL found on local listing.',
+          fix: 'Launch a mobile-first HTTPS business website with LocalBusiness JSON-LD, sitemap, and 1-click WhatsApp booking.',
+        },
+      ],
     };
   }
 
   const painPoints: string[] = [];
+  const seoFindings: SeoAuditFinding[] = [];
+
   if (signals.ssrfBlocked) {
     painPoints.push('SSRF_BLOCKED');
   } else if (signals.reachable === false) {
     painPoints.push('SITE_UNREACHABLE');
+    seoFindings.push({
+      impact: 'High',
+      tier: 'CRAWLABILITY',
+      evidence: 'Listed website URL failed to respond cleanly within the 8s fetch budget.',
+      fix: 'Restore HTTPS availability and verify robots.txt + XML sitemap crawlability.',
+    });
   }
-  if (!signals.hasHttps) painPoints.push('NO_HTTPS');
-  if (!signals.hasMobileViewport) painPoints.push('NO_MOBILE_VIEWPORT');
-  if (!signals.hasWhatsAppOrBookingCta) painPoints.push('NO_WHATSAPP_CTA');
+  if (!signals.hasHttps) {
+    painPoints.push('NO_HTTPS');
+    seoFindings.push({
+      impact: 'High',
+      tier: 'CRAWLABILITY',
+      evidence: 'Site served without HTTPS encryption.',
+      fix: 'Enable TLS/HTTPS with 301 HTTP-to-HTTPS redirect and canonical HTTPS URLs.',
+    });
+  }
+  if (signals.reachable && signals.hasCanonical === false) {
+    seoFindings.push({
+      impact: 'Medium',
+      tier: 'CRAWLABILITY',
+      evidence: 'No static <link rel="canonical"> tag observed in fetched HTML.',
+      fix: 'Add a self-referencing canonical URL and verify robots.txt + XML sitemap.',
+    });
+  }
+  if (!signals.hasMobileViewport) {
+    painPoints.push('NO_MOBILE_VIEWPORT');
+    seoFindings.push({
+      impact: 'High',
+      tier: 'TECHNICAL_CWV',
+      evidence: 'Missing <meta name="viewport"> tag in fetched HTML.',
+      fix: 'Add responsive mobile viewport meta tag and verify Core Web Vitals (LCP < 2.5s, INP < 200ms, CLS < 0.1).',
+    });
+  }
+  if (signals.reachable) {
+    if (signals.titleLength !== undefined) {
+      if (
+        signals.titleLength === null ||
+        signals.titleLength < 30 ||
+        signals.titleLength > 65
+      ) {
+        seoFindings.push({
+          impact: 'Medium',
+          tier: 'ON_PAGE',
+          evidence:
+            signals.titleLength === null
+              ? 'Missing <title> tag in static HTML.'
+              : `Title length is ${signals.titleLength} chars (target 50–60 chars).`,
+          fix: 'Write a unique 50–60 character <title> aligned with primary service + locality keyword.',
+        });
+      }
+    }
+    if (signals.metaDescriptionLength !== undefined) {
+      if (
+        signals.metaDescriptionLength === null ||
+        signals.metaDescriptionLength < 70 ||
+        signals.metaDescriptionLength > 165
+      ) {
+        seoFindings.push({
+          impact: 'Medium',
+          tier: 'ON_PAGE',
+          evidence:
+            signals.metaDescriptionLength === null
+              ? 'Missing meta description in static HTML.'
+              : `Meta description length is ${signals.metaDescriptionLength} chars (target 150–160 chars).`,
+          fix: 'Add a clear 150–160 character meta description highlighting outcome and location.',
+        });
+      }
+    }
+    if (typeof signals.h1Count === 'number' && signals.h1Count !== 1) {
+      seoFindings.push({
+        impact: 'Medium',
+        tier: 'ON_PAGE',
+        evidence: `Detected ${signals.h1Count} <h1> tags in static HTML (target: 1).`,
+        fix: 'Use a single <h1> headline aligned with the page primary keyword.',
+      });
+    }
+    if ((signals.missingImgAltCount ?? 0) > 0) {
+      seoFindings.push({
+        impact: 'Low',
+        tier: 'ON_PAGE',
+        evidence: `${signals.missingImgAltCount} <img> element(s) missing descriptive alt text.`,
+        fix: 'Add concise, descriptive alt attributes to every meaningful image.',
+      });
+    }
+  }
+  if (!signals.hasWhatsAppOrBookingCta) {
+    painPoints.push('NO_WHATSAPP_CTA');
+    seoFindings.push({
+      impact: 'High',
+      tier: 'EEAT_LOCAL',
+      evidence: 'No instant WhatsApp or appointment booking CTA found in static HTML.',
+      fix: 'Add ONE clear above-the-fold WhatsApp/booking CTA alongside consistent NAP and Google Business Profile link.',
+    });
+  }
+
+  let schemaStatus: StructuredWebsiteAudit['schema_status'] = 'UNVERIFIED_WITHOUT_BROWSER';
+  let schemaNote = SCHEMA_JS_LIMITATION_NOTE;
+  if (signals.ssrfBlocked || signals.reachable === false) {
+    schemaStatus = 'UNVERIFIED_WITHOUT_BROWSER';
+    schemaNote = SCHEMA_JS_LIMITATION_NOTE;
+  } else if (signals.hasStaticJsonLd) {
+    schemaStatus = 'STATIC_JSONLD_DETECTED';
+    schemaNote = 'Static JSON-LD <script type="application/ld+json"> detected in fetched HTML; validate via Rich Results Test.';
+  } else {
+    schemaStatus = 'UNVERIFIED_WITHOUT_BROWSER';
+    schemaNote = SCHEMA_JS_LIMITATION_NOTE;
+    seoFindings.push({
+      impact: 'Low',
+      tier: 'EEAT_LOCAL',
+      evidence: 'No static JSON-LD found in fetched HTML; JS-rendered schema is unverified without browser/Rich Results Test.',
+      fix: 'Verify LocalBusiness JSON-LD in Google Rich Results Test and confirm consistent NAP + Google Business Profile.',
+    });
+  }
 
   let primaryHook: string;
   if (signals.ssrfBlocked) {
@@ -424,6 +614,9 @@ export function buildStructuredAuditJson(signals: {
     has_whatsapp_cta: Boolean(signals.hasWhatsAppOrBookingCta),
     pain_points: painPoints,
     primary_hook: primaryHook,
+    schema_status: schemaStatus,
+    schema_note: schemaNote,
+    seo_findings: seoFindings,
   };
 }
 
@@ -680,6 +873,7 @@ export async function auditProspectWebsite(
     /(?:wa\.me\/|api\.whatsapp\.com|whatsapp|book\s+now|book\s+appointment|schedule\s+(?:a\s+)?(?:call|visit|demo)|calendly\.com|cal\.com)/i.test(
       cleanText,
     );
+  const staticSeo = inspectStaticHtmlSeoSignals(rawHtml, cleanText);
 
   const { publicEmail, publicPhone } = extractPublicContact(cleanText);
 
@@ -719,6 +913,7 @@ export async function auditProspectWebsite(
       hasMobileViewport,
       hasWhatsAppOrBookingCta,
       reachable: true,
+      ...staticSeo,
     }),
     injectionsStripped,
     bytesRead,

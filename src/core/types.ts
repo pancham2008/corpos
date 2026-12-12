@@ -1219,6 +1219,13 @@ export type AgencyDealStatus =
   | 'REVISION_FEEDBACK_NEEDED'
   | 'REVISION_PENDING_REBUILD';
 
+export interface SeoAuditFinding {
+  impact: 'High' | 'Medium' | 'Low';
+  tier: 'CRAWLABILITY' | 'TECHNICAL_CWV' | 'ON_PAGE' | 'EEAT_LOCAL';
+  evidence: string;
+  fix: string;
+}
+
 export interface StructuredWebsiteAudit {
   has_website: boolean;
   is_https: boolean;
@@ -1226,6 +1233,9 @@ export interface StructuredWebsiteAudit {
   has_whatsapp_cta: boolean;
   pain_points: string[];
   primary_hook: string;
+  schema_status?: 'STATIC_JSONLD_DETECTED' | 'UNVERIFIED_WITHOUT_BROWSER' | 'NOT_APPLICABLE';
+  schema_note?: string;
+  seo_findings?: SeoAuditFinding[];
 }
 
 export type ObjectionIntent =

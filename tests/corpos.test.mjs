@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.7.0 Automated Security & Architecture Test Suite (130 Tests)
+ * CorpOS v4.7.0 Automated Security & Architecture Test Suite (132 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
@@ -74,10 +74,12 @@ import {
   readEnvGatewayConfig,
 } from '../src/core/gateway.ts';
 import {
+  AGENT_SOP_ALIASES,
   AGENT_SOP_CONTRACTS,
   auditAllAgentSops,
   formatAgentSystemPrompt,
   getAgentSopContract,
+  resolveCanonicalAgentSopId,
 } from '../src/core/agentSops.ts';
 import { MemoryAccessError } from '../src/core/memory.ts';
 import { LEGAL_DISCLAIMER_STAMP } from '../src/core/analytics.ts';
@@ -167,6 +169,7 @@ import {
   scoreLeadQuality,
 } from '../src/agency/prospectFinder.ts';
 import {
+  SCHEMA_JS_LIMITATION_NOTE,
   assertSsrfSafeUrl,
   auditProspectWebsite,
   buildStructuredAuditJson,
@@ -13118,6 +13121,212 @@ test('130. GitHub Actions `.github/workflows/corpos-cloud-pulse.yml` uses Node 2
 
   // DLP scan confirms zero hardcoded API keys/tokens in workflow file
   assert.equal(scanForSecrets(yaml).clean, true, 'Workflow file must contain zero hardcoded secrets');
+});
+
+test('131. SOP Mastery Upgrade: 5 verified playbooks distilled across canonical specialists, aliases resolved, 41/41 SOP audit passes, and CLI `agent audit-sops` / `agent sop` succeed', async () => {
+  const { dir, dbPath } = makeTempDbPath('t131-sop-mastery');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    const { agents } = await createDefaultRegistry();
+    assert.equal(agents.length, 41, 'Registry must keep exactly 41 canonical agents');
+    assert.equal(Object.keys(AGENT_SOP_CONTRACTS).length, 41, 'AGENT_SOP_CONTRACTS must stay strictly 41 canonical keys');
+
+    // Canonical alias mappings
+    assert.equal(AGENT_SOP_ALIASES['sales-outreach'], 'sales-copywriter');
+    assert.equal(AGENT_SOP_ALIASES['sales-closer'], 'sales-portfolio');
+    assert.equal(resolveCanonicalAgentSopId('sales-outreach'), 'sales-copywriter');
+    assert.equal(resolveCanonicalAgentSopId('sales-closer'), 'sales-portfolio');
+    assert.equal(resolveCanonicalAgentSopId('eng-frontend'), 'eng-frontend');
+
+    const promptOf = (id) => {
+      const canonicalId = resolveCanonicalAgentSopId(id);
+      const agent = agents.find((a) => a.id === canonicalId);
+      assert.ok(agent, `Expected agent ${canonicalId}`);
+      const sop = getAgentSopContract(id);
+      assert.equal(sop.mission, AGENT_SOP_CONTRACTS[canonicalId].mission);
+      return formatAgentSystemPrompt(agent);
+    };
+
+    // Playbook 1: Frontend Design Aesthetics (Devansh + Zoya)
+    const devanshPrompt = promptOf('eng-frontend');
+    const zoyaPrompt = promptOf('qa-design-critic');
+    assert.match(devanshPrompt, /Inter\/Arial|uniform white-box/i);
+    assert.match(devanshPrompt, /display.*body typography/i);
+    assert.match(devanshPrompt, /CSS variables|dominant palette/i);
+    assert.match(devanshPrompt, /CSS-only staggered/i);
+    assert.match(devanshPrompt, /asymmetric|bento/i);
+    assert.match(devanshPrompt, /atmospheric depth|gradient meshes/i);
+    assert.match(zoyaPrompt, /typography distinctiveness/i);
+    assert.match(zoyaPrompt, /visual hierarchy/i);
+    assert.match(zoyaPrompt, />=\s*44px|44px/i);
+    assert.match(zoyaPrompt, /AI slop/i);
+
+    // Playbook 2: Conversion Copywriting & Zero-Fabrication (Sana + Priya + Ananya / sales-closer)
+    for (const id of ['mkt-content', 'sales-support', 'sales-closer']) {
+      const text = promptOf(id);
+      assert.match(text, /Clarity over cleverness/i, `${id} missing Clarity over cleverness`);
+      assert.match(text, /Outcomes over features/i, `${id} missing Outcomes over features`);
+      assert.match(text, /Specificity over buzzwords/i, `${id} missing Specificity over buzzwords`);
+      assert.match(text, /Feature.*Benefit.*Outcome/i, `${id} missing Feature -> Benefit -> Outcome`);
+      assert.match(text, /No-Fabrication|NEVER fabricate|never invent/i, `${id} missing No-Fabrication Rule`);
+      assert.match(text, /ONE clear (?:primary|low-friction) CTA above the fold|primary CTA/i, `${id} missing single primary CTA rule`);
+    }
+
+    // Playbook 3: Sales Automation & Outreach Discipline (Kabir + Meera / sales-outreach + Ananya / sales-closer)
+    for (const id of ['sales-followup', 'sales-outreach', 'sales-closer']) {
+      const text = promptOf(id);
+      assert.match(text, /concrete client value/i, `${id} missing concrete client value rule`);
+      assert.match(text, /real audit\/research findings|real audit/i, `${id} missing real audit personalization rule`);
+      assert.match(text, /mobile-scannable/i, `${id} missing mobile-scannable rule`);
+      assert.match(text, /View your free live preview/i, `${id} missing low-friction preview CTA`);
+      assert.match(text, /ASI09|Owner 1-Click Approval/i, `${id} missing ASI09 execution boundary`);
+      assert.match(text, /below-floor/i, `${id} missing below-floor pricing lock`);
+    }
+
+    // Playbook 4: Technical & Local SEO Audit Mastery (Kavya + Kunal)
+    for (const id of ['sales-auditor', 'mkt-seo']) {
+      const text = promptOf(id);
+      assert.match(text, /robots\.txt/i, `${id} missing crawlability tier`);
+      assert.match(text, /LCP\s*<\s*2\.5s/i, `${id} missing LCP target`);
+      assert.match(text, /INP\s*<\s*200ms/i, `${id} missing INP target`);
+      assert.match(text, /CLS\s*<\s*0\.1/i, `${id} missing CLS target`);
+      assert.match(text, /50.?60 chars/i, `${id} missing Title length spec`);
+      assert.match(text, /150.?160 chars/i, `${id} missing Meta Description spec`);
+      assert.match(text, /LocalBusiness/i, `${id} missing LocalBusiness schema`);
+      assert.match(text, /unverified without browser\/Rich Results Test/i, `${id} missing JS-schema honesty rule`);
+      assert.match(text, /no schema found/i, `${id} must explicitly prohibit falsely reporting no schema found`);
+      assert.match(text, /Impact.*High.*Medium.*Low/i, `${id} missing Impact priority structure`);
+    }
+
+    // Playbook 5: 3D Web Performance & Safety Guardrails (Devansh + Sameer + Zoya)
+    for (const id of ['eng-frontend', 'eng-devops', 'qa-design-critic']) {
+      const text = promptOf(id);
+      assert.match(text, /dpr.*\[1,\s*1\.5\]|\[1,\s*1\.5\]/i, `${id} missing mobile dpr cap`);
+      assert.match(text, /instanced|shared geometry/i, `${id} missing instanced/shared geometry rule`);
+      assert.match(text, /webglcontextlost/i, `${id} missing webglcontextlost recovery`);
+      assert.match(text, /2D DOM fallback/i, `${id} missing 2D DOM fallback`);
+      assert.match(text, /document\.hidden|tab is hidden/i, `${id} missing tab-hidden animation pause`);
+      assert.match(text, /prefers-reduced-motion/i, `${id} missing prefers-reduced-motion rule`);
+    }
+
+    // Full 41/41 SOP Audit passes 100%
+    const audit = auditAllAgentSops(agents);
+    assert.equal(audit.total, 41);
+    assert.equal(audit.passed, 41, `Unexpected SOP audit failures: ${JSON.stringify(audit.failures)}`);
+    assert.equal(audit.failures.length, 0);
+
+    // CLI `agent audit-sops` and alias `agent sop sales-outreach` / `agent sop sales-closer`
+    for (const argv of [
+      ['agent', 'audit-sops'],
+      ['agent', 'sop', 'sales-outreach'],
+      ['agent', 'sop', 'sales-closer'],
+    ]) {
+      const captured = [];
+      const origLog = console.log;
+      console.log = (...args) => captured.push(args.join(' '));
+      try {
+        await runCli(argv, { dbPath, env: {} });
+      } finally {
+        console.log = origLog;
+      }
+      const out = captured.join('\n');
+      if (argv[1] === 'audit-sops') {
+        assert.match(out, /41\/41 PASSED/);
+      } else if (argv[2] === 'sales-outreach') {
+        assert.match(out, /sales-copywriter/);
+        assert.match(out, /View your free live preview/i);
+      } else if (argv[2] === 'sales-closer') {
+        assert.match(out, /sales-portfolio/);
+        assert.match(out, /Clarity over cleverness/i);
+      }
+    }
+  } finally {
+    storage.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('132. Kavya Website Auditor enforces 4-tier SEO Impact/Evidence/Fix findings and honest JS-injected JSON-LD schema limitation (never falsely claims "no schema found")', async () => {
+  // 1. HTTPS SPA page with NO static JSON-LD, missing meta description, duplicate H1, and missing img alt
+  const spaHtml = `<!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <title>Arogya</title>
+    </head>
+    <body>
+      <h1>Arogya Dental</h1>
+      <h1>Welcome</h1>
+      <img src="/clinic.jpg" />
+      <a href="https://wa.me/919822012345">WhatsApp</a>
+      <script>window.__APP__ = { schemaInjectedAtRuntime: true };</script>
+    </body>
+  </html>`;
+
+  const spaRes = await auditProspectWebsite(null, 'https://arogyadental.example.in', {
+    fetchImpl: async () =>
+      new Response(spaHtml, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      }),
+  });
+
+  assert.equal(spaRes.reachable, true);
+  assert.equal(spaRes.structuredAudit.schema_status, 'UNVERIFIED_WITHOUT_BROWSER');
+  assert.equal(spaRes.structuredAudit.schema_note, SCHEMA_JS_LIMITATION_NOTE);
+  assert.match(spaRes.structuredAudit.schema_note || '', /unverified without browser\/Rich Results Test/i);
+
+  const findings = spaRes.structuredAudit.seo_findings || [];
+  assert.ok(findings.length >= 4, 'Expected prioritized 4-tier SEO findings');
+  for (const f of findings) {
+    assert.ok(['High', 'Medium', 'Low'].includes(f.impact));
+    assert.ok(['CRAWLABILITY', 'TECHNICAL_CWV', 'ON_PAGE', 'EEAT_LOCAL'].includes(f.tier));
+    assert.ok(f.evidence.length > 5 && f.fix.length > 5);
+    assert.equal(/\bno schema found\b/i.test(f.evidence), false, 'Must NEVER falsely report "no schema found"');
+  }
+  assert.ok(findings.some((f) => f.tier === 'CRAWLABILITY' && /canonical/i.test(f.evidence)));
+  assert.ok(findings.some((f) => f.tier === 'ON_PAGE' && /meta description/i.test(f.evidence)));
+  assert.ok(findings.some((f) => f.tier === 'ON_PAGE' && /<h1>/i.test(f.evidence)));
+  assert.ok(findings.some((f) => f.tier === 'ON_PAGE' && /alt/i.test(f.evidence)));
+  assert.ok(
+    findings.some(
+      (f) => f.tier === 'EEAT_LOCAL' && /unverified without browser\/Rich Results Test/i.test(f.evidence),
+    ),
+  );
+
+  // 2. Static page WITH static <script type="application/ld+json"> -> STATIC_JSONLD_DETECTED
+  const staticSchemaHtml = `<!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <link rel="canonical" href="https://deccanclinic.example.in/" />
+      <title>Deccan Dental Clinic Pune — Root Canal & Implants Care</title>
+      <meta name="description" content="Trusted dental clinic in Deccan Pune offering painless root canal, dental implants, and same-day WhatsApp appointment booking with Dr. Deshmukh." />
+      <script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":"Deccan Dental Clinic"}</script>
+    </head>
+    <body>
+      <h1>Deccan Dental Clinic in Pune</h1>
+      <img src="/clinic.jpg" alt="Deccan Dental Clinic reception in Pune" />
+      <a href="https://wa.me/919822012345">Book on WhatsApp</a>
+    </body>
+  </html>`;
+
+  const staticRes = await auditProspectWebsite(null, 'https://deccanclinic.example.in', {
+    fetchImpl: async () =>
+      new Response(staticSchemaHtml, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      }),
+  });
+
+  assert.equal(staticRes.reachable, true);
+  assert.equal(staticRes.structuredAudit.schema_status, 'STATIC_JSONLD_DETECTED');
+  assert.match(staticRes.structuredAudit.schema_note || '', /Static JSON-LD/i);
+  assert.equal((staticRes.structuredAudit.seo_findings || []).length, 0, 'Well-formed static HTML should have zero static SEO findings');
 });
 
 

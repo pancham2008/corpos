@@ -51,7 +51,11 @@ import { BlackboardMeetingEngine } from './src/core/meetings.ts';
 import { runProactiveDiscoveryCycle } from './src/core/proactiveCeo.ts';
 import { runAutonomousTick } from './src/core/scheduler.ts';
 import { runWatchdogSweep } from './src/core/watchdog.ts';
-import { auditAllAgentSops, formatAgentSystemPrompt } from './src/core/agentSops.ts';
+import {
+  auditAllAgentSops,
+  formatAgentSystemPrompt,
+  resolveCanonicalAgentSopId,
+} from './src/core/agentSops.ts';
 import { computeOperationalBiReport, runDataQualityAudit } from './src/core/analytics.ts';
 import { CORE_DEPARTMENTS } from './src/core/registry.ts';
 import { verifyAuditChain } from './src/core/security.ts';
@@ -1629,7 +1633,8 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
         if (!targetId) {
           throw new Error('Usage: node cli.mjs agent sop <agent_id>');
         }
-        const agent = agents.find((a) => a.id === targetId);
+        const canonicalId = resolveCanonicalAgentSopId(targetId);
+        const agent = agents.find((a) => a.id === canonicalId);
         if (!agent) {
           const validIds = agents.map((a) => a.id).join(', ');
           throw new Error(`Unknown agent "${targetId}". Valid agent IDs: ${validIds}`);
