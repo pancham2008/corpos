@@ -472,7 +472,10 @@ export type AuditEventType =
   | 'DEAL_FOLLOWUP_SENT'
   | 'DEAL_OBJECTION_DETECTED'
   | 'DEAL_OBJECTION_SENT'
-  | 'DEAL_SNOOZED';
+  | 'DEAL_SNOOZED'
+  | 'GMAIL_TOKEN_REFRESHED'
+  | 'SELF_HEAL_CYCLE'
+  | 'EDGE_DRAINED';
 
 export interface AuditEntry {
   seq: number;

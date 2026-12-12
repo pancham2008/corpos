@@ -1,12 +1,13 @@
 /**
- * CorpOS v4.5.0 Automated Security & Architecture Test Suite (96 Tests)
+ * CorpOS v4.6.0 Automated Security & Architecture Test Suite (102 Tests)
  * Runner: `node --test tests/corpos.test.mjs`
  */
 
 // Hermetic test isolation: strip any developer-exported live provider keys,
 // model overrides, integration tokens, UPI credentials, WhatsApp/Places keys,
-// and external worker URLs before running the suite so zero accidental live
-// network calls occur even when keys are exported in the shell.
+// Gmail OAuth refresh credentials, Cloudflare Edge secrets, and external worker URLs
+// before running the suite so zero accidental live network calls occur even when keys
+// are exported in the shell.
 for (const envKey of [
   'CORPOS_GEMINI_KEY',
   'CORPOS_GROQ_KEY',
@@ -22,9 +23,16 @@ for (const envKey of [
   'CORPOS_A2A_WORKER_URL',
   'CORPOS_TELEGRAM_BOT_TOKEN',
   'CORPOS_TELEGRAM_CHAT_ID',
+  'CORPOS_TELEGRAM_WEBHOOK_SECRET',
   'CORPOS_GITHUB_TOKEN',
   'CORPOS_TAVILY_KEY',
   'CORPOS_GMAIL_TOKEN',
+  'CORPOS_GMAIL_ACCESS_TOKEN',
+  'CORPOS_GMAIL_CLIENT_ID',
+  'CORPOS_GMAIL_CLIENT_SECRET',
+  'CORPOS_GMAIL_REFRESH_TOKEN',
+  'CORPOS_EDGE_URL',
+  'CORPOS_EDGE_SECRET',
   'CORPOS_YOUTUBE_TOKEN',
   'CORPOS_UPI_ID',
   'CORPOS_PAYEE_NAME',
@@ -42,6 +50,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { SqliteStorageAdapter } from '../src/storage/sqliteAdapter.mjs';
 import { CorpOSOrchestrator } from '../src/core/orchestrator.ts';
@@ -186,8 +195,23 @@ import {
   buildRfc2822Base64Url,
   decodeBase64Url,
   encodeRfc2047Subject,
+  getGmailAuthMode,
+  gmailAuthedFetch,
+  resetGmailTokenCache,
+  resolveGmailAccessToken,
   sendAuthorizedEmail,
 } from '../src/integrations/gmailClient.ts';
+import {
+  drainEdgeEvents,
+  getEdgeDrainConfig,
+} from '../src/integrations/edgeDrainClient.ts';
+import {
+  collectAuthSystemHealth,
+  formatAuthHealthReport,
+  formatSelfHealingSummary,
+  runSelfHealingCycle,
+} from '../src/core/selfHealing.ts';
+import { runAgencyLoop, runAgencyOnce } from '../src/agency/runAgency.ts';
 import {
   fetchChannelStats,
   prepareVideoDraft,
@@ -226,7 +250,7 @@ test('1. node:sqlite STRICT schema, WAL mode, foreign keys, and FTS5 sync trigge
     assert.equal(pragmas.journal_mode.toLowerCase(), 'wal');
     assert.equal(pragmas.foreign_keys, 1);
     assert.equal(pragmas.busy_timeout, 5000);
-    assert.equal(state.agents.length, 37);
+    assert.equal(state.agents.length, 38);
     assert.equal(state.mcpTools.length, 45);
     assert.equal(state.scheduledJobs.length, 5);
 
@@ -777,7 +801,7 @@ test('15. Full 12-Department, 32-Agent Organization with signed manifests & A2A 
   try {
     const state = await storage.init();
     assert.equal(CORE_DEPARTMENTS.length, 12);
-    assert.equal(state.agents.length, 37);
+    assert.equal(state.agents.length, 38);
 
     const expectedV3Ids = [
       'exec-cso',
@@ -1071,7 +1095,7 @@ test('19. Termux Local Control Server (127.0.0.1): Bearer auth, CORS allowlist, 
       'https://praduman-supanekar.github.io',
     );
     const overview = await ghOrigin.json();
-    assert.equal(overview.state.agents.length, 37);
+    assert.equal(overview.state.agents.length, 38);
     assert.equal(overview.departments.length, 12);
 
     // 4. Open SSE stream and verify live state_updated event on mutation
@@ -1189,7 +1213,7 @@ test('21. CLI v3.0.0 approvals, approve, reject, and scan licenses commands work
   try {
     const initRes = runCli(['init']);
     assert.equal(initRes.status, 0, initRes.stderr);
-    assert.match(initRes.stdout, /12 departments, 37 agents, 45 signed MCP tools/);
+    assert.match(initRes.stdout, /12 departments, 38 agents, 45 signed MCP tools/);
 
     const objRes = runCli(['objective', 'Audit PocketPDF Security & Prepare Release']);
     assert.equal(objRes.status, 0, objRes.stderr);
@@ -1270,14 +1294,14 @@ test('22. Idempotent v1.0.0 -> v3.0.0 SQLite DB migration upgrades 10-agent DB t
     // Reopen and run init() twice to verify migration + idempotency
     storage = new SqliteStorageAdapter(dbPath);
     const migratedState = await storage.init();
-    assert.equal(migratedState.agents.length, 37);
+    assert.equal(migratedState.agents.length, 38);
     assert.equal(migratedState.mcpTools.length, 45);
     assert.equal(migratedState.scheduledJobs.length, 5);
     assert.equal(migratedState.tasks.length, preTasksCount);
     assert.equal(migratedState.auditLog.length, preAuditCount);
 
     const secondInitState = await storage.init();
-    assert.equal(secondInitState.agents.length, 37);
+    assert.equal(secondInitState.agents.length, 38);
     assert.equal(secondInitState.mcpTools.length, 45);
     assert.equal(secondInitState.tasks.length, preTasksCount);
 
@@ -1683,7 +1707,7 @@ test('26. Idempotent v2.0.0 -> v3.0.0 SQLite migration upgrades 16-agent DB to 2
     // Reopen and migrate
     storage = new SqliteStorageAdapter(dbPath);
     const upgraded = await storage.init();
-    assert.equal(upgraded.agents.length, 37);
+    assert.equal(upgraded.agents.length, 38);
     assert.equal(upgraded.mcpTools.length, 45);
     assert.equal(upgraded.scheduledJobs.length, 5);
     assert.equal(upgraded.tasks.length, preTasksCount);
@@ -2015,7 +2039,7 @@ test('32. Idempotent v3.0.0 -> v4.0.0 SQLite migration preserves all rows, widen
     const preAgents = storage.getState().agents.length;
     const preTasks = storage.getState().tasks.length;
     const preAudit = storage.getState().auditLog.length;
-    assert.equal(preAgents, 37);
+    assert.equal(preAgents, 38);
 
     // Simulate a legacy v3.0.0 SQLite schema:
     // - Drop Stage 4A tables
@@ -2374,7 +2398,7 @@ test('36. Telegram Owner Bot rejects foreign chat_id and executes Owner /status,
     );
     assert.equal(statusRes.accepted, true);
     assert.match(statusRes.replyText, /CorpOS Status \(CorpOS Autonomous HQ\)/);
-    assert.match(statusRes.replyText, /Agents: 37\/37 ACTIVE/);
+    assert.match(statusRes.replyText, /Agents: 38\/38 ACTIVE/);
     assert.equal(sentPayloads.length, 1);
 
     // 3. Owner /approvals lists pending ticket
@@ -4188,7 +4212,7 @@ test('52. Idempotent v4.0.0-stage4c SQLite migration preserves existing data, en
     storage = new SqliteStorageAdapter(dbPath);
     await storage.init();
     assert.equal(storage.getState().tasks.length, beforeTasksCount);
-    assert.equal(storage.getState().agents.length, 37);
+    assert.equal(storage.getState().agents.length, 38);
 
     const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
     assert.equal(chain.valid, true);
@@ -4695,7 +4719,7 @@ test('58. Full Disaster Recovery E2E: AES-256-GCM encrypted VACUUM INTO backup -
     // 4. Reopen restored DB and verify 100% state + intact SHA-256 audit chain
     storage = new SqliteStorageAdapter(dbPath);
     const restored = await storage.init();
-    assert.equal(restored.agents.length, 37);
+    assert.equal(restored.agents.length, 38);
     assert.equal(restored.tasks.length, expectedTasks);
     assert.equal(restored.invoices.length, expectedInvoices);
     assert.equal(restored.invoices[0].invoiceId, agencyRes.invoice.invoiceId);
@@ -4910,7 +4934,7 @@ test('60. Idempotent v4.0.0-stage4c -> v4.0.0 SQLite migration adds crm_leads co
     // Reopen and run v4.1.0 migration
     storage = new SqliteStorageAdapter(dbPath);
     const migrated = await storage.init();
-    assert.equal(migrated.agents.length, 37);
+    assert.equal(migrated.agents.length, 38);
     assert.equal(migrated.tasks.length, beforeTasks);
     assert.equal(migrated.crmLeads.length, beforeLeads);
     assert.equal(migrated.auditLog.length, beforeAudit);
@@ -4992,9 +5016,9 @@ test('61. 32 unique-named agents migration upgrades legacy 29-agent DB cleanly w
     const beforeTasks = storage.getState().tasks.length;
     const beforeAudit = storage.getState().auditLog.length;
 
-    // Simulate a legacy v4.0.0 29-agent DB with old generic names & without the 8 new specialists
+    // Simulate a legacy v4.0.0 29-agent DB with old generic names & without the 9 new specialists
     storage.db.exec(`
-      DELETE FROM agents WHERE id IN ('sales-copywriter', 'sales-followup', 'sales-portfolio', 'sales-prospector', 'sales-auditor', 'ops-telegram-router', 'eng-frontend', 'qa-design-critic');
+      DELETE FROM agents WHERE id IN ('sales-copywriter', 'sales-followup', 'sales-portfolio', 'sales-prospector', 'sales-auditor', 'ops-telegram-router', 'eng-frontend', 'qa-design-critic', 'ops-auth-keeper');
       UPDATE agents SET name = 'Nexus CEO' WHERE id = 'exec-ceo';
       UPDATE agents SET name = 'Sales & CRM Director' WHERE id = 'sales-director';
     `);
@@ -5002,16 +5026,16 @@ test('61. 32 unique-named agents migration upgrades legacy 29-agent DB cleanly w
     assert.equal(legacyCount, 29);
     storage.close();
 
-    // Reopen -> idempotent migration upgrades to 37 unique human-named agents
+    // Reopen -> idempotent migration upgrades to 38 unique human-named agents
     storage = new SqliteStorageAdapter(dbPath);
     const upgraded = await storage.init();
-    assert.equal(upgraded.agents.length, 37);
+    assert.equal(upgraded.agents.length, 38);
     assert.equal(upgraded.tasks.length, beforeTasks);
     assert.equal(upgraded.auditLog.length, beforeAudit);
 
-    // Every single one of the 37 agents must have a unique, non-empty name
+    // Every single one of the 38 agents must have a unique, non-empty name
     const uniqueNames = new Set(upgraded.agents.map((a) => a.name));
-    assert.equal(uniqueNames.size, 37);
+    assert.equal(uniqueNames.size, 38);
 
     const byId = new Map(upgraded.agents.map((a) => [a.id, a]));
     assert.equal(byId.get('exec-ceo')?.name, 'Aarav (CEO)');
@@ -5663,7 +5687,7 @@ test('68. Idempotent SQLite STRICT migration for sample_projects and agency_deal
     storage.close();
     storage = new SqliteStorageAdapter(dbPath);
     const second = await storage.init();
-    assert.equal(second.agents.length, 37);
+    assert.equal(second.agents.length, 38);
     assert.ok(second.sampleProjects.length >= 3);
     const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
     assert.equal(chain.valid, true);
@@ -5673,7 +5697,7 @@ test('68. Idempotent SQLite STRICT migration for sample_projects and agency_deal
   }
 });
 
-test('69. Virtual Office maps all 37 unique-named agents across 6 zones and derives real-time visual states strictly from SQLite data', async () => {
+test('69. Virtual Office maps all 38 unique-named agents across 6 zones and derives real-time visual states strictly from SQLite data', async () => {
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
@@ -5682,11 +5706,11 @@ test('69. Virtual Office maps all 37 unique-named agents across 6 zones and deri
     });
     const orch = new CorpOSOrchestrator(storage, gateway);
 
-    // Verify 6 architectural zones map all 37 agents with zero duplicates or omissions
+    // Verify 6 architectural zones map all 38 agents with zero duplicates or omissions
     assert.equal(OFFICE_ZONES.length, 6);
     const mappedIds = OFFICE_ZONES.flatMap((z) => [...z.agentIds]);
-    assert.equal(mappedIds.length, 37);
-    assert.equal(new Set(mappedIds).size, 37);
+    assert.equal(mappedIds.length, 38);
+    assert.equal(new Set(mappedIds).size, 38);
 
     // Pause one agent, quarantine another, and create a real pending agency deal gate
     await orch.setAgentStatus('mkt-seo', 'PAUSED');
@@ -5701,7 +5725,7 @@ test('69. Virtual Office maps all 37 unique-named agents across 6 zones and deri
     assert.equal(discovered.ok, true);
 
     const presences = buildVirtualOfficePresences(storage.getState());
-    assert.equal(presences.length, 37);
+    assert.equal(presences.length, 38);
 
     const kunal = presences.find((p) => p.agent.id === 'mkt-seo');
     const arjun = presences.find((p) => p.agent.id === 'sec-appsec');
@@ -5717,7 +5741,7 @@ test('69. Virtual Office maps all 37 unique-named agents across 6 zones and deri
     assert.equal(aarav?.visualState, 'IDLE');
 
     // Filter helpers return exact real subsets
-    assert.equal(filterOfficeAgents(presences, 'all').length, 37);
+    assert.equal(filterOfficeAgents(presences, 'all').length, 38);
     assert.equal(filterOfficeAgents(presences, 'sales_floor').length, 10);
     assert.equal(filterOfficeAgents(presences, 'engineering_lab').length, 6);
     assert.ok(
@@ -5815,21 +5839,21 @@ test('71. Idempotent 32 -> 34 agent SQLite migration adds Raghav (sales-prospect
     const preInvoices = storage.getState().invoices.length;
     const preAudits = storage.getState().auditLog.length;
 
-    // Simulate legacy 32-agent DB by deleting sales-prospector, sales-auditor, ops-telegram-router, eng-frontend, qa-design-critic + company_brain rows
+    // Simulate legacy 32-agent DB by deleting sales-prospector, sales-auditor, ops-telegram-router, eng-frontend, qa-design-critic, ops-auth-keeper + company_brain rows
     storage.db.exec(`
-      DELETE FROM agent_prompt_versions WHERE agent_id IN ('sales-prospector', 'sales-auditor', 'ops-telegram-router', 'eng-frontend', 'qa-design-critic');
-      DELETE FROM agents WHERE id IN ('sales-prospector', 'sales-auditor', 'ops-telegram-router', 'eng-frontend', 'qa-design-critic');
+      DELETE FROM agent_prompt_versions WHERE agent_id IN ('sales-prospector', 'sales-auditor', 'ops-telegram-router', 'eng-frontend', 'qa-design-critic', 'ops-auth-keeper');
+      DELETE FROM agents WHERE id IN ('sales-prospector', 'sales-auditor', 'ops-telegram-router', 'eng-frontend', 'qa-design-critic', 'ops-auth-keeper');
       DELETE FROM company_brain;
     `);
     const countBefore = storage.db.prepare('SELECT COUNT(*) AS c FROM agents').get().c;
     assert.equal(countBefore, 32);
     storage.close();
 
-    // Re-open -> idempotent 32 -> 37 migration runs automatically
+    // Re-open -> idempotent 32 -> 38 migration runs automatically
     storage = new SqliteStorageAdapter(dbPath);
     const upgraded = await storage.init();
-    assert.equal(upgraded.agents.length, 37);
-    assert.equal(new Set(upgraded.agents.map((a) => a.name)).size, 37);
+    assert.equal(upgraded.agents.length, 38);
+    assert.equal(new Set(upgraded.agents.map((a) => a.name)).size, 38);
     assert.equal(upgraded.tasks.length, preTasks);
     assert.equal(upgraded.agencyDeals.length, preDeals);
     assert.equal(upgraded.invoices.length, preInvoices);
@@ -6455,21 +6479,22 @@ test('76. Monday CEO Revenue Digest (Naina -> Aarav), CLI agency commands & Clou
   }
 });
 
-test('77. 3D Virtual Office spatial layout maps all 37 agents across 6 zones without desk collisions and gathers Scrum team around Round Conference Table', async () => {
+test('77. 3D Virtual Office spatial layout maps all 38 agents across 6 zones without desk collisions and gathers Scrum team around Round Conference Table', async () => {
   const storage = new SqliteStorageAdapter(':memory:');
   try {
     await storage.init();
     const orch = createOfflineOrchestrator(storage);
     const state = storage.getState();
 
-    // 1. All 6 zones and all 37 agents (including Raghav, Kavya, Vikrant, Devansh & Zoya) have deterministic 3D desk poses
+    // 1. All 6 zones and all 38 agents (including Raghav, Kavya, Vikrant, Devansh, Zoya & Aryan) have deterministic 3D desk poses
     assert.equal(OFFICE_ZONES_3D.length, 6);
     const layout = buildDesk3DLayout();
     const poseList = Object.values(layout);
-    assert.equal(poseList.length, 37, 'All 37 agents must have 3D desk coordinates');
+    assert.equal(poseList.length, 38, 'All 38 agents must have 3D desk coordinates');
     assert.ok(layout['sales-prospector'], 'Raghav (sales-prospector) must have a 3D desk');
     assert.ok(layout['sales-auditor'], 'Kavya (sales-auditor) must have a 3D desk');
     assert.ok(layout['ops-telegram-router'], 'Vikrant (ops-telegram-router) must have a 3D desk');
+    assert.ok(layout['ops-auth-keeper'], 'Aryan (ops-auth-keeper) must have a 3D desk');
     assert.ok(layout['eng-frontend'], 'Devansh (eng-frontend) must have a 3D desk');
     assert.ok(layout['qa-design-critic'], 'Zoya (qa-design-critic) must have a 3D desk');
     assert.equal(layout['sales-prospector'].zoneId, 'sales_growth');
@@ -7301,7 +7326,7 @@ test('81. Agent #35 Vikrant (ops-telegram-router), upgraded Priya (sales-support
 
   try {
     const initial = storage.getState();
-    assert.equal(initial.agents.length, 37);
+    assert.equal(initial.agents.length, 38);
     const vikrant = initial.agents.find((a) => a.id === 'ops-telegram-router');
     assert.ok(vikrant, 'Agent #35 ops-telegram-router (Vikrant) must exist');
     assert.equal(vikrant.name, 'Vikrant (Telegram)');
@@ -7315,10 +7340,10 @@ test('81. Agent #35 Vikrant (ops-telegram-router), upgraded Priya (sales-support
     assert.equal(priya.title, 'Client Onboarding & Revision Lead');
     assert.equal(await verifyCapabilityManifest(priya.manifest), true);
 
-    // Simulate a legacy 34-agent pre-v4.3 DB (without Vikrant, Devansh, Zoya & old agency_deals schema)
+    // Simulate a legacy 34-agent pre-v4.3 DB (without Vikrant, Devansh, Zoya, Aryan & old agency_deals schema)
     storage.db.exec(`
-      DELETE FROM agent_prompt_versions WHERE agent_id IN ('ops-telegram-router', 'eng-frontend', 'qa-design-critic');
-      DELETE FROM agents WHERE id IN ('ops-telegram-router', 'eng-frontend', 'qa-design-critic');
+      DELETE FROM agent_prompt_versions WHERE agent_id IN ('ops-telegram-router', 'eng-frontend', 'qa-design-critic', 'ops-auth-keeper');
+      DELETE FROM agents WHERE id IN ('ops-telegram-router', 'eng-frontend', 'qa-design-critic', 'ops-auth-keeper');
       DROP TABLE agency_deals;
       CREATE TABLE agency_deals (
         deal_id TEXT PRIMARY KEY,
@@ -7363,10 +7388,10 @@ test('81. Agent #35 Vikrant (ops-telegram-router), upgraded Priya (sales-support
     assert.equal(storage.db.prepare('SELECT COUNT(*) AS c FROM agents').get().c, 34);
     storage.close();
 
-    // Reopen -> idempotent migration upgrades 34 -> 37 AND migrates agency_deals columns + CHECK constraint
+    // Reopen -> idempotent migration upgrades 34 -> 38 AND migrates agency_deals columns + CHECK constraint
     storage = new SqliteStorageAdapter(dbPath);
     const migrated = await storage.init();
-    assert.equal(migrated.agents.length, 37);
+    assert.equal(migrated.agents.length, 38);
     assert.ok(migrated.agents.find((a) => a.id === 'ops-telegram-router'));
 
     const legacyDeal = migrated.agencyDeals.find((d) => d.dealId === 'deal-legacy-v4');
@@ -7673,7 +7698,7 @@ test('83. Zero-bash Telegram Owner slash commands: /status (35 agents + deals + 
       { env, fetchImpl: mockFetch },
     );
     assert.equal(statusRes.accepted, true);
-    assert.match(statusRes.replyText, /Agents: 37\/37 ACTIVE/);
+    assert.match(statusRes.replyText, /Agents: 38\/38 ACTIVE/);
     assert.match(statusRes.replyText, /Active Deals:/);
     assert.match(statusRes.replyText, /Memory RSS:/);
 
@@ -8003,7 +8028,7 @@ test('86. HARD_OPT_OUT unconditionally overrides revision and onboarding intents
   }
 });
 
-test('87. 37-agent registry adds Devansh (eng-frontend) & Zoya (qa-design-critic), aligns Aditi & Meera SOPs, and migrates 35 -> 37 idempotently', async () => {
+test('87. 38-agent registry includes Devansh (eng-frontend) & Zoya (qa-design-critic), aligns Aditi & Meera SOPs, and migrates 35 -> 38 idempotently', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corpos-t87-'));
   const dbPath = path.join(dir, 'corpos.sqlite');
   let storage = new SqliteStorageAdapter(dbPath);
@@ -8011,10 +8036,10 @@ test('87. 37-agent registry adds Devansh (eng-frontend) & Zoya (qa-design-critic
 
   try {
     const state = storage.getState();
-    assert.equal(state.agents.length, 37);
+    assert.equal(state.agents.length, 38);
     assert.equal(CORE_DEPARTMENTS.length, 12);
     assert.equal(state.mcpTools.length, 45);
-    assert.equal(new Set(state.agents.map((a) => a.name)).size, 37);
+    assert.equal(new Set(state.agents.map((a) => a.name)).size, 38);
 
     const devansh = state.agents.find((a) => a.id === 'eng-frontend');
     const zoya = state.agents.find((a) => a.id === 'qa-design-critic');
@@ -8039,19 +8064,20 @@ test('87. 37-agent registry adds Devansh (eng-frontend) & Zoya (qa-design-critic
     assert.match(aditi.agentCard.description, /Web Studio/i);
     assert.match(meera.agentCard.description, /Web Studio/i);
 
-    // Simulate legacy 35-agent DB and verify idempotent 35 -> 37 migration
+    // Simulate legacy 35-agent DB and verify idempotent 35 -> 38 migration
     storage.db.exec(`
-      DELETE FROM agent_prompt_versions WHERE agent_id IN ('eng-frontend', 'qa-design-critic');
-      DELETE FROM agents WHERE id IN ('eng-frontend', 'qa-design-critic');
+      DELETE FROM agent_prompt_versions WHERE agent_id IN ('eng-frontend', 'qa-design-critic', 'ops-auth-keeper');
+      DELETE FROM agents WHERE id IN ('eng-frontend', 'qa-design-critic', 'ops-auth-keeper');
     `);
     assert.equal(storage.db.prepare('SELECT COUNT(*) AS c FROM agents').get().c, 35);
     storage.close();
 
     storage = new SqliteStorageAdapter(dbPath);
     const upgraded = await storage.init();
-    assert.equal(upgraded.agents.length, 37);
+    assert.equal(upgraded.agents.length, 38);
     assert.ok(upgraded.agents.find((a) => a.id === 'eng-frontend'));
     assert.ok(upgraded.agents.find((a) => a.id === 'qa-design-critic'));
+    assert.ok(upgraded.agents.find((a) => a.id === 'ops-auth-keeper'));
   } finally {
     storage.close();
   }
@@ -9125,6 +9151,940 @@ test('96. HARD_OPT_OUT unconditionally overrides all 4 Indian SMB objections, bl
     }
   }
 });
+
+/**
+ * Helper: real in-memory SQLite D1 binding initialized with `edge/d1-schema.sql`
+ * for hermetic Cloudflare Worker tests.
+ */
+function createSqliteD1Binding() {
+  const db = new DatabaseSync(':memory:');
+  const schemaSql = fs.readFileSync(path.resolve('edge/d1-schema.sql'), 'utf8');
+  db.exec(schemaSql);
+  return {
+    db,
+    prepare(sql) {
+      let boundArgs = [];
+      return {
+        bind(...args) {
+          boundArgs = args;
+          return this;
+        },
+        async run() {
+          const stmt = db.prepare(sql);
+          const info = stmt.run(...boundArgs);
+          return { success: true, meta: { changes: Number(info.changes ?? 0) } };
+        },
+        async first() {
+          const stmt = db.prepare(sql);
+          const row = stmt.get(...boundArgs);
+          return row ?? null;
+        },
+        async all() {
+          const stmt = db.prepare(sql);
+          const rows = stmt.all(...boundArgs);
+          return { results: rows };
+        },
+      };
+    },
+  };
+}
+
+test('97. 38-agent registry adds Aryan (#38 ops-auth-keeper), migrates 37 -> 38 idempotently preserving rows & SHA-256 chain, and maps 2D/3D Virtual Office with zero desk collisions', async () => {
+  const { dir, dbPath } = makeTempDbPath('t97-aryan38');
+  let storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    const state = storage.getState();
+    assert.equal(state.agents.length, 38);
+    assert.equal(new Set(state.agents.map((a) => a.name)).size, 38);
+
+    const aryan = state.agents.find((a) => a.id === 'ops-auth-keeper');
+    assert.ok(aryan, 'Agent #38 Aryan (ops-auth-keeper) must exist');
+    assert.equal(aryan.name, 'Aryan (Auth Keeper)');
+    assert.equal(aryan.title, 'OAuth & API Continuity Specialist');
+    assert.equal(aryan.department, 'operations');
+    assert.equal(aryan.managerId, 'ops-coo');
+    assert.equal(await verifyCapabilityManifest(aryan.manifest), true);
+    assert.match(aryan.agentCard.description, /CORPOS_GMAIL_REFRESH_TOKEN/);
+    assert.match(aryan.agentCard.description, /401/);
+
+    // Verify 2D Virtual Office covers all 38 agents across 6 zones with zero duplicates
+    const mapped2D = OFFICE_ZONES.flatMap((z) => [...z.agentIds]);
+    assert.equal(mapped2D.length, 38);
+    assert.equal(new Set(mapped2D).size, 38);
+    const opsZone2D = OFFICE_ZONES.find((z) => z.id === 'ops_admin');
+    assert.ok(opsZone2D?.agentIds.includes('ops-auth-keeper'));
+
+    // Verify 3D Virtual Office maps all 38 agents with zero desk collisions (>= 1.5m apart)
+    const layout3D = buildDesk3DLayout();
+    const poses = Object.values(layout3D);
+    assert.equal(poses.length, 38);
+    assert.equal(layout3D['ops-auth-keeper'].zoneId, 'ops_admin');
+    for (let i = 0; i < poses.length; i += 1) {
+      for (let j = i + 1; j < poses.length; j += 1) {
+        const dx = poses[i].x - poses[j].x;
+        const dz = poses[i].z - poses[j].z;
+        const dist = Math.hypot(dx, dz);
+        assert.ok(
+          dist >= 1.5,
+          `3D desk collision between ${poses[i].agentId} and ${poses[j].agentId}: ${dist.toFixed(2)}m`,
+        );
+      }
+    }
+
+    // Create sample data, simulate legacy 37-agent DB, and verify idempotent 37 -> 38 migration
+    const orch = createOfflineOrchestrator(storage);
+    const deal = await discoverAgencyLead(orch, {
+      niche: 'Dental Clinic',
+      clientName: 'Apex Smile Studio',
+      contactName: 'Dr. Nair',
+      contactEmail: 'nair@apexsmile.example',
+      amountInr: 18000,
+    });
+    const beforeAuditCount = storage.getState().auditLog.length;
+    const beforeDealsCount = storage.getState().agencyDeals.length;
+
+    storage.db.exec(`
+      DELETE FROM agent_prompt_versions WHERE agent_id = 'ops-auth-keeper';
+      DELETE FROM agents WHERE id = 'ops-auth-keeper';
+    `);
+    assert.equal(storage.db.prepare('SELECT COUNT(*) AS c FROM agents').get().c, 37);
+    storage.close();
+
+    // First reopen migrates 37 -> 38
+    storage = new SqliteStorageAdapter(dbPath);
+    const migrated = await storage.init();
+    assert.equal(migrated.agents.length, 38);
+    assert.ok(migrated.agents.find((a) => a.id === 'ops-auth-keeper'));
+    assert.equal(migrated.agencyDeals.length, beforeDealsCount);
+    assert.ok(migrated.agencyDeals.some((d) => d.dealId === deal.deal.dealId));
+    assert.equal(migrated.auditLog.length, beforeAuditCount);
+
+    // Second reopen is strictly idempotent
+    storage.close();
+    storage = new SqliteStorageAdapter(dbPath);
+    const migratedAgain = await storage.init();
+    assert.equal(migratedAgain.agents.length, 38);
+    const chain = await verifyAuditChain(storage.readAuditLogFromDisk());
+    assert.equal(chain.valid, true);
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('98. Native Gmail OAuth auto-refresh (Aryan #38) caches tokens in memory, auto-recovers 401 via 1-shot retry, preserves static 401 error, and stores ZERO tokens in SQLite', async () => {
+  const { dir, dbPath } = makeTempDbPath('t98-gmail-refresh');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+  resetGmailTokenCache();
+
+  const REFRESH_SECRET = 'rfr_secret_never_persist_998877';
+  const CLIENT_SECRET = 'cls_secret_never_persist_445566';
+  const ACCESS_TOKEN_1 = 'ya29.volatile_token_initial_1111';
+  const ACCESS_TOKEN_2 = 'ya29.volatile_token_refreshed_2222';
+
+  try {
+    const orch = createOfflineOrchestrator(storage);
+    const envAuto = {
+      CORPOS_GMAIL_CLIENT_ID: 'client-id-123.apps.googleusercontent.com',
+      CORPOS_GMAIL_CLIENT_SECRET: CLIENT_SECRET,
+      CORPOS_GMAIL_REFRESH_TOKEN: REFRESH_SECRET,
+    };
+
+    let oauthCalls = 0;
+    let sendCalls = 0;
+    const mockFetch = async (url, init = {}) => {
+      const urlStr = String(url);
+      if (urlStr === 'https://oauth2.googleapis.com/token') {
+        oauthCalls += 1;
+        assert.equal(init.method, 'POST');
+        const bodyText = String(init.body || '');
+        assert.match(bodyText, /grant_type=refresh_token/);
+        assert.match(bodyText, /refresh_token=rfr_secret_never_persist_998877/);
+        const token = oauthCalls === 1 ? ACCESS_TOKEN_1 : ACCESS_TOKEN_2;
+        return new Response(
+          JSON.stringify({ access_token: token, expires_in: 3600, token_type: 'Bearer' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (urlStr.includes('/gmail/v1/users/me/messages/send')) {
+        sendCalls += 1;
+        const auth = String(init.headers?.Authorization || init.headers?.authorization || '');
+        if (sendCalls === 1) {
+          assert.equal(auth, `Bearer ${ACCESS_TOKEN_1}`);
+          return new Response(JSON.stringify({ error: { code: 401, message: 'Invalid Credentials' } }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        assert.equal(auth, `Bearer ${ACCESS_TOKEN_2}`);
+        return new Response(JSON.stringify({ id: 'gmail-msg-auto-retry-01' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected URL in mockFetch: ${urlStr}`);
+    };
+
+    // 1. First resolve fetches from Google OAuth2; second resolve hits volatile in-memory cache (>60s TTL)
+    const t1 = await resolveGmailAccessToken({ env: envAuto, fetchImpl: mockFetch });
+    const t2 = await resolveGmailAccessToken({ env: envAuto, fetchImpl: mockFetch });
+    assert.equal(t1, ACCESS_TOKEN_1);
+    assert.equal(t2, ACCESS_TOKEN_1);
+    assert.equal(oauthCalls, 1, 'Second resolve must hit in-memory cache without re-posting OAuth2');
+
+    // 2. Gmail messages/send returns 401 on cached token -> auto-refreshes once -> succeeds on retry
+    const sendRes = await sendAuthorizedEmail(
+      orch,
+      {
+        to: 'clinic@example.com',
+        subject: 'Website Preview Ready',
+        body: 'Hi Doctor, sharing your preview website link.',
+        actorId: 'human-owner',
+        ownerApproved: true,
+        contactRecord: { email: 'clinic@example.com', consentGranted: true, optedOut: false },
+      },
+      { env: envAuto, fetchImpl: mockFetch },
+    );
+    assert.equal(sendRes.ok, true);
+    assert.equal(sendRes.status, 'SENT');
+    assert.equal(sendRes.messageId, 'gmail-msg-auto-retry-01');
+    assert.equal(oauthCalls, 2, 'Should refresh exactly once on 401');
+    assert.equal(sendCalls, 2, 'Should retry messages/send exactly once');
+
+    // 3. Verify GMAIL_TOKEN_REFRESHED audit event was logged WITHOUT any token substring
+    const refreshAudit = storage
+      .getState()
+      .auditLog.find((a) => a.eventType === 'GMAIL_TOKEN_REFRESHED');
+    assert.ok(refreshAudit, 'Expected GMAIL_TOKEN_REFRESHED audit entry');
+    assert.equal(refreshAudit.actorId, 'ops-auth-keeper');
+    assert.equal(refreshAudit.details.includes(ACCESS_TOKEN_1), false);
+    assert.equal(refreshAudit.details.includes(ACCESS_TOKEN_2), false);
+    assert.equal(refreshAudit.details.includes(REFRESH_SECRET), false);
+    assert.equal(refreshAudit.details.includes(CLIENT_SECRET), false);
+
+    // 4. Static token mode without refresh creds preserves existing clear 401 failure
+    resetGmailTokenCache();
+    let staticSendCalls = 0;
+    const staticFetch = async () => {
+      staticSendCalls += 1;
+      return new Response('Unauthorized', { status: 401 });
+    };
+    const staticRes = await sendAuthorizedEmail(
+      orch,
+      {
+        to: 'clinic@example.com',
+        subject: 'Static Token Check',
+        body: 'Testing static token 401 behavior.',
+        actorId: 'human-owner',
+        ownerApproved: true,
+        contactRecord: { email: 'clinic@example.com', consentGranted: true, optedOut: false },
+      },
+      {
+        env: { CORPOS_GMAIL_ACCESS_TOKEN: 'ya29.static_only_token_3333' },
+        fetchImpl: staticFetch,
+      },
+    );
+    assert.equal(staticRes.ok, false);
+    assert.equal(staticRes.status, 'ERROR');
+    assert.match(staticRes.reason || '', /401/);
+    assert.equal(staticSendCalls, 1, 'Static token without refresh creds must NOT loop retries');
+
+    // 5. Scan entire SQLite file bytes -> ZERO tokens or client secrets persisted
+    storage.close();
+    const sqliteRaw = fs.readFileSync(dbPath, 'utf8');
+    for (const secret of [
+      ACCESS_TOKEN_1,
+      ACCESS_TOKEN_2,
+      REFRESH_SECRET,
+      CLIENT_SECRET,
+      'ya29.static_only_token_3333',
+    ]) {
+      assert.equal(
+        sqliteRaw.includes(secret),
+        false,
+        `Secret "${secret.slice(0, 12)}..." MUST NEVER appear in SQLite`,
+      );
+    }
+  } finally {
+    resetGmailTokenCache();
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('99. Auth & System Health diagnostics (`node cli.mjs auth health` and Telegram `/health`) report Gmail modes, Telegram/Edge status, WAL+SHA-256 OK, DLQ, and RSS MB', async () => {
+  const { dir, dbPath } = makeTempDbPath('t99-auth-health');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    const orch = createOfflineOrchestrator(storage);
+    const meetings = new BlackboardMeetingEngine(orch);
+
+    // 1. Check all 3 Gmail Auth Modes
+    assert.equal(getGmailAuthMode({}), 'UNCONFIGURED');
+    assert.equal(
+      getGmailAuthMode({ CORPOS_GMAIL_ACCESS_TOKEN: 'tok_static' }),
+      'STATIC_TOKEN_ONLY',
+    );
+    assert.equal(
+      getGmailAuthMode({
+        CORPOS_GMAIL_CLIENT_ID: 'cid',
+        CORPOS_GMAIL_CLIENT_SECRET: 'csec',
+        CORPOS_GMAIL_REFRESH_TOKEN: 'rfr',
+      }),
+      'AUTO_REFRESH_READY',
+    );
+
+    // 2. Collect structured health report & verify Telegram `/health` via Vikrant
+    const envConfigured = {
+      CORPOS_GMAIL_CLIENT_ID: 'cid',
+      CORPOS_GMAIL_CLIENT_SECRET: 'csec',
+      CORPOS_GMAIL_REFRESH_TOKEN: 'rfr',
+      CORPOS_TELEGRAM_BOT_TOKEN: '123456:fake-bot',
+      CORPOS_TELEGRAM_CHAT_ID: '888001',
+      CORPOS_EDGE_URL: 'https://corpos-edge.example.workers.dev',
+      CORPOS_EDGE_SECRET: 'edge-secret-test',
+    };
+    const report = await collectAuthSystemHealth(orch, envConfigured);
+    assert.equal(report.gmailAuthMode, 'AUTO_REFRESH_READY');
+    assert.equal(report.telegramBotStatus, 'CONFIGURED');
+    assert.equal(report.cloudflareEdgeStatus, 'CONFIGURED');
+    assert.equal(report.auditChainStatus, 'OK');
+    assert.equal(report.openDlqCount, 0);
+    assert.ok(report.rssMb > 0);
+    assert.equal(report.agentCount, 38);
+
+    const sentPayloads = [];
+    const tgHealth = await handleTelegramUpdate(
+      orch,
+      meetings,
+      {
+        update_id: 99001,
+        message: {
+          message_id: 101,
+          text: '/health',
+          chat: { id: '888001' },
+        },
+      },
+      {
+        env: envConfigured,
+        fetchImpl: async (_url, init) => {
+          sentPayloads.push(JSON.parse(String(init?.body || '{}')));
+          return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), {
+            status: 200,
+          });
+        },
+      },
+    );
+    assert.equal(tgHealth.accepted, true);
+    assert.match(tgHealth.replyText, /AUTO_REFRESH_READY/);
+    assert.match(tgHealth.replyText, /Telegram Bot Status:\s+CONFIGURED/);
+    assert.match(tgHealth.replyText, /Cloudflare Edge Webhook:\s+CONFIGURED/);
+    assert.match(tgHealth.replyText, /SHA-256=OK/);
+    assert.match(tgHealth.replyText, /Process RSS Memory:/);
+    assert.equal(sentPayloads.length, 1);
+
+    // 3. Spawn `node cli.mjs auth health` on isolated temp DB
+    storage.close();
+    const cliRes = spawnSync(process.execPath, ['cli.mjs', 'auth', 'health'], {
+      env: {
+        ...process.env,
+        CORPOS_DB_PATH: dbPath,
+        CORPOS_GMAIL_ACCESS_TOKEN: 'static-test-token',
+      },
+      encoding: 'utf8',
+    });
+    assert.equal(cliRes.status, 0, `auth health CLI failed: ${cliRes.stderr}`);
+    assert.match(cliRes.stdout, /Gmail Auth Mode:\s+STATIC_TOKEN_ONLY/);
+    assert.match(cliRes.stdout, /Telegram Bot Status:\s+UNCONFIGURED/);
+    assert.match(cliRes.stdout, /SHA-256=OK/);
+    assert.match(cliRes.stdout, /38 agents/);
+    // Ensure raw token is never echoed in CLI output
+    assert.equal(cliRes.stdout.includes('static-test-token'), false);
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('100. Cloudflare Worker POST /telegram-webhook, GET /edge/drain, POST /edge/ack & Termux drainEdgeEvents enforce secret/chat locks, immediate 200 callback ack, and idempotent D1 drain', async () => {
+  resetLeadIntakeRateLimiter();
+  const d1 = createSqliteD1Binding();
+  const workerEnv = {
+    EDGE_DB: d1,
+    CORPOS_TELEGRAM_WEBHOOK_SECRET: 'tg-hook-secret-2026',
+    CORPOS_TELEGRAM_CHAT_ID: '777001',
+    CORPOS_EDGE_SECRET: 'edge-bearer-secret-2026',
+  };
+
+  // 1. POST /telegram-webhook rejects invalid webhook secret with 403
+  const badSecretResp = await handleEdgeRequest(
+    new Request('https://corpos.edge.dev/telegram-webhook', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Telegram-Bot-Api-Secret-Token': 'wrong-secret',
+      },
+      body: JSON.stringify({
+        update_id: 5001,
+        message: { message_id: 1, chat: { id: 777001 }, text: '/status' },
+      }),
+    }),
+    workerEnv,
+  );
+  assert.equal(badSecretResp.status, 403);
+
+  // 2. POST /telegram-webhook rejects foreign chat_id with 403
+  const foreignChatResp = await handleEdgeRequest(
+    new Request('https://corpos.edge.dev/telegram-webhook', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Telegram-Bot-Api-Secret-Token': 'tg-hook-secret-2026',
+      },
+      body: JSON.stringify({
+        update_id: 5002,
+        callback_query: {
+          id: 'cbq-foreign',
+          from: { id: 999999 },
+          message: { message_id: 2, chat: { id: 999999 } },
+          data: 'cb:lead_approve:deal-1',
+        },
+      }),
+    }),
+    workerEnv,
+  );
+  assert.equal(foreignChatResp.status, 403);
+
+  // 3. Valid owner callback_query returns immediate 200 answerCallbackQuery JSON & buffers idempotently
+  const callbackPayload = {
+    update_id: 5003,
+    callback_query: {
+      id: 'cbq-owner-5003',
+      from: { id: 777001 },
+      message: { message_id: 33, chat: { id: 777001 } },
+      data: 'noop',
+    },
+  };
+  const okCbResp = await handleEdgeRequest(
+    new Request('https://corpos.edge.dev/telegram-webhook', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Telegram-Bot-Api-Secret-Token': 'tg-hook-secret-2026',
+      },
+      body: JSON.stringify(callbackPayload),
+    }),
+    workerEnv,
+  );
+  assert.equal(okCbResp.status, 200);
+  const okCbJson = await okCbResp.json();
+  assert.equal(okCbJson.method, 'answerCallbackQuery');
+  assert.equal(okCbJson.callback_query_id, 'cbq-owner-5003');
+  assert.equal(okCbJson.text, 'Queued for CorpOS!');
+
+  // Duplicate delivery of update_id=5003 must remain idempotent (1 row in D1)
+  const dupCbResp = await handleEdgeRequest(
+    new Request('https://corpos.edge.dev/telegram-webhook', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Telegram-Bot-Api-Secret-Token': 'tg-hook-secret-2026',
+      },
+      body: JSON.stringify(callbackPayload),
+    }),
+    workerEnv,
+  );
+  assert.equal(dupCbResp.status, 200);
+  assert.equal(
+    d1.db.prepare('SELECT COUNT(*) AS c FROM edge_events').get().c,
+    1,
+    'Duplicate update_id must not create duplicate D1 rows',
+  );
+
+  // Also queue an inbound web lead via POST /lead-intake to verify mixed drain
+  const leadResp = await handleEdgeRequest(
+    new Request('https://corpos.edge.dev/lead-intake', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'CF-Connecting-IP': '198.51.100.42',
+      },
+      body: JSON.stringify({
+        name: 'Dr. Meenakshi',
+        company: 'Lotus Dental Pune',
+        email: 'meenakshi@lotusdental.example',
+        message: 'Looking for a fast dental clinic website with WhatsApp booking.',
+      }),
+    }),
+    workerEnv,
+  );
+  assert.equal(leadResp.status, 202);
+
+  // 4. GET /edge/drain & POST /edge/ack require Authorization: Bearer CORPOS_EDGE_SECRET
+  const unauthDrain = await handleEdgeRequest(
+    new Request('https://corpos.edge.dev/edge/drain', { method: 'GET' }),
+    workerEnv,
+  );
+  assert.equal(unauthDrain.status, 401);
+
+  const wrongBearerDrain = await handleEdgeRequest(
+    new Request('https://corpos.edge.dev/edge/drain', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer wrong-token' },
+    }),
+    workerEnv,
+  );
+  assert.equal(wrongBearerDrain.status, 403);
+
+  // 5. Termux drainEdgeEvents bridges Worker D1 -> local SQLite CorpOS idempotently
+  const { dir, dbPath } = makeTempDbPath('t100-edge-drain');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    const orch = createOfflineOrchestrator(storage);
+    const meetings = new BlackboardMeetingEngine(orch);
+    const localEnv = {
+      CORPOS_EDGE_URL: 'https://corpos.edge.dev',
+      CORPOS_EDGE_SECRET: 'edge-bearer-secret-2026',
+      CORPOS_TELEGRAM_CHAT_ID: '777001',
+    };
+    assert.equal(getEdgeDrainConfig(localEnv).configured, true);
+
+    const workerBackedFetch = async (url, init = {}) => {
+      return handleEdgeRequest(new Request(String(url), init), workerEnv);
+    };
+
+    const drain1 = await drainEdgeEvents(orch, meetings, {
+      env: localEnv,
+      fetchImpl: workerBackedFetch,
+    });
+    assert.equal(drain1.ok, true);
+    assert.equal(drain1.fetchedCount, 2);
+    assert.equal(drain1.processedCount, 2);
+    assert.equal(drain1.telegramProcessed, 1);
+    assert.equal(drain1.leadsImported, 1);
+    assert.equal(drain1.ackedCount, 2);
+    assert.ok(
+      storage.getState().agencyDeals.some((d) => d.clientName === 'Lotus Dental Pune'),
+      'Inbound D1 lead must be imported into local agency_deals',
+    );
+    assert.ok(
+      storage.getState().auditLog.some((a) => a.eventType === 'EDGE_DRAINED'),
+      'EDGE_DRAINED audit event must be recorded',
+    );
+
+    // D1 rows are now marked DRAINED -> second drain fetches 0 events
+    const remaining = d1.db
+      .prepare("SELECT COUNT(*) AS c FROM edge_events WHERE status IN ('PENDING','QUEUED')")
+      .get().c;
+    assert.equal(remaining, 0);
+
+    const drain2 = await drainEdgeEvents(orch, meetings, {
+      env: localEnv,
+      fetchImpl: workerBackedFetch,
+    });
+    assert.equal(drain2.ok, true);
+    assert.equal(drain2.fetchedCount, 0);
+    assert.equal(drain2.processedCount, 0);
+
+    // Idempotent re-ack returns 200 cleanly
+    const reAck = await handleEdgeRequest(
+      new Request('https://corpos.edge.dev/edge/ack', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer edge-bearer-secret-2026',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ eventIds: drain1.ackedIds }),
+      }),
+      workerEnv,
+    );
+    assert.equal(reAck.status, 200);
+  } finally {
+    storage.close();
+    d1.db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('101. Self-Healing Ops (Sameer + Nikhil + Devika) recovers stalled WORK_IN_PROGRESS deals, triages transient DLQ while blocking security/opt-out/financial DLQ, and exposes CLI `ops heal` + Telegram `/heal`', async () => {
+  const { dir, dbPath } = makeTempDbPath('t101-self-heal');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    const orch = createOfflineOrchestrator(storage);
+    const meetings = new BlackboardMeetingEngine(orch);
+    const oldTs = new Date(Date.now() - 45 * 60 * 1000).toISOString();
+    const freshTs = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+
+    // Seed 3 WORK_IN_PROGRESS deals:
+    //  - stalled initial build (revisionCount=0) -> INTERESTED_PENDING_BUILD
+    //  - stalled revision build (revisionCount=2) -> REVISION_PENDING_REBUILD
+    //  - fresh active build (5 min old) -> stays WORK_IN_PROGRESS
+    const d1 = (
+      await discoverAgencyLead(orch, {
+        niche: 'Dental Clinic',
+        clientName: 'Stalled Build Dental',
+        contactName: 'Dr. Roy',
+        contactEmail: 'roy@stalled.example',
+        amountInr: 15000,
+      })
+    ).deal;
+    await storage.upsertAgencyDeal({
+      ...d1,
+      status: 'WORK_IN_PROGRESS',
+      revisionCount: 0,
+      updatedAt: oldTs,
+    });
+
+    const d2 = (
+      await discoverAgencyLead(orch, {
+        niche: 'Physiotherapy',
+        clientName: 'Stalled Revision Physio',
+        contactName: 'Dr. Sen',
+        contactEmail: 'sen@stalledrev.example',
+        amountInr: 19000,
+      })
+    ).deal;
+    await storage.upsertAgencyDeal({
+      ...d2,
+      status: 'WORK_IN_PROGRESS',
+      revisionCount: 2,
+      updatedAt: oldTs,
+    });
+
+    const d3 = (
+      await discoverAgencyLead(orch, {
+        niche: 'Eye Clinic',
+        clientName: 'Fresh Active Clinic',
+        contactName: 'Dr. Iyer',
+        contactEmail: 'iyer@fresh.example',
+        amountInr: 16000,
+      })
+    ).deal;
+    await storage.upsertAgencyDeal({
+      ...d3,
+      status: 'WORK_IN_PROGRESS',
+      revisionCount: 0,
+      updatedAt: freshTs,
+    });
+
+    // Seed DLQ entries: 1 transient retryable, 1 transient exhausted (attempts=3), and 4 security-locked
+    const dlqItems = [
+      {
+        dlqId: 'dlq-transient-503',
+        toolId: 'gmail.send_email',
+        agentId: 'sales-copywriter',
+        payload: { dealId: d1.dealId },
+        errorMessage: 'HTTP 503 Service Unavailable (transient upstream outage)',
+        attempts: 1,
+        status: 'OPEN',
+        createdAt: oldTs,
+        updatedAt: oldTs,
+      },
+      {
+        dlqId: 'dlq-transient-exhausted',
+        toolId: 'gmail.send_email',
+        agentId: 'sales-copywriter',
+        payload: { dealId: d1.dealId },
+        errorMessage: 'HTTP 429 rate limit exceeded',
+        attempts: 3,
+        status: 'OPEN',
+        createdAt: oldTs,
+        updatedAt: oldTs,
+      },
+      {
+        dlqId: 'dlq-dlp-block',
+        toolId: 'gmail.send_email',
+        agentId: 'sales-copywriter',
+        payload: {},
+        errorMessage: 'DLP_BLOCK: detected secret token in outbound payload',
+        attempts: 1,
+        status: 'OPEN',
+        createdAt: oldTs,
+        updatedAt: oldTs,
+      },
+      {
+        dlqId: 'dlq-hard-opt-out',
+        toolId: 'gmail.send_email',
+        agentId: 'sales-followup',
+        payload: {},
+        errorMessage: 'HARD_OPT_OUT: client unsubscribed permanently',
+        attempts: 1,
+        status: 'OPEN',
+        createdAt: oldTs,
+        updatedAt: oldTs,
+      },
+      {
+        dlqId: 'dlq-security-deny',
+        toolId: 'code.write',
+        agentId: 'eng-dev',
+        payload: {},
+        errorMessage: 'SECURITY_DENY: protected file lock violation',
+        attempts: 1,
+        status: 'OPEN',
+        createdAt: oldTs,
+        updatedAt: oldTs,
+      },
+      {
+        dlqId: 'dlq-financial-lock',
+        toolId: 'finance.pay',
+        agentId: 'fin-cfo',
+        payload: {},
+        errorMessage: 'FINANCIAL_TX ₹0 lock blocked automated payment',
+        attempts: 1,
+        status: 'OPEN',
+        createdAt: oldTs,
+        updatedAt: oldTs,
+      },
+    ];
+    for (const item of dlqItems) {
+      await storage.upsertDlqItem(item);
+    }
+
+    // 1. Run Self-Healing Ops cycle
+    const heal = await runSelfHealingCycle(orch, {
+      stallThresholdMs: 30 * 60 * 1000,
+      maxRetries: 3,
+    });
+    assert.equal(heal.auditChainValid, true);
+    assert.equal(heal.recoveredDeals.length, 2);
+    assert.deepEqual(heal.triagedTransientDlqIds, ['dlq-transient-503']);
+    assert.deepEqual(heal.exhaustedDlqIds, ['dlq-transient-exhausted']);
+    assert.deepEqual(
+      new Set(heal.blockedSecurityDlqIds),
+      new Set([
+        'dlq-dlp-block',
+        'dlq-hard-opt-out',
+        'dlq-security-deny',
+        'dlq-financial-lock',
+      ]),
+    );
+
+    const updatedDeals = storage.getState().agencyDeals;
+    assert.equal(
+      updatedDeals.find((d) => d.dealId === d1.dealId)?.status,
+      'INTERESTED_PENDING_BUILD',
+    );
+    assert.equal(
+      updatedDeals.find((d) => d.dealId === d2.dealId)?.status,
+      'REVISION_PENDING_REBUILD',
+    );
+    assert.equal(
+      updatedDeals.find((d) => d.dealId === d3.dealId)?.status,
+      'WORK_IN_PROGRESS',
+      'Fresh active build must not be rolled back prematurely',
+    );
+
+    // Verify SELF_HEAL_STALLED_DEAL events recorded in deal_events
+    const d1Events = storage.getDealEvents(d1.dealId);
+    const d2Events = storage.getDealEvents(d2.dealId);
+    assert.ok(d1Events.some((e) => e.eventType === 'SELF_HEAL_STALLED_DEAL'));
+    assert.ok(d2Events.some((e) => e.eventType === 'SELF_HEAL_STALLED_DEAL'));
+
+    // Verify security-blocked DLQ items stayed OPEN and untouched
+    const dlqAfter = new Map(
+      storage.getState().deadLetterQueue.map((item) => [item.dlqId, item]),
+    );
+    assert.equal(dlqAfter.get('dlq-transient-503')?.status, 'RETRIED');
+    assert.equal(dlqAfter.get('dlq-transient-503')?.attempts, 2);
+    assert.equal(dlqAfter.get('dlq-transient-exhausted')?.status, 'OPEN');
+    for (const secId of [
+      'dlq-dlp-block',
+      'dlq-hard-opt-out',
+      'dlq-security-deny',
+      'dlq-financial-lock',
+    ]) {
+      assert.equal(dlqAfter.get(secId)?.status, 'OPEN');
+      assert.equal(dlqAfter.get(secId)?.attempts, 1);
+    }
+
+    // 2. Verify RSS warning threshold detection works deterministically
+    const rssWarnReport = await runSelfHealingCycle(storage, {
+      rssWarningThresholdMb: 1,
+    });
+    assert.equal(rssWarnReport.rssWarning, true);
+    assert.equal(rssWarnReport.ok, false);
+    assert.ok(rssWarnReport.warnings.some((w) => w.includes('exceeds')));
+
+    // 3. Verify Telegram `/heal` via Vikrant
+    const tgHeal = await handleTelegramUpdate(
+      orch,
+      meetings,
+      {
+        update_id: 10101,
+        message: {
+          message_id: 501,
+          text: '/heal',
+          chat: { id: '777002' },
+        },
+      },
+      { env: { CORPOS_TELEGRAM_CHAT_ID: '777002' } },
+    );
+    assert.equal(tgHeal.accepted, true);
+    assert.match(tgHeal.replyText, /CorpOS Self-Healing Ops/);
+    assert.match(tgHeal.replyText, /Audit Chain SHA-256:\s+OK/);
+
+    // 4. Verify CLI `node cli.mjs ops heal` on isolated temp DB
+    storage.close();
+    const cliRes = spawnSync(process.execPath, ['cli.mjs', 'ops', 'heal'], {
+      env: { ...process.env, CORPOS_DB_PATH: dbPath },
+      encoding: 'utf8',
+    });
+    assert.equal(cliRes.status, 0, `ops heal CLI failed: ${cliRes.stderr}`);
+    assert.match(cliRes.stdout, /CorpOS Self-Healing Ops/);
+    assert.match(cliRes.stdout, /Audit Chain SHA-256:\s+OK/);
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('102. Unified zero-bash `node cli.mjs run-agency --once` executes 1 complete hermetic cycle (Edge drain + Telegram poll + Gmail sync + Follow-Ups + Self-Heal) and exits cleanly', async () => {
+  const { dir, dbPath } = makeTempDbPath('t102-run-agency');
+  const storage = new SqliteStorageAdapter(dbPath);
+  await storage.init();
+
+  try {
+    const orch = createOfflineOrchestrator(storage);
+    const meetings = new BlackboardMeetingEngine(orch);
+
+    // Mocked fetch serving Edge drain, Telegram getUpdates/sendMessage, and Gmail OAuth/messages
+    const seenUrls = [];
+    const mockFetch = async (url, init = {}) => {
+      const urlStr = String(url);
+      seenUrls.push(urlStr);
+      if (urlStr.includes('/edge/drain')) {
+        return new Response(
+          JSON.stringify({
+            events: [
+              {
+                eventId: 'lead-edge-102',
+                source: 'lead_intake',
+                eventType: 'inbound_lead',
+                payload: {
+                  name: 'Dr. Kulkarni',
+                  company: 'CareFirst Clinic',
+                  email: 'kulkarni@carefirst.example',
+                  niche: 'Dental Clinic',
+                },
+                status: 'QUEUED',
+                receivedAt: new Date().toISOString(),
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (urlStr.includes('/edge/ack')) {
+        return new Response(
+          JSON.stringify({ ok: true, ackedIds: ['lead-edge-102'], ackedCount: 1 }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (urlStr.includes('/getUpdates')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            result: [
+              {
+                update_id: 6001,
+                message: {
+                  message_id: 61,
+                  chat: { id: '777009' },
+                  text: '/health',
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (urlStr.includes('/sendMessage')) {
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 62 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (urlStr.includes('/gmail/v1/users/me/messages')) {
+        return new Response(JSON.stringify({ messages: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected URL: ${urlStr} (${init.method || 'GET'})`);
+    };
+
+    const envAll = {
+      CORPOS_EDGE_URL: 'https://corpos.edge.dev',
+      CORPOS_EDGE_SECRET: 'edge-secret-102',
+      CORPOS_TELEGRAM_BOT_TOKEN: '123456:mock-bot-102',
+      CORPOS_TELEGRAM_CHAT_ID: '777009',
+      CORPOS_GMAIL_ACCESS_TOKEN: 'ya29.mock-102',
+    };
+
+    const loopRes = await runAgencyLoop(orch, meetings, {
+      once: true,
+      env: envAll,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(loopRes.ok, true, `Unexpected errors: ${loopRes.errors.join('; ')}`);
+    assert.equal(loopRes.stoppedReason, 'ONCE');
+    assert.equal(loopRes.cycles.length, 1);
+    assert.equal(loopRes.totalEdgeProcessed, 1);
+    assert.equal(loopRes.totalTelegramProcessed, 1);
+    assert.ok(loopRes.cycles[0].selfHeal?.auditChainValid);
+    assert.ok(seenUrls.some((u) => u.includes('/edge/drain')));
+    assert.ok(seenUrls.some((u) => u.includes('/getUpdates')));
+
+    // Verify spawned `node cli.mjs run-agency --once` exits cleanly with code 0 & zero orphaned timers
+    storage.close();
+    const cliRun = spawnSync(
+      process.execPath,
+      ['cli.mjs', 'run-agency', '--once'],
+      {
+        env: { ...process.env, CORPOS_DB_PATH: dbPath, CORPOS_OFFLINE_ONLY: '1' },
+        encoding: 'utf8',
+        timeout: 15000,
+      },
+    );
+    assert.equal(cliRun.status, 0, `run-agency --once failed: ${cliRun.stderr}`);
+    assert.match(cliRun.stdout, /CorpOS Agency Runner Summary \(ONCE\)/);
+    assert.match(cliRun.stdout, /Cycles: 1/);
+    assert.match(cliRun.stdout, /Errors: 0/);
+  } finally {
+    try {
+      storage.close();
+    } catch {
+      // already closed
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 
 
 

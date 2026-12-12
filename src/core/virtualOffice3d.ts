@@ -1,8 +1,8 @@
 /**
- * CorpOS v4.3.0 Pure 3D Virtual Office Spatial Layout & Scrum Engine.
+ * CorpOS v4.6.0 Pure 3D Virtual Office Spatial Layout & Scrum Engine.
  *
  * 100% pure, deterministic TypeScript (zero DOM/Three.js runtime dependency):
- *   - Maps all 6 Departmental Zones and 34 unique-named agent workstations
+ *   - Maps all 6 Departmental Zones and 38 unique-named agent workstations
  *     into a clean architectural 3D floorplan centered around the Round Scrum Table.
  *   - Computes live Scrum Meeting participants & seats around the conference table
  *     when an active Agency Deal or recent Blackboard Standup is running.
@@ -135,11 +135,11 @@ const ZONE_GRID_COLS: Record<OfficeZoneId, number> = {
   engineering: 3,
   sales_growth: 5,
   rnd_data: 4,
-  ops_admin: 10,
+  ops_admin: 6,
 };
 
 /**
- * Computes deterministic non-overlapping 3D desk poses for all 37 agents.
+ * Computes deterministic non-overlapping 3D desk poses for all 38 agents.
  */
 export function buildDesk3DLayout(): Record<string, Desk3DPose> {
   const layout: Record<string, Desk3DPose> = {};

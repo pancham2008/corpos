@@ -182,6 +182,7 @@ export const OFFICE_ZONES: readonly OfficeZoneConfig[] = [
       'ops-coo',
       'ops-continuity',
       'ops-telegram-router',
+      'ops-auth-keeper',
       'hr-manager',
       'hr-evaluator',
       'fin-cfo',
@@ -216,7 +217,7 @@ export const OFFICE_FILTER_OPTIONS: ReadonlyArray<{
   id: OfficeFilterId;
   label: string;
 }> = [
-  { id: 'all', label: 'All 37' },
+  { id: 'all', label: 'All 38' },
   { id: 'active', label: 'Active' },
   { id: 'needs_approval', label: 'Needs Approval' },
   { id: 'sales_floor', label: 'Sales Floor' },
@@ -265,7 +266,7 @@ function computeDeskCoordsForZone(
 
   let cols = 2;
   if (zone.id === 'sales_growth') cols = 5;
-  else if (zone.id === 'ops_admin') cols = 5;
+  else if (zone.id === 'ops_admin') cols = 6;
   else if (zone.id === 'rnd_data') cols = 2;
   else if (zone.id === 'engineering') cols = 2;
   else cols = Math.min(2, Math.max(1, totalInZone));
@@ -668,7 +669,7 @@ export function deriveActiveSequenceFlow(
   return {
     kind: 'idle',
     title: 'Standby Floor — Ready for Objective or Agency Deal',
-    subtitle: 'All 37 agents online at ₹0/mo deterministic runtime',
+    subtitle: 'All 38 agents online at ₹0/mo deterministic runtime',
     dealId: null,
     objectiveId: null,
     nodes: [],

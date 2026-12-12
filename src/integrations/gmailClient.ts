@@ -27,10 +27,34 @@ import type {
   GmailSendResult,
 } from '../core/types.ts';
 
-const GMAIL_API_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me/messages';
+const GMAIL_USER_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
+const GMAIL_API_BASE = `${GMAIL_USER_BASE}/messages`;
 const GMAIL_SEND_ENDPOINT = `${GMAIL_API_BASE}/send`;
+const GOOGLE_OAUTH_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
+const GMAIL_TOKEN_BUFFER_MS = 60_000;
 
 const SIMPLE_EMAIL_RE = /^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]{2,}$/;
+
+export type GmailAuthMode = 'AUTO_REFRESH_READY' | 'STATIC_TOKEN_ONLY' | 'UNCONFIGURED';
+
+interface VolatileGmailTokenCache {
+  accessToken: string;
+  expiresAtMs: number;
+  credentialFingerprint: string;
+}
+
+/**
+ * Volatile process-local Gmail access token cache owned by Agent #38 (Aryan).
+ * Strictly in-memory ONLY — NEVER persisted to SQLite, logs, or Git.
+ */
+let volatileGmailTokenCache: VolatileGmailTokenCache | null = null;
+
+/**
+ * Clears the process-local Gmail OAuth token cache (useful for hermetic tests).
+ */
+export function resetGmailTokenCache(): void {
+  volatileGmailTokenCache = null;
+}
 
 export interface SendAuthorizedEmailInput {
   to: string;
@@ -58,6 +82,21 @@ export interface GmailClientOptions {
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
   now?: Date;
+  orchestrator?: CorpOSOrchestrator;
+}
+
+export interface ResolveGmailAccessTokenOptions {
+  forceRefresh?: boolean;
+  fetchImpl?: typeof fetch;
+  env?: Record<string, string | undefined>;
+  nowMs?: number;
+}
+
+export interface GmailAuthedFetchResult {
+  response: Response | null;
+  refreshed: boolean;
+  missingToken: boolean;
+  error?: string;
 }
 
 function resolveEnv(
@@ -68,6 +107,335 @@ function resolveEnv(
     return process.env;
   }
   return {};
+}
+
+export function hasGmailRefreshCredentials(
+  envOverride?: Record<string, string | undefined>,
+): boolean {
+  const env = resolveEnv(envOverride);
+  return Boolean(
+    (env.CORPOS_GMAIL_CLIENT_ID || '').trim() &&
+      (env.CORPOS_GMAIL_CLIENT_SECRET || '').trim() &&
+      (env.CORPOS_GMAIL_REFRESH_TOKEN || '').trim(),
+  );
+}
+
+export function getGmailAuthMode(
+  envOverride?: Record<string, string | undefined>,
+): GmailAuthMode {
+  const env = resolveEnv(envOverride);
+  if (hasGmailRefreshCredentials(env)) {
+    return 'AUTO_REFRESH_READY';
+  }
+  const staticToken = (
+    env.CORPOS_GMAIL_ACCESS_TOKEN ||
+    env.CORPOS_GMAIL_TOKEN ||
+    ''
+  ).trim();
+  if (staticToken) {
+    return 'STATIC_TOKEN_ONLY';
+  }
+  return 'UNCONFIGURED';
+}
+
+export function hasGmailAuthConfig(
+  envOverride?: Record<string, string | undefined>,
+): boolean {
+  return getGmailAuthMode(envOverride) !== 'UNCONFIGURED';
+}
+
+function buildCredentialFingerprint(
+  clientId: string,
+  refreshToken: string,
+): string {
+  // Strictly in-memory disambiguation key (never logged or persisted)
+  return `${clientId.length}:${clientId.slice(0, 8)}:${refreshToken.length}:${refreshToken.slice(0, 4)}:${refreshToken.slice(-4)}`;
+}
+
+/**
+ * Resolves a usable Gmail OAuth2 Bearer access token strictly in volatile memory.
+ * Owned by Agent #38 — Aryan (ops-auth-keeper).
+ *
+ * 1. Returns cached in-memory token when `!forceRefresh` and `> 60_000ms` remain.
+ * 2. When `CORPOS_GMAIL_CLIENT_ID`, `CORPOS_GMAIL_CLIENT_SECRET`, and
+ *    `CORPOS_GMAIL_REFRESH_TOKEN` are set, exchanges the refresh token via
+ *    `POST https://oauth2.googleapis.com/token` and caches strictly in memory.
+ * 3. Falls back to `CORPOS_GMAIL_ACCESS_TOKEN || CORPOS_GMAIL_TOKEN || null`.
+ */
+export async function resolveGmailAccessToken(
+  options: ResolveGmailAccessTokenOptions = {},
+): Promise<string | null> {
+  const env = resolveEnv(options.env);
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const forceRefresh = Boolean(options.forceRefresh);
+  const nowMs = options.nowMs ?? Date.now();
+
+  const clientId = (env.CORPOS_GMAIL_CLIENT_ID || '').trim();
+  const clientSecret = (env.CORPOS_GMAIL_CLIENT_SECRET || '').trim();
+  const refreshToken = (env.CORPOS_GMAIL_REFRESH_TOKEN || '').trim();
+
+  if (clientId && clientSecret && refreshToken) {
+    const fingerprint = buildCredentialFingerprint(clientId, refreshToken);
+    if (
+      !forceRefresh &&
+      volatileGmailTokenCache &&
+      volatileGmailTokenCache.credentialFingerprint === fingerprint &&
+      volatileGmailTokenCache.expiresAtMs - nowMs > GMAIL_TOKEN_BUFFER_MS
+    ) {
+      return volatileGmailTokenCache.accessToken;
+    }
+
+    const formBody = new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: refreshToken,
+      grant_type: 'refresh_token',
+    }).toString();
+
+    const resp = await fetchImpl(GOOGLE_OAUTH_TOKEN_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: formBody,
+    });
+
+    if (resp.ok) {
+      const data = (await resp.json().catch(() => ({}))) as {
+        access_token?: string;
+        expires_in?: number | string;
+      };
+      const freshAccessToken = String(data.access_token || '').trim();
+      if (freshAccessToken) {
+        const expiresInSec = Number(data.expires_in || 3600);
+        const ttlMs =
+          Number.isFinite(expiresInSec) && expiresInSec > 0
+            ? expiresInSec * 1000
+            : 3600 * 1000;
+        volatileGmailTokenCache = {
+          accessToken: freshAccessToken,
+          expiresAtMs: nowMs + ttlMs,
+          credentialFingerprint: fingerprint,
+        };
+        return freshAccessToken;
+      }
+    }
+
+    if (forceRefresh) {
+      return null;
+    }
+  }
+
+  const staticToken = (
+    env.CORPOS_GMAIL_ACCESS_TOKEN ||
+    env.CORPOS_GMAIL_TOKEN ||
+    ''
+  ).trim();
+  return staticToken || null;
+}
+
+function mergeAuthHeaders(
+  init: RequestInit | undefined,
+  accessToken: string,
+): RequestInit {
+  const headers: Record<string, string> = {};
+  const rawHeaders = init?.headers;
+  if (rawHeaders instanceof Headers) {
+    rawHeaders.forEach((value, key) => {
+      headers[key] = value;
+    });
+  } else if (Array.isArray(rawHeaders)) {
+    for (const [key, value] of rawHeaders) {
+      headers[key] = value;
+    }
+  } else if (rawHeaders && typeof rawHeaders === 'object') {
+    for (const [key, value] of Object.entries(rawHeaders)) {
+      if (value !== undefined) {
+        headers[key] = String(value);
+      }
+    }
+  }
+  headers.Authorization = `Bearer ${accessToken}`;
+  if (!headers.Accept && !headers.accept) {
+    headers.Accept = 'application/json';
+  }
+  return {
+    ...init,
+    headers,
+  };
+}
+
+/**
+ * Wraps Gmail REST API calls (`messages/send`, `messages`, `threads`, `profile`, `attachments`)
+ * with volatile token resolution and automatic 1-shot HTTP 401 refresh & retry recovery.
+ * Never logs or persists any OAuth token, refresh token, or client secret.
+ */
+export async function gmailAuthedFetch(
+  url: string,
+  init: RequestInit = {},
+  options: GmailClientOptions = {},
+): Promise<GmailAuthedFetchResult> {
+  const env = resolveEnv(options.env);
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const nowMs = options.now?.getTime() ?? Date.now();
+
+  const token = await resolveGmailAccessToken({
+    forceRefresh: false,
+    fetchImpl,
+    env,
+    nowMs,
+  });
+
+  if (!token) {
+    return {
+      response: null,
+      refreshed: false,
+      missingToken: true,
+      error:
+        'CORPOS_GMAIL_TOKEN is not configured in environment. Export Gmail OAuth refresh credentials or a scoped token without storing secrets in SQLite or Git.',
+    };
+  }
+
+  const firstResp = await fetchImpl(url, mergeAuthHeaders(init, token));
+
+  if (firstResp.status === 401 && hasGmailRefreshCredentials(env)) {
+    const refreshedToken = await resolveGmailAccessToken({
+      forceRefresh: true,
+      fetchImpl,
+      env,
+      nowMs: Date.now(),
+    });
+    if (refreshedToken) {
+      const retryResp = await fetchImpl(url, mergeAuthHeaders(init, refreshedToken));
+      if (options.orchestrator) {
+        await options.orchestrator.appendAudit({
+          actorId: 'ops-auth-keeper',
+          eventType: 'GMAIL_TOKEN_REFRESHED',
+          targetId: 'gmail_oauth',
+          outcome: retryResp.ok ? 'ALLOW' : 'DENY',
+          details: `Aryan refreshed volatile Gmail OAuth2 access token after HTTP 401 and retried Gmail API request once (retry HTTP ${retryResp.status}).`,
+        });
+      }
+      return {
+        response: retryResp,
+        refreshed: true,
+        missingToken: false,
+      };
+    }
+  }
+
+  return {
+    response: firstResp,
+    refreshed: false,
+    missingToken: false,
+  };
+}
+
+export async function fetchGmailProfile(
+  options: GmailClientOptions = {},
+): Promise<{ ok: boolean; emailAddress?: string; httpStatus?: number; error?: string }> {
+  try {
+    const res = await gmailAuthedFetch(`${GMAIL_USER_BASE}/profile`, { method: 'GET' }, options);
+    if (!res.response) {
+      return { ok: false, error: res.error || 'Gmail OAuth not configured.' };
+    }
+    if (!res.response.ok) {
+      const errText = await res.response.text().catch(() => '');
+      return {
+        ok: false,
+        httpStatus: res.response.status,
+        error: formatGmailHttpError(res.response.status, errText),
+      };
+    }
+    const data = (await res.response.json().catch(() => ({}))) as { emailAddress?: string };
+    return { ok: true, emailAddress: data.emailAddress, httpStatus: res.response.status };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Gmail profile request failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+export async function fetchGmailThread(
+  threadId: string,
+  options: GmailClientOptions = {},
+): Promise<{ ok: boolean; thread?: Record<string, unknown>; httpStatus?: number; error?: string }> {
+  const cleanId = String(threadId || '').trim();
+  if (!cleanId || hasCrlf(cleanId)) {
+    return { ok: false, error: 'Invalid Gmail threadId.' };
+  }
+  try {
+    const res = await gmailAuthedFetch(
+      `${GMAIL_USER_BASE}/threads/${encodeURIComponent(cleanId)}`,
+      { method: 'GET' },
+      options,
+    );
+    if (!res.response) {
+      return { ok: false, error: res.error || 'Gmail OAuth not configured.' };
+    }
+    if (!res.response.ok) {
+      const errText = await res.response.text().catch(() => '');
+      return {
+        ok: false,
+        httpStatus: res.response.status,
+        error: formatGmailHttpError(res.response.status, errText),
+      };
+    }
+    const thread = (await res.response.json().catch(() => ({}))) as Record<string, unknown>;
+    return { ok: true, thread, httpStatus: res.response.status };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Gmail thread request failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+export async function fetchGmailAttachment(
+  messageId: string,
+  attachmentId: string,
+  options: GmailClientOptions = {},
+): Promise<{ ok: boolean; data?: string; size?: number; httpStatus?: number; error?: string }> {
+  const cleanMsgId = String(messageId || '').trim();
+  const cleanAttId = String(attachmentId || '').trim();
+  if (!cleanMsgId || !cleanAttId || hasCrlf(cleanMsgId) || hasCrlf(cleanAttId)) {
+    return { ok: false, error: 'Invalid Gmail messageId or attachmentId.' };
+  }
+  try {
+    const res = await gmailAuthedFetch(
+      `${GMAIL_API_BASE}/${encodeURIComponent(cleanMsgId)}/attachments/${encodeURIComponent(cleanAttId)}`,
+      { method: 'GET' },
+      options,
+    );
+    if (!res.response) {
+      return { ok: false, error: res.error || 'Gmail OAuth not configured.' };
+    }
+    if (!res.response.ok) {
+      const errText = await res.response.text().catch(() => '');
+      return {
+        ok: false,
+        httpStatus: res.response.status,
+        error: formatGmailHttpError(res.response.status, errText),
+      };
+    }
+    const payload = (await res.response.json().catch(() => ({}))) as {
+      data?: string;
+      size?: number;
+    };
+    return {
+      ok: true,
+      data: payload.data,
+      size: payload.size,
+      httpStatus: res.response.status,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Gmail attachment request failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
 }
 
 function hasCrlf(value: string): boolean {
@@ -451,10 +819,9 @@ export async function sendAuthorizedEmail(
     };
   }
 
-  // 4. Read OAuth token strictly from environment (never persisted)
+  // 4. Resolve OAuth token strictly from volatile memory / environment (never persisted)
   const env = resolveEnv(options.env);
-  const token = (env.CORPOS_GMAIL_TOKEN || '').trim();
-  if (!token) {
+  if (!hasGmailAuthConfig(env)) {
     return {
       ok: false,
       status: 'ERROR',
@@ -463,7 +830,6 @@ export async function sendAuthorizedEmail(
     };
   }
 
-  const fetchImpl = options.fetchImpl ?? fetch;
   const raw = buildRfc2822Base64Url({
     to,
     subject,
@@ -480,17 +846,36 @@ export async function sendAuthorizedEmail(
   }
 
   try {
-    const resp = await fetchImpl(GMAIL_SEND_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
+    const authed = await gmailAuthedFetch(
+      GMAIL_SEND_ENDPOINT,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(sendPayload),
       },
-      body: JSON.stringify(sendPayload),
-    });
+      {
+        env,
+        fetchImpl: options.fetchImpl,
+        now: nowDate,
+        orchestrator,
+      },
+    );
     const latencyMs = Math.max(0, Date.now() - startedAt);
 
+    if (!authed.response) {
+      return {
+        ok: false,
+        status: 'ERROR',
+        reason:
+          authed.error ||
+          'CORPOS_GMAIL_TOKEN is not configured in environment. Export a scoped Gmail OAuth token without storing it in SQLite or Git.',
+      };
+    }
+
+    const resp = authed.response;
     if (!resp.ok) {
       const errText = await resp.text().catch(() => '');
       return {
@@ -654,8 +1039,7 @@ export async function fetchClientRepliesFromGmail(
   }
 
   const env = resolveEnv(options.env);
-  const token = (env.CORPOS_GMAIL_TOKEN || '').trim();
-  if (!token) {
+  if (!hasGmailAuthConfig(env)) {
     return {
       ok: false,
       messages: [],
@@ -663,20 +1047,36 @@ export async function fetchClientRepliesFromGmail(
     };
   }
 
-  const fetchImpl = options.fetchImpl ?? fetch;
   const maxResults = Math.max(1, Math.min(10, Number(options.maxResults ?? 3)));
   const q = `from:${email} newer_than:7d`;
   const listUrl = `${GMAIL_API_BASE}?q=${encodeURIComponent(q)}&maxResults=${maxResults}`;
 
   try {
-    const listResp = await fetchImpl(listUrl, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
+    const listAuthed = await gmailAuthedFetch(
+      listUrl,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+        },
       },
-    });
+      {
+        env,
+        fetchImpl: options.fetchImpl,
+        now: options.now,
+        orchestrator: options.orchestrator,
+      },
+    );
 
+    if (!listAuthed.response) {
+      return {
+        ok: false,
+        messages: [],
+        error: listAuthed.error || 'CORPOS_GMAIL_TOKEN is not configured in environment.',
+      };
+    }
+
+    const listResp = listAuthed.response;
     if (!listResp.ok) {
       const errText = await listResp.text().catch(() => '');
       return {
@@ -700,13 +1100,25 @@ export async function fetchClientRepliesFromGmail(
       const id = String(ref.id || '').trim();
       if (!id) continue;
       const msgUrl = `${GMAIL_API_BASE}/${encodeURIComponent(id)}?format=full`;
-      const msgResp = await fetchImpl(msgUrl, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/json',
+      const msgAuthed = await gmailAuthedFetch(
+        msgUrl,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+          },
         },
-      });
+        {
+          env,
+          fetchImpl: options.fetchImpl,
+          now: options.now,
+          orchestrator: options.orchestrator,
+        },
+      );
+      if (!msgAuthed.response) {
+        continue;
+      }
+      const msgResp = msgAuthed.response;
       if (!msgResp.ok) {
         if (msgResp.status === 401) {
           return {

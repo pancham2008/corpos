@@ -72,7 +72,7 @@ import type {
   TelegramInlineKeyboardMarkup,
   WebsiteAuditResult,
 } from '../core/types.ts';
-import { sendAuthorizedEmail } from '../integrations/gmailClient.ts';
+import { hasGmailAuthConfig, sendAuthorizedEmail } from '../integrations/gmailClient.ts';
 import {
   dispatchOwnerTelegramCard,
   hasTelegramOwnerConfig,
@@ -234,8 +234,7 @@ function shouldSendLiveGmail(
   env: Record<string, string | undefined>,
   options?: AgencyPipelineEnvOptions,
 ): boolean {
-  const token = String(env.CORPOS_GMAIL_TOKEN || '').trim();
-  if (!token) return false;
+  if (!hasGmailAuthConfig(env)) return false;
   if (env.CORPOS_OFFLINE_ONLY === '1' && !options?.fetchImpl) return false;
   return typeof (options?.fetchImpl ?? globalThis.fetch) === 'function';
 }

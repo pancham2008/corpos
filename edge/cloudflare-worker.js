@@ -1,14 +1,17 @@
 /**
- * CorpOS v4.2.0 24/7 Zero-Cost Cloudflare Workers Free + D1 Free Edge Ingress.
+ * CorpOS v4.6.0 24/7 Zero-Cost Cloudflare Workers Free + D1 Free Edge Ingress.
  *
  * Strictly uses Cloudflare Workers Free (100K req/day) + D1 Free — NO paid Queues, NO R2.
  * Endpoints:
- *   - GET  /health           -> Worker status + queued D1 edge_events count
+ *   - GET  /health           -> Worker status + queued/pending D1 edge_events count
  *   - POST /webhook/github   -> Constant-time HMAC-SHA256 verification (`X-Hub-Signature-256`)
  *                               -> stores `issues` & failed `workflow_run` events in D1
- *   - POST /webhook/telegram -> Verifies `X-Telegram-Bot-Api-Secret-Token` + strict Owner `chat_id` lock
- *                               -> stores Owner commands (`/status`, `/kill`, `/approve`, `/discover`)
- *                               -> optionally triggers GitHub `repository_dispatch`
+ *   - POST /webhook/telegram -> Legacy owner command ingress (`401`/`403` + D1 QUEUED)
+ *   - POST /telegram-webhook -> 24x7 Telegram webhook (`X-Telegram-Bot-Api-Secret-Token` + Owner `chat_id` lock, `403` on mismatch)
+ *                               -> idempotently buffers update by `update_id` in D1 with `status = 'PENDING'`
+ *                               -> returns immediate `200 OK` `{ method: "answerCallbackQuery", ... }` for callbacks
+ *   - GET  /edge/drain       -> Bearer-authenticated (`CORPOS_EDGE_SECRET`) drain of PENDING/QUEUED D1 events
+ *   - POST /edge/ack         -> Bearer-authenticated idempotent acknowledgement marking event IDs `DRAINED`
  *   - POST /lead-intake      -> Rate-limited, DLP-sanitized inbound web form lead buffer
  *                               -> tags every record `EXTERNAL_UNTRUSTED` in D1 `edge_events`
  */
@@ -152,13 +155,14 @@ export async function verifyGitHubSignature(secret, rawBody, signatureHeader) {
   return timingSafeEqualStr(providedHex, expectedHex);
 }
 
-async function insertEdgeEvent(db, record) {
+async function insertEdgeEvent(db, record, idempotent = false) {
   if (!db || typeof db.prepare !== 'function') {
     throw new Error('EDGE_DB binding is unavailable.');
   }
+  const verb = idempotent ? 'INSERT OR IGNORE INTO' : 'INSERT INTO';
   await db
     .prepare(
-      `INSERT INTO edge_events (event_id, source, event_type, payload_json, status, received_at)
+      `${verb} edge_events (event_id, source, event_type, payload_json, status, received_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
     )
     .bind(
@@ -170,6 +174,27 @@ async function insertEdgeEvent(db, record) {
       record.receivedAt,
     )
     .run();
+}
+
+function verifyEdgeBearerAuth(request, env) {
+  const authHeader = String(request.headers.get('Authorization') || '').trim();
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Unauthorized: missing Authorization Bearer token.',
+    };
+  }
+  const provided = authHeader.slice(7).trim();
+  const expected = String(env.CORPOS_EDGE_SECRET || '').trim();
+  if (!expected || !provided || !timingSafeEqualStr(provided, expected)) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Forbidden: invalid CORPOS_EDGE_SECRET.',
+    };
+  }
+  return { ok: true, status: 200, error: null };
 }
 
 function generateEventId(prefix) {
@@ -199,7 +224,7 @@ export async function handleEdgeRequest(request, env = {}, fetchImpl = fetch) {
     if (env.EDGE_DB && typeof env.EDGE_DB.prepare === 'function') {
       try {
         const row = await env.EDGE_DB.prepare(
-          "SELECT COUNT(*) AS count FROM edge_events WHERE status = 'QUEUED'",
+          "SELECT COUNT(*) AS count FROM edge_events WHERE status IN ('QUEUED', 'PENDING')",
         ).first();
         queuedEvents = Number(row?.count ?? 0);
         dbHealthy = true;
@@ -210,7 +235,7 @@ export async function handleEdgeRequest(request, env = {}, fetchImpl = fetch) {
     return jsonResponse({
       ok: true,
       service: 'corpos-edge-ingress',
-      version: '4.0.0-stage4c',
+      version: '4.6.0-m4',
       dbHealthy,
       queuedEvents,
       checkedAt: new Date().toISOString(),
@@ -508,6 +533,210 @@ export async function handleEdgeRequest(request, env = {}, fetchImpl = fetch) {
         injectionsStripped,
       },
       202,
+    );
+  }
+
+  // 5. POST /telegram-webhook (24x7 zero-latency Telegram webhook + idempotent D1 PENDING buffer)
+  if (method === 'POST' && pathname === '/telegram-webhook') {
+    const expectedSecret = String(
+      env.CORPOS_TELEGRAM_WEBHOOK_SECRET || env.TELEGRAM_WEBHOOK_SECRET || '',
+    ).trim();
+    const providedSecret = request.headers.get('X-Telegram-Bot-Api-Secret-Token');
+    if (
+      !expectedSecret ||
+      !providedSecret ||
+      !timingSafeEqualStr(String(providedSecret), expectedSecret)
+    ) {
+      return jsonResponse(
+        { ok: false, error: 'Forbidden: missing or invalid Telegram webhook secret token.' },
+        403,
+      );
+    }
+
+    let update;
+    try {
+      update = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, error: 'Invalid JSON payload.' }, 400);
+    }
+
+    const ownerChatId = String(
+      env.CORPOS_TELEGRAM_CHAT_ID || env.TELEGRAM_OWNER_CHAT_ID || '',
+    ).trim();
+    const cb = update?.callback_query;
+    const msg = update?.message;
+    const incomingChatId = cb
+      ? (cb?.message?.chat?.id ?? cb?.from?.id)
+      : msg?.chat?.id;
+    const incomingFromId = cb?.from?.id;
+
+    if (
+      !ownerChatId ||
+      incomingChatId === undefined ||
+      String(incomingChatId) !== ownerChatId ||
+      (incomingFromId !== undefined && String(incomingFromId) !== ownerChatId)
+    ) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: 'Forbidden: foreign or unconfigured Telegram chat_id rejected.',
+        },
+        403,
+      );
+    }
+
+    const rawUpdateId = update?.update_id;
+    const eventId =
+      rawUpdateId !== undefined && rawUpdateId !== null && String(rawUpdateId).trim() !== ''
+        ? `tg-update-${String(rawUpdateId).trim()}`
+        : generateEventId('tg-webhook');
+    const receivedAt = new Date().toISOString();
+
+    await insertEdgeEvent(
+      env.EDGE_DB,
+      {
+        eventId,
+        source: 'telegram',
+        eventType: cb ? 'telegram_callback' : 'telegram_message',
+        payload: update,
+        status: 'PENDING',
+        receivedAt,
+      },
+      true,
+    );
+
+    // Zero-latency Telegram webhook response so inline buttons stop spinning immediately
+    if (cb && cb.id) {
+      return jsonResponse(
+        {
+          method: 'answerCallbackQuery',
+          callback_query_id: String(cb.id),
+          text: 'Queued for CorpOS!',
+        },
+        200,
+      );
+    }
+
+    return jsonResponse(
+      {
+        ok: true,
+        buffered: true,
+        eventId,
+        status: 'PENDING',
+      },
+      200,
+    );
+  }
+
+  // 6. GET /edge/drain (Bearer-authenticated drain of PENDING/QUEUED D1 events)
+  if (method === 'GET' && pathname === '/edge/drain') {
+    const auth = verifyEdgeBearerAuth(request, env);
+    if (!auth.ok) {
+      return jsonResponse({ ok: false, error: auth.error }, auth.status);
+    }
+    if (!env.EDGE_DB || typeof env.EDGE_DB.prepare !== 'function') {
+      return jsonResponse({ ok: false, error: 'EDGE_DB binding is unavailable.' }, 500);
+    }
+    const rawLimit = Number(url.searchParams.get('limit') || 50);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.max(1, Math.min(100, Math.floor(rawLimit)))
+      : 50;
+
+    const queryResult = await env.EDGE_DB.prepare(
+      `SELECT event_id, source, event_type, payload_json, status, received_at
+       FROM edge_events
+       WHERE status IN ('PENDING', 'QUEUED')
+       ORDER BY received_at ASC
+       LIMIT ?`,
+    )
+      .bind(limit)
+      .all();
+
+    const rows = Array.isArray(queryResult?.results)
+      ? queryResult.results
+      : Array.isArray(queryResult)
+        ? queryResult
+        : [];
+
+    const events = rows.map((row) => {
+      let parsedPayload = {};
+      try {
+        parsedPayload = JSON.parse(String(row.payload_json || '{}'));
+      } catch {
+        parsedPayload = {};
+      }
+      return {
+        eventId: String(row.event_id),
+        source: String(row.source),
+        eventType: String(row.event_type),
+        payload: parsedPayload,
+        status: String(row.status),
+        receivedAt: String(row.received_at),
+      };
+    });
+
+    return jsonResponse(
+      {
+        ok: true,
+        count: events.length,
+        events,
+      },
+      200,
+    );
+  }
+
+  // 7. POST /edge/ack (Bearer-authenticated idempotent mark-as-DRAINED)
+  if (method === 'POST' && pathname === '/edge/ack') {
+    const auth = verifyEdgeBearerAuth(request, env);
+    if (!auth.ok) {
+      return jsonResponse({ ok: false, error: auth.error }, auth.status);
+    }
+    if (!env.EDGE_DB || typeof env.EDGE_DB.prepare !== 'function') {
+      return jsonResponse({ ok: false, error: 'EDGE_DB binding is unavailable.' }, 500);
+    }
+
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, error: 'Invalid JSON payload.' }, 400);
+    }
+
+    const rawIds = Array.isArray(body?.eventIds)
+      ? body.eventIds
+      : Array.isArray(body?.ids)
+        ? body.ids
+        : null;
+    if (!rawIds) {
+      return jsonResponse(
+        { ok: false, error: 'Bad Request: eventIds array is required.' },
+        400,
+      );
+    }
+
+    const validIds = Array.from(
+      new Set(
+        rawIds
+          .map((id) => String(id || '').trim())
+          .filter((id) => id.length > 0 && id.length <= 160),
+      ),
+    ).slice(0, 200);
+
+    for (const eventId of validIds) {
+      await env.EDGE_DB.prepare(
+        `UPDATE edge_events SET status = 'DRAINED' WHERE event_id = ?`,
+      )
+        .bind(eventId)
+        .run();
+    }
+
+    return jsonResponse(
+      {
+        ok: true,
+        ackedCount: validIds.length,
+        ackedIds: validIds,
+      },
+      200,
     );
   }
 

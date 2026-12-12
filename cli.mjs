@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 /**
- * CorpOS v4.4.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 37 Agents, L0–L5 Policy Engine).
+ * CorpOS v4.6.0 Termux ARM64 & Node.js 24 CLI (12 Departments, 38 Agents, L0–L5 Policy Engine).
  * Commands:
  *   corpos init
  *   corpos status
+ *   corpos auth health
+ *   corpos edge drain
+ *   corpos ops heal [--stall-ms <ms>]
+ *   corpos run-agency [--once]
  *   corpos objective "<text>" [--provider <name>]
  *   corpos approvals
  *   corpos approve <approval_id> [note]
@@ -86,7 +90,18 @@ import { discoverProspectsFromMap } from './src/agency/prospectFinder.ts';
 import { auditProspectWebsite } from './src/agency/websiteAuditor.ts';
 import { generateMondayDigest } from './src/agency/mondayDigest.ts';
 import { syncGmailReplies } from './src/agency/gmailSync.ts';
-import { sendAuthorizedEmail } from './src/integrations/gmailClient.ts';
+import { runAgencyLoop } from './src/agency/runAgency.ts';
+import {
+  collectAuthSystemHealth,
+  formatAuthHealthReport,
+  formatSelfHealingSummary,
+  runSelfHealingCycle,
+} from './src/core/selfHealing.ts';
+import { drainEdgeEvents } from './src/integrations/edgeDrainClient.ts';
+import {
+  hasGmailAuthConfig,
+  sendAuthorizedEmail,
+} from './src/integrations/gmailClient.ts';
 import { runLiveCitedResearch } from './src/integrations/researchEngine.ts';
 import {
   pollTelegramUpdates,
@@ -110,10 +125,14 @@ function resolveDbPath(override, env = process.env) {
 }
 
 function printHelp() {
-  console.log(`CorpOS v4.4.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 37 Agents, L0–L5 Policy Engine)
+  console.log(`CorpOS v4.6.0 CLI (Termux ARM64 / Node.js 24 LTS — 12 Departments, 38 Agents, L0–L5 Policy Engine)
 Usage:
   node cli.mjs init
   node cli.mjs status
+  node cli.mjs auth health
+  node cli.mjs edge drain
+  node cli.mjs ops heal [--stall-ms <ms>]
+  node cli.mjs run-agency [--once]
   node cli.mjs objective "<title>" [--provider <name>]
   node cli.mjs approvals
   node cli.mjs approve <approval_id> [note]
@@ -292,7 +311,7 @@ async function runCliTick(
 
   const env = runtimeOpts.env ?? process.env;
   const fetchImpl = runtimeOpts.fetchImpl;
-  const hasGmailToken = Boolean((env.CORPOS_GMAIL_TOKEN || '').trim());
+  const hasGmailToken = hasGmailAuthConfig(env);
   const offlineBlocked = env.CORPOS_OFFLINE_ONLY === '1' && !runtimeOpts.hasInjectedFetch;
 
   let gmailReplySync = null;
@@ -1526,6 +1545,107 @@ export async function runCli(rawArgs = process.argv.slice(2), runtimeDeps = {}) 
       console.log(
         `Daily Quota:      ${stats.quotaUnitsUsed} / 10000 units used (${stats.quotaUnitsRemaining} remaining)`,
       );
+      return;
+    }
+
+    if (cmd === 'auth') {
+      const sub = (positionalArgs[0] || 'health').toLowerCase();
+      if (sub !== 'health') {
+        throw new Error('Usage: node cli.mjs auth health');
+      }
+      const report = await collectAuthSystemHealth(orchestrator, env);
+      console.log(formatAuthHealthReport(report));
+      return;
+    }
+
+    if (cmd === 'edge') {
+      const sub = (positionalArgs[0] || 'drain').toLowerCase();
+      if (sub !== 'drain') {
+        throw new Error('Usage: node cli.mjs edge drain');
+      }
+      const report = await drainEdgeEvents(orchestrator, meetings, {
+        env,
+        fetchImpl,
+      });
+      console.log(`=== CorpOS Cloudflare Edge D1 Drain ===`);
+      if (report.skipped && report.errors.length === 0) {
+        console.log(
+          'Status:     SKIPPED (CORPOS_EDGE_URL / CORPOS_EDGE_SECRET not configured or offline mode)',
+        );
+        return;
+      }
+      console.log(`Status:     ${report.ok ? 'OK' : 'ERROR'}`);
+      console.log(
+        `Events:     fetched=${report.fetchedCount} processed=${report.processedCount} dupes=${report.skippedDuplicates} telegram=${report.telegramProcessed} leads=${report.leadsImported} acked=${report.ackedCount}`,
+      );
+      for (const err of report.errors) {
+        console.log(`  ! ${err}`);
+      }
+      return;
+    }
+
+    if (cmd === 'ops') {
+      const sub = (positionalArgs[0] || 'heal').toLowerCase();
+      if (sub !== 'heal') {
+        throw new Error('Usage: node cli.mjs ops heal [--stall-ms <ms>]');
+      }
+      const { value: stallMsRaw } = extractFlagValue(
+        positionalArgs.slice(1),
+        '--stall-ms',
+      );
+      const stallThresholdMs =
+        stallMsRaw && Number.isFinite(Number(stallMsRaw))
+          ? Number(stallMsRaw)
+          : undefined;
+      const report = await runSelfHealingCycle(orchestrator, {
+        env,
+        stallThresholdMs,
+      });
+      console.log(formatSelfHealingSummary(report));
+      return;
+    }
+
+    if (cmd === 'run-agency') {
+      const once = positionalArgs.includes('--once');
+      const controller = new AbortController();
+      const onSignal = () => {
+        console.log('\nStopping CorpOS Unified Agency Runner gracefully...');
+        controller.abort();
+      };
+      if (!once) {
+        process.once('SIGINT', onSignal);
+        process.once('SIGTERM', onSignal);
+        console.log(
+          '=== CorpOS v4.6.0 Unified Zero-Bash Agency Runner (38 Specialists) ===',
+        );
+        console.log(
+          'Running Edge D1 Drain + Vikrant Telegram Long-Poll + 5-min Gmail/Follow-Up/Self-Heal Maintenance. Press Ctrl+C to stop.',
+        );
+      }
+      try {
+        const res = await runAgencyLoop(orchestrator, meetings, {
+          once,
+          env,
+          fetchImpl,
+          signal: controller.signal,
+          onCycleComplete: (cycle) => {
+            if (!once) {
+              console.log(
+                `[${cycle.ranAt}] Cycle #${cycle.cycleNumber}: edge=${cycle.edgeDrain?.processedCount ?? 0} telegram=${cycle.telegramPoll?.processed.length ?? 0} gmail=${cycle.gmailSync?.processed.length ?? 0} followups=${cycle.followupsDueCount} healedDeals=${cycle.selfHeal?.recoveredDeals.length ?? 0}`,
+              );
+            }
+          },
+        });
+        console.log(
+          `=== CorpOS Agency Runner Summary (${res.stoppedReason}) ===`,
+        );
+        console.log(
+          `Cycles: ${res.cycles.length} | Edge: ${res.totalEdgeProcessed} | Telegram: ${res.totalTelegramProcessed} | Gmail Replies: ${res.totalGmailRepliesProcessed} | Follow-Ups Due: ${res.totalFollowupsAlerted} | Deals Healed: ${res.totalDealsRecovered} | Errors: ${res.errors.length}`,
+        );
+      } finally {
+        process.removeListener('SIGINT', onSignal);
+        process.removeListener('SIGTERM', onSignal);
+      }
       return;
     }
 

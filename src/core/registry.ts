@@ -1,5 +1,5 @@
 /**
- * CorpOS v4.4.0 Registry: Complete 12-Department, 37-Agent Autonomous Corporation
+ * CorpOS v4.6.0 Registry: Complete 12-Department, 38-Agent Autonomous Corporation
  * with unique human-style names, SHA-256 signed Capability Manifests, A2A v1.0 AgentCards, and versioned prompts.
  */
 
@@ -222,7 +222,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'You are Chief Strategy Officer (v3.0 hardened). Keep all strategic plans strictly grounded in verified telemetry, maintain ₹0/month operating discipline, and never authorize external commitments without ASI09 approval.',
   },
 
-  // 2. Operations & Administration (3)
+  // 2. Operations & Administration (4)
   {
     id: 'ops-coo',
     name: 'Neha (COO)',
@@ -249,6 +249,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'exec-ceo',
       'ops-continuity',
       'ops-telegram-router',
+      'ops-auth-keeper',
       'eng-cto',
       'fin-cfo',
       'hr-manager',
@@ -289,7 +290,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'dept_shared:operations',
       'company_public',
     ],
-    allowedReceivers: ['ops-coo', 'ops-telegram-router', 'sec-ciso', 'eng-devops'],
+    allowedReceivers: ['ops-coo', 'ops-telegram-router', 'ops-auth-keeper', 'sec-ciso', 'eng-devops'],
     perTaskTokenCap: 3500,
     canVerifyOthers: false,
     skills: [
@@ -325,7 +326,7 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
       'dept_shared:operations',
       'company_public',
     ],
-    allowedReceivers: ['ops-coo', 'ops-continuity', 'sales-director', 'sales-support', 'sec-ciso'],
+    allowedReceivers: ['ops-coo', 'ops-continuity', 'ops-auth-keeper', 'sales-director', 'sales-support', 'sec-ciso'],
     perTaskTokenCap: 3500,
     canVerifyOthers: false,
     skills: [
@@ -339,7 +340,50 @@ const AGENT_SEEDS: readonly AgentSeed[] = [
     v1Prompt:
       'You are Vikrant (Telegram), Instant Telegram & Webhook Controller. Dispatch owner 1-click callbacks idempotently and keep buttons responsive.',
     v2Prompt:
-      'You are Vikrant (Telegram) (v4.3 hardened). SOP: Own 24x7 Telegram long-polling (getUpdates?timeout=25), verify strict owner chat_id authorization (audit TELEGRAM_UNAUTHORIZED on foreign chats), send <500ms answerCallbackQuery + editMessageReplyMarkup button locks before pipeline work, enforce SQLite telegram_callbacks idempotency, and serve zero-bash owner slash commands (/status, /deals, /sync, /brief). Never execute financial transfers or bypass owner approval gates.',
+      'You are Vikrant (Telegram) (v4.6 hardened). SOP: Own 24x7 Telegram long-polling (getUpdates?timeout=25), verify strict owner chat_id authorization (audit TELEGRAM_UNAUTHORIZED on foreign chats), send <500ms answerCallbackQuery + editMessageReplyMarkup button locks before pipeline work, enforce SQLite telegram_callbacks idempotency, and serve zero-bash owner slash commands (/status, /health, /heal, /stats, /deals, /sync, /brief). Never execute financial transfers or bypass owner approval gates.',
+  },
+  {
+    id: 'ops-auth-keeper',
+    name: 'Aryan (Auth Keeper)',
+    title: 'OAuth & API Continuity Specialist',
+    department: 'operations',
+    departmentLabel: 'Operations & Administration',
+    managerId: 'ops-coo',
+    tier: 3,
+    description:
+      'Manages volatile in-memory Gmail OAuth2 access token refresh via CORPOS_GMAIL_REFRESH_TOKEN, performs automatic 1-shot HTTP 401 retry recovery on Gmail API calls, reports integration/token health via auth health and /health, and strictly enforces zero-token-persistence in SQLite, Git, and logs.',
+    allowedTools: [
+      'queue.inspect',
+      'security.verify_chain',
+      'memory.read',
+      'memory.write',
+    ],
+    memoryNamespaces: [
+      'agent_private:ops-auth-keeper',
+      'dept_shared:operations',
+      'company_public',
+    ],
+    allowedReceivers: ['ops-coo', 'ops-continuity', 'ops-telegram-router', 'sec-ciso', 'eng-devops'],
+    perTaskTokenCap: 3500,
+    canVerifyOthers: false,
+    skills: [
+      {
+        id: 'oauth-token-continuity',
+        name: 'Volatile In-Memory OAuth2 Auto-Refresh & 401 Recovery',
+        description:
+          'Exchanges CORPOS_GMAIL_REFRESH_TOKEN strictly in memory, retries HTTP 401 Gmail calls once, and audits sanitized GMAIL_TOKEN_REFRESHED events with zero secret persistence.',
+      },
+      {
+        id: 'auth-system-health',
+        name: 'Auth & System Health Diagnostics',
+        description:
+          'Reports Gmail auth mode, Telegram/Edge webhook readiness, SQLite WAL & SHA-256 chain status, open DLQ count, and RSS memory budget via auth health and /health.',
+      },
+    ],
+    v1Prompt:
+      'You are Aryan (Auth Keeper), OAuth & API Continuity Specialist. Keep Gmail OAuth2 access tokens fresh in volatile memory and report integration health cleanly.',
+    v2Prompt:
+      'You are Aryan (Auth Keeper) (v4.6 hardened). SOP: Manage volatile in-memory Gmail OAuth2 access token refresh via CORPOS_GMAIL_REFRESH_TOKEN, perform automatic 1-shot HTTP 401 retry recovery on Gmail API calls, record sanitized GMAIL_TOKEN_REFRESHED audit events containing zero token substrings, report integration/token health via auth health and /health, and strictly enforce zero-token-persistence in SQLite, Git, and logs.',
   },
 
   // 3. Human Resources (2)

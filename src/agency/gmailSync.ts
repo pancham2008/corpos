@@ -21,7 +21,10 @@ import type {
   GmailReplySyncReport,
   MemoryEntry,
 } from '../core/types.ts';
-import { fetchClientRepliesFromGmail } from '../integrations/gmailClient.ts';
+import {
+  fetchClientRepliesFromGmail,
+  hasGmailAuthConfig,
+} from '../integrations/gmailClient.ts';
 
 const SYNCABLE_DEAL_STATUSES: ReadonlySet<AgencyDealStatus> = new Set([
   'OUTREACH_SENT',
@@ -191,8 +194,7 @@ export async function syncGmailReplies(
     };
   }
 
-  const token = String(env.CORPOS_GMAIL_TOKEN || '').trim();
-  if (!token || (env.CORPOS_OFFLINE_ONLY === '1' && !options.fetchImpl)) {
+  if (!hasGmailAuthConfig(env) || (env.CORPOS_OFFLINE_ONLY === '1' && !options.fetchImpl)) {
     return {
       ok: true,
       skipped: true,
@@ -223,6 +225,7 @@ export async function syncGmailReplies(
       fetchImpl: options.fetchImpl,
       now: nowDate,
       maxResults: options.maxResultsPerDeal ?? 3,
+      orchestrator,
     });
 
     if (!fetchRes.ok) {

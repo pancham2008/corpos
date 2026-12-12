@@ -34,6 +34,12 @@ import type { BlackboardMeetingEngine } from '../core/meetings.ts';
 import type { CorpOSOrchestrator } from '../core/orchestrator.ts';
 import { runAutonomousTick } from '../core/scheduler.ts';
 import { verifyAuditChain } from '../core/security.ts';
+import {
+  collectAuthSystemHealth,
+  formatAuthHealthReport,
+  formatSelfHealingSummary,
+  runSelfHealingCycle,
+} from '../core/selfHealing.ts';
 import type {
   AgencyActionName,
   AgencyDealStatus,
@@ -939,6 +945,14 @@ export async function handleTelegramUpdate(
   } else if (cmd === '/stats') {
     const analytics = getPipelineAnalytics(orchestrator);
     replyText = formatPipelineAnalyticsSummary(analytics);
+  } else if (cmd === '/health') {
+    const report = await collectAuthSystemHealth(orchestrator, options.env);
+    replyText = formatAuthHealthReport(report);
+  } else if (cmd === '/heal') {
+    const report = await runSelfHealingCycle(orchestrator, {
+      env: options.env,
+    });
+    replyText = formatSelfHealingSummary(report);
   } else if (cmd === '/resume') {
     await orchestrator.resumeFromKillSwitch(
       'Owner resumed operations via Telegram /resume',
@@ -946,7 +960,7 @@ export async function handleTelegramUpdate(
     replyText = 'Emergency Kill Switch disengaged. Autonomous operations resumed.';
   } else {
     replyText =
-      'Supported commands: /status, /stats, /deals, /sync, /brief <deal_id>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
+      'Supported commands: /status, /health, /heal, /stats, /deals, /sync, /brief <deal_id>, /approvals, /approve <id>, /reject <id>, /tick, /kill, /resume';
   }
 
   await orchestrator.appendAudit({
